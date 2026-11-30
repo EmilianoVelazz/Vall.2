@@ -28,6 +28,7 @@ const { createClient } = require('@supabase/supabase-js');
 const { textOnly } = require('../backend/services/mercolleida-public');
 const { stateFromMarket } = require('../backend/services/mexico-price-scope');
 const { fetchYahooHistory } = require('../backend/ml/forecasting-service');
+const { withMarketDataGateway } = require('../backend/lib/market-data-gateway');
 const {
     PROTEIN_ML_VERSION,
     buildProteinMLReport,
@@ -52,20 +53,28 @@ function getDokployClient() {
 }
 
 async function fetchText(url, { timeoutMs = 15000, encoding = 'utf8', headers = {} } = {}) {
-    const res = await fetch(url, {
+    if (encoding && encoding.toLowerCase() !== 'utf8' && encoding.toLowerCase() !== 'utf-8') {
+        const res = await fetch(url, {
+            headers: { 'User-Agent': 'VALLNews-ProteinML/1.0', ...headers },
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status} en ${url}`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        return buf.toString(encoding);
+    }
+    const res = await withMarketDataGateway(url, {}, () => fetch(url, {
         headers: { 'User-Agent': 'VALLNews-ProteinML/1.0', ...headers },
         signal: AbortSignal.timeout(timeoutMs),
-    });
+    }));
     if (!res.ok) throw new Error(`HTTP ${res.status} en ${url}`);
-    const buf = Buffer.from(await res.arrayBuffer());
-    return buf.toString(encoding);
+    return res.text();
 }
 
 async function fetchJson(url, { timeoutMs = 15000 } = {}) {
-    const res = await fetch(url, {
+    const res = await withMarketDataGateway(url, {}, () => fetch(url, {
         headers: { 'User-Agent': 'VALLNews-ProteinML/1.0', Accept: 'application/json' },
         signal: AbortSignal.timeout(timeoutMs),
-    });
+    }));
     if (!res.ok) throw new Error(`HTTP ${res.status} en ${url}`);
     return res.json();
 }

@@ -176,6 +176,7 @@ async function buildHealthPayload({ deep = false } = {}) {
 
     const mem = process.memoryUsage();
     const status = degradedReasons.length === 0 ? 'ok' : 'degraded';
+    const marketDataGateway = require('./market-data-gateway').getMarketDataGatewayStats?.() || null;
 
     return {
         ok: status === 'ok',
@@ -186,6 +187,7 @@ async function buildHealthPayload({ deep = false } = {}) {
             reports,
             proteinMl,
             config,
+            ...(marketDataGateway ? { marketDataGateway } : {}),
             ...(connectivity ? { connectivity } : {}),
             ...(mail ? { mail } : {}),
         },

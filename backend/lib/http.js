@@ -1,6 +1,11 @@
 'use strict';
 const https = require('https');
 const { trustedCertificates } = require('./tls-trust');
+const {
+    withMarketDataGateway,
+    clearMarketDataGatewayCache,
+    getMarketDataGatewayStats,
+} = require('./market-data-gateway');
 
 function decodeHttpBody(buffer, contentType = '') {
     const ct = String(contentType || '').toLowerCase();
@@ -34,7 +39,7 @@ const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
  * Fetch HTTPS genérico con control de timeout y manejo de TLS.
  * Devuelve un objeto fetch-compatible: { ok, status, json(), text() }
  */
-function externalGet(url, extraHeaders = {}, timeoutMs = 9000, { signal } = {}) {
+function _rawExternalGet(url, extraHeaders = {}, timeoutMs = 9000, { signal } = {}) {
     return new Promise((resolve, reject) => {
         if (signal?.aborted) return reject(signal.reason || new Error('Consulta cancelada.'));
         const u = new URL(url);
@@ -104,6 +109,10 @@ function externalGet(url, extraHeaders = {}, timeoutMs = 9000, { signal } = {}) 
         req.on('error', error => finish(reject, error));
         req.end();
     });
+}
+
+function externalGet(url, extraHeaders = {}, timeoutMs = 9000, options = {}) {
+    return withMarketDataGateway(url, options, () => _rawExternalGet(url, extraHeaders, timeoutMs, options));
 }
 
 /* Alias para GDELT con gestión de rate-limit 429.
@@ -178,7 +187,7 @@ async function _pumpYahooQueue() {
     _yahooPumping = false;
 }
 
-function yahooFetch(url, options) {
+function _rawYahooFetch(url, options) {
     return new Promise((resolve, reject) => {
         if (_yahooQueue.length >= YAHOO_MAX_QUEUED) {
             return reject(Object.assign(new Error('Proveedor ocupado. Intenta en unos segundos.'), { code: 'UPSTREAM_BUSY' }));
@@ -195,4 +204,16 @@ function yahooFetch(url, options) {
     });
 }
 
-module.exports = { externalGet, gdeltFetch, yahooFetch, YF_UA, REJECT_UNAUTHORIZED };
+function yahooFetch(url, options) {
+    return withMarketDataGateway(url, options, () => _rawYahooFetch(url, options));
+}
+
+module.exports = {
+    externalGet,
+    gdeltFetch,
+    yahooFetch,
+    YF_UA,
+    REJECT_UNAUTHORIZED,
+    clearMarketDataGatewayCache,
+    getMarketDataGatewayStats,
+};

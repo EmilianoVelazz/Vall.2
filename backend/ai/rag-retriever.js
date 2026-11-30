@@ -328,10 +328,11 @@ function yahooHistoryUrl(symbol, year = null) {
 
 async function fetchYahooMonthlyHistory(symbol, year = null) {
     if (symbol === 'USD-BASE') return [];
+    const { yahooFetch } = require('../lib/http');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 9000);
     try {
-        const response = await fetch(yahooHistoryUrl(symbol, year), {
+        const response = await yahooFetch(yahooHistoryUrl(symbol, year), {
             signal: controller.signal,
             headers: { 'User-Agent': 'Mozilla/5.0 VALLNews/2.0', Accept: 'application/json' },
         });

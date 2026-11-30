@@ -1000,6 +1000,16 @@ async function runProteinTrainingPipeline({ closedLoopFeedback = null, seedOutOf
 }
 
 if (require.main === module) {
+    // Evita que un socket HTTP/2 inactivo cerrado por un upstream (p. ej. Akamai/USDA)
+    // aborte el proceso mientras persiste en PostgreSQL.
+    process.on('uncaughtException', err => {
+        if (err?.code === 'UND_ERR_SOCKET') {
+            console.warn('[Protein-ML] Socket HTTP/2 inactivo cerrado por upstream (ignorado):', err.message);
+            return;
+        }
+        console.error('[Protein-ML FATAL uncaughtException]', err);
+        process.exit(1);
+    });
     const seedAudit = process.argv.includes('--seed-audit');
     const envNow = Number(process.env.PROTEIN_ML_NOW_MS);
     const now = Number.isFinite(envNow) && envNow > 0 ? envNow : Date.now();

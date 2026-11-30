@@ -919,6 +919,7 @@ async function runProteinTrainingPipeline({ closedLoopFeedback = null, seedOutOf
         runStrictOutOfTimeBacktestAudit,
         evaluateDueProteinPredictions,
         buildClosedLoopAuditAndFeedback,
+        loadCachedClosedLoopAudit,
     } = require('../backend/ml/protein-ml-closed-loop');
 
     let activeFeedback = closedLoopFeedback;
@@ -930,13 +931,14 @@ async function runProteinTrainingPipeline({ closedLoopFeedback = null, seedOutOf
         await persistToDokploy(seriesCatalog, quickPreArtifact);
         const seedRes = await runStrictOutOfTimeBacktestAudit({ seriesCatalog, exogenousPools, supabase: sb, cutoffDaysAgo: 32, now });
         const evalRes = await evaluateDueProteinPredictions({ supabase: sb, now });
-        activeFeedback = await buildClosedLoopAuditAndFeedback({ supabase: sb, now });
+        activeFeedback = await buildClosedLoopAuditAndFeedback({ supabase: sb, now }).catch(() => loadCachedClosedLoopAudit());
         console.log('[Closed-Loop Audit]', JSON.stringify({ seedRes, evalRes, auditSummary: activeFeedback?.summary }));
     } else if (!activeFeedback) {
         const sb = getDokployClient();
         await evaluateDueProteinPredictions({ supabase: sb, now }).catch(() => {});
-        activeFeedback = await buildClosedLoopAuditAndFeedback({ supabase: sb, now }).catch(() => null);
+        activeFeedback = await buildClosedLoopAuditAndFeedback({ supabase: sb, now }).catch(() => loadCachedClosedLoopAudit());
     }
+    if (!activeFeedback) activeFeedback = loadCachedClosedLoopAudit();
 
     console.log('[3.8/5] Escaneando noticias sanitarias y comerciales NLP (H5N1, PPA, Gusano Barrenador, Aranceles)...');
     const { fetchAndClassifyProteinNlpEvents, loadCachedNlpEvents } = require('../backend/ml/protein-nlp-events');

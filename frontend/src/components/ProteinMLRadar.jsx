@@ -82,10 +82,11 @@ function classifyClosedLoopTrust(slice) {
 export default function ProteinMLRadar({ activeSpecies = 'all', onSelectSpecies }) {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const userEmail = typeof user === 'string' ? user : (user?.email || '');
   const [data, setData] = useState(null);
 
   const openInOrion = (opts) => {
-    const handoff = buildMarranasOrionHandoff({ ...opts, data, accountEmail: user || '' });
+    const handoff = buildMarranasOrionHandoff({ ...opts, data, accountEmail: userEmail });
     writeOrionReportHandoff(handoff);
     navigate('/orion');
   };
@@ -654,7 +655,7 @@ export default function ProteinMLRadar({ activeSpecies = 'all', onSelectSpecies 
       )}
 
       <MarranasSimulator
-        key={'protein-budget-'+String(user || 'guest')}
+        key={'protein-budget-' + (userEmail || 'guest')}
         forecasts={data.forecasts || []}
         activeSpecies={activeSpecies}
         horizon={horizon}
@@ -662,7 +663,7 @@ export default function ProteinMLRadar({ activeSpecies = 'all', onSelectSpecies 
       />
 
       <FeedCostScenarios
-        key={'protein-feed-scenarios-'+String(user || 'guest')}
+        key={'protein-feed-scenarios-' + (userEmail || 'guest')}
         onOpenInOrion={openInOrion}
       />
 

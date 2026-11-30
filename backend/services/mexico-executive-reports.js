@@ -177,7 +177,10 @@ function mergeSourceInput(current,previous,key) {
         return [...values.values()];
     };
     if(key==='macro')return {...current,indicators:merge(current.indicators,previous.indicators,item=>(item.id || item.label)+'|'+item.unit,item=>finite(item?.value))};
-    if(key==='bmv')return {...current,bmv:merge(current.bmv,previous.bmv,item=>(item.symbol || item.name)+'|'+item.currency,item=>finite(item?.price)&&item.price>0)};
+    if(key==='bmv'){
+        const freshIpc = finite(current.ipc?.price) && current.ipc.price > 0 ? current.ipc : (previous.ipc ? { ...previous.ipc, quoteStatus: 'preserved' } : null);
+        return { ...current, ipc: freshIpc, bmv: merge(current.bmv, previous.bmv, item => (item.symbol || item.name) + '|' + item.currency, item => finite(item?.price) && item.price > 0) };
+    }
     const prices={...current.prices};
     for(const species of ['pork','beef','chicken','egg']){
         const fresh=current.prices?.[species],prior=previous.prices?.[species];

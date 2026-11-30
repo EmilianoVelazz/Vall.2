@@ -470,7 +470,24 @@ async function buildPredictiveShowcase({ offlineOnly = false, persistSupabase = 
         } catch { /* serie insuficiente */ }
     }
 
-    const empiricalElasticities = estimateCrossAssetElasticities(rawSeriesBySymbol).slice(0, 12);
+    const tierOf = sym => {
+        const s = String(sym || '').toUpperCase();
+        if (/^(?:USDMXN=X|EURUSD=X|CL=F|WTI-LOCAL|NATGAS-LOCAL|COPPER-LOCAL|ALUMINUM-LOCAL)$/.test(s)) return 1; // Macro / FX / Energía / Metales
+        if (/^(?:ZC=F|ZS=F|ZW=F|CORN-LOCAL|WHEAT-LOCAL|SOYBEANS-LOCAL)$/.test(s)) return 2; // Granos e insumos
+        return 3; // Proteínas (HE=F, LE=F) y Renta Variable (^MXX, GRUMAB.MX)
+    };
+    const empiricalElasticities = estimateCrossAssetElasticities(rawSeriesBySymbol)
+        .filter(pair => {
+            if (!pair || pair.driver === pair.target) return false;
+            const dTier = tierOf(pair.driver);
+            const tTier = tierOf(pair.target);
+            // Jerarquía causal: Macro/Energía/FX (1) -> Granos (2) o Proteínas/Acciones (3); Granos (2) -> Proteínas/Acciones (3)
+            return dTier < tTier
+                && Number(pair.r2) >= 0.02
+                && Number.isFinite(pair.elasticity)
+                && Math.abs(pair.elasticity) <= 5;
+        })
+        .slice(0, 12);
     let sniimSnapshot = {};
     try {
         const sniimFile = path.resolve(__dirname, '../sniim-cache.json');

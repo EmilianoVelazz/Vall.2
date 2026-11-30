@@ -83,12 +83,16 @@ export default function FeedCostScenarios({ onOpenInOrion }) {
     try {
       const payload = await reportJsonRequest('/api/finance-executive-reports');
       const fx = payload.data?.find((item) => item.key === 'fx');
-      const pair = (fx?.sourceSnapshot?.pairs || []).find((item) => /USD\s*\/\s*MXN/i.test(item.label || item.symbol || ''));
-      const rate = Number(pair?.value);
+      const fxList = fx?.sourceSnapshot?.fx || fx?.sourceSnapshot?.pairs || [];
+      const pair = fxList.find((item) => /USD\s*\/\s*MXN/i.test(item.label || item.symbol || ''))
+        || (fx?.sourceSnapshot?.fxHistory?.value ? fx.sourceSnapshot.fxHistory : null);
+      const refPoint = fx?.dailyReferences?.find((d) => /USD\s*\/\s*MXN/i.test(d.label || ''))?.points?.at(-1);
+      const rate = Number(pair?.value ?? refPoint?.value);
+      const stamp = pair?.observedAt || pair?.updatedAt || refPoint?.date || fx?.generatedAt?.slice(0, 10) || 'corte actual';
       if (Number.isFinite(rate) && rate > 0) {
         setIllustrative(false);
         setInput((prev) => ({ ...prev, usdMxn: rate.toFixed(4) }));
-        setPrefillNotice(`Tipo de cambio vigente cargado: ${rate.toFixed(4)} MXN/USD (${pair.observedAt || fx.generatedAt?.slice(0, 10) || 'corte actual'}).`);
+        setPrefillNotice(`Tipo de cambio vigente cargado: ${rate.toFixed(4)} MXN/USD (${String(stamp).slice(0, 10)}).`);
       } else {
         setPrefillNotice('No se encontró USD/MXN vigente en el último corte de Finanzas; captúralo manualmente.');
       }

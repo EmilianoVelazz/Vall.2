@@ -3781,7 +3781,7 @@
             try {
                 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
                 if (!SpeechRec) {
-                    window.alert('Tu navegador no soporta el reconocimiento de voz en vivo. Usa Google Chrome o Edge.');
+                    showInlineNotice('Tu navegador no soporta el reconocimiento de voz en vivo. Usa Google Chrome o Edge.', 'warning');
                     continuousVoiceMode = false;
                     return;
                 }
@@ -3874,7 +3874,7 @@
                     checkAudio();
                 }
             } catch (error) {
-                window.alert('No se pudo acceder al micrófono para hablar con ORION.');
+                showInlineNotice('No se pudo acceder al micrófono para hablar con ORION.', 'warning');
                 continuousVoiceMode = false;
                 stopRecording();
                 if (els.voiceOverlay) els.voiceOverlay.hidden = true;

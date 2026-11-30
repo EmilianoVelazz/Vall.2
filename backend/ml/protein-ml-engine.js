@@ -1534,6 +1534,8 @@ function computeProteinTransmissionMatrix(seriesCatalog = [], exogenousPools = {
                 if (pair?.target === s.symbol
                     && pair.driver !== s.symbol
                     && Number(pair.sampleCount) >= 24
+                    && Number(pair.r2) >= 0.02
+                    && Math.abs(Number(pair.standardizedBeta) || 0) >= 0.002
                     && Number.isFinite(pair.elasticity)
                     && Math.abs(pair.elasticity) > 0
                     && Math.abs(pair.elasticity) <= 5) {

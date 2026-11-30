@@ -556,9 +556,9 @@ function pdfExecutiveChapter(document, index, heading, caption = '') {
     const y = document.y;
     document.rect(x, y, width, 22).fillAndStroke('#F3F4F6', '#9CA3AF');
     document.rect(x, y, 27, 22).fill('#1F2937');
-    document.fillColor('#ffffff').font('Helvetica-Bold').fontSize(7).text(String(index).padStart(2, '0'), x, y + 7.5, { width: 27, align: 'center' });
-    document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(7.7).text(heading, x + 37, y + 7.5, { characterSpacing: .55, width: width * .58, ellipsis: true });
-    if (caption) document.fillColor('#6B7280').font('Helvetica').fontSize(6).text(caption, x + width * .48, y + 7.5, { width: width * .48 - 12, align: 'right', ellipsis: true });
+    document.fillColor('#ffffff').font('Helvetica-Bold').fontSize(7.5).text(String(index).padStart(2, '0'), x, y + 7, { width: 27, align: 'center' });
+    document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(8).text(heading, x + 37, y + 7, { characterSpacing: .45, width: width * .56, ellipsis: true });
+    if (caption) document.fillColor('#6B7280').font('Helvetica').fontSize(7.5).text(caption, x + width * .48, y + 7, { width: width * .48 - 12, align: 'right', ellipsis: true });
     pdfResetFlow(document, y + 32);
 }
 
@@ -566,7 +566,7 @@ function pdfVisualOpening(document, report) {
     const x = document.page.margins.left;
     const width = document.page.width - document.page.margins.left - document.page.margins.right;
     pdfExecutiveChapter(document, 1, 'GRAFICAS DEL CORTE', 'Evidencia visual para contrastar la lectura');
-    document.fillColor('#4B5563').font('Helvetica').fontSize(7.5).text(
+    document.fillColor('#4B5563').font('Helvetica').fontSize(8).text(
         `Lectura visual de ${report.eyebrow || report.title || 'las variables del informe'}. Cada grafica conserva su propia escala; se debe confirmar la unidad y el horario de cada fuente antes de comparar niveles entre series.`,
         x,
         document.y,
@@ -578,16 +578,16 @@ function pdfVisualOpening(document, report) {
 function pdfVisualReading(document) {
     const x = document.page.margins.left;
     const width = document.page.width - document.page.margins.left - document.page.margins.right;
-    const needed = 78;
+    const needed = 82;
     const bottom = document.page.height - document.page.margins.bottom;
     // Sólo ocupa espacio ya disponible en la última página visual. Así no
     // abre una hoja adicional sólo para una nota y conserva el flujo visual.
     if (document.y + needed > bottom) return;
     const y = document.y + 8;
-    document.rect(x, y, width, 68).fillAndStroke('#F3F4F6', '#D1D5DB');
-    document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(6.1).text('CRITERIO DE LECTURA VISUAL', x + 11, y + 10, { characterSpacing: .42 });
-    document.fillColor('#4B5563').font('Helvetica').fontSize(6.75).text('Las gráficas describen observaciones y no sustituyen la fuente primaria. Una trayectoria reciente no confirma causalidad, ni constituye un pronóstico o una recomendación. Confirma la unidad, el horario de corte y el hecho que podría cambiar la señal.', x + 11, y + 22, { width: width - 22, height: 34, lineGap: 1.5, ellipsis: true });
-    pdfResetFlow(document, y + 78);
+    document.rect(x, y, width, 72).fillAndStroke('#F3F4F6', '#D1D5DB');
+    document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(7.5).text('CRITERIO DE LECTURA VISUAL', x + 11, y + 10, { characterSpacing: .35 });
+    document.fillColor('#4B5563').font('Helvetica').fontSize(7.5).text('Las gráficas describen observaciones y no sustituyen la fuente primaria. Una trayectoria reciente no confirma causalidad, ni constituye un pronóstico o una recomendación. Confirma la unidad, el horario de corte y el hecho que podría cambiar la señal.', x + 11, y + 23, { width: width - 22, lineGap: 1.5 });
+    pdfResetFlow(document, y + 82);
 }
 
 function pdfDataOpening(document) {
@@ -708,7 +708,7 @@ function pdfBeforeAfter(document, rows) {
     const count = Math.min(rows.length, 4); const rowCount = Math.ceil(count / columns);
     ensurePdfSpace(document, 31 + rowCount * height + Math.max(0, rowCount - 1) * gap + 16);
     document.fillColor(PDF_COLORS.blue).font('Helvetica-Bold').fontSize(10.8).text('ANTES VS. AHORA', x, document.y, { characterSpacing: .28 });
-    document.fillColor(PDF_COLORS.muted).font('Helvetica').fontSize(7.1).text('Cierre previo verificable frente al corte actual de la misma serie.', x, document.y + 15, { width: contentWidth });
+    document.fillColor(PDF_COLORS.muted).font('Helvetica').fontSize(7.5).text('Cierre previo verificable frente al corte actual de la misma serie.', x, document.y + 15, { width: contentWidth });
     const startY = document.y + 30;
     rows.slice(0, count).forEach((item, index) => {
         const column = index % columns; const row = Math.floor(index / columns);
@@ -717,12 +717,12 @@ function pdfBeforeAfter(document, rows) {
         const accent = positive ? '#269b79' : '#b04772';
         document.roundedRect(cardX, cardY, width, height, 7).fillAndStroke('#F9FAFB', '#D1D5DB');
         document.rect(cardX, cardY, 4, height).fill(accent);
-        document.fillColor(PDF_COLORS.navy).font('Helvetica-Bold').fontSize(7.4).text(item.label, cardX + 12, cardY + 9, { width: width - 24, ellipsis: true });
-        document.fillColor('#6B7280').font('Helvetica-Bold').fontSize(5.9).text('ANTES', cardX + 12, cardY + 29);
+        document.fillColor(PDF_COLORS.navy).font('Helvetica-Bold').fontSize(7.8).text(item.label, cardX + 12, cardY + 9, { width: width - 24, ellipsis: true });
+        document.fillColor('#6B7280').font('Helvetica-Bold').fontSize(7.5).text('ANTES', cardX + 12, cardY + 27);
         document.fillColor(PDF_COLORS.ink).font('Helvetica-Bold').fontSize(9).text(`${pdfValue(item.previous)}${item.unit ? ` ${item.unit}` : ''}`, cardX + 12, cardY + 38, { width: width * .43, ellipsis: true });
-        document.fillColor('#6B7280').font('Helvetica-Bold').fontSize(5.9).text('AHORA', cardX + width * .52, cardY + 29);
+        document.fillColor('#6B7280').font('Helvetica-Bold').fontSize(7.5).text('AHORA', cardX + width * .52, cardY + 27);
         document.fillColor(PDF_COLORS.ink).font('Helvetica-Bold').fontSize(9).text(`${pdfValue(item.current)}${item.unit ? ` ${item.unit}` : ''}`, cardX + width * .52, cardY + 38, { width: width * .35, ellipsis: true });
-        document.fillColor(accent).font('Helvetica-Bold').fontSize(7.2).text(`${item.change >= 0 ? '+' : ''}${item.change.toFixed(2)}%`, cardX + 12, cardY + 62, { width: width - 24, align: 'right' });
+        document.fillColor(accent).font('Helvetica-Bold').fontSize(7.8).text(`${item.change >= 0 ? '+' : ''}${item.change.toFixed(2)}%`, cardX + 12, cardY + 61, { width: width - 24, align: 'right' });
     });
     pdfResetFlow(document, startY + rowCount * height + Math.max(0, rowCount - 1) * gap + 16);
 }
@@ -734,19 +734,25 @@ function pdfDecisionSnapshot(document, report) {
     const thesis = brief.thesis || report.summary;
     const question = brief.committeeQuestion || '¿Qué dato verificable debe confirmar el comité antes de decidir?';
     if (!thesis && !question) return;
-    ensurePdfSpace(document, 118);
     const x = document.page.margins.left;
     const width = document.page.width - document.page.margins.left - document.page.margins.right;
-    const y = document.y;
     const split = Math.round(width * .61);
-    document.roundedRect(x, y, width, 104, 9).fillAndStroke(PDF_COLORS.midnight, '#4B5563');
-    document.rect(x, y, 5, 104).fill(PDF_COLORS.gold);
-    document.fillColor('#9CA3AF').font('Helvetica-Bold').fontSize(6.8).text('LECTURA PARA DIRECCIÓN', x + 18, y + 15, { characterSpacing: .8 });
-    document.fillColor('#EDEDED').font('Helvetica').fontSize(8.55).text(thesis || 'El corte no contiene una tesis adicional.', x + 18, y + 31, { width: split - 33, height: 53, lineGap: 2, ellipsis: true });
-    document.strokeColor('#4B5563').lineWidth(.65).moveTo(x + split, y + 15).lineTo(x + split, y + 88).stroke();
-    document.fillColor('#9CA3AF').font('Helvetica-Bold').fontSize(6.3).text('PREGUNTA DE DECISIÓN', x + split + 17, y + 15, { width: width - split - 29, characterSpacing: .65 });
-    document.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8.35).text(question, x + split + 17, y + 31, { width: width - split - 31, height: 55, lineGap: 1.8, ellipsis: true });
-    pdfResetFlow(document, y + 122);
+    const thesisText = thesis || 'El corte no contiene una tesis adicional.';
+    document.font('Helvetica').fontSize(8.55);
+    const thesisHeight = document.heightOfString(thesisText, { width: split - 33, lineGap: 2 });
+    document.font('Helvetica-Bold').fontSize(8.35);
+    const questionHeight = document.heightOfString(question, { width: width - split - 31, lineGap: 1.8 });
+    const boxHeight = Math.max(104, Math.ceil(Math.max(thesisHeight, questionHeight)) + 48);
+    ensurePdfSpace(document, boxHeight + 16);
+    const y = document.y;
+    document.roundedRect(x, y, width, boxHeight, 9).fillAndStroke(PDF_COLORS.midnight, '#4B5563');
+    document.rect(x, y, 5, boxHeight).fill(PDF_COLORS.gold);
+    document.fillColor('#9CA3AF').font('Helvetica-Bold').fontSize(7.5).text('LECTURA PARA DIRECCIÓN', x + 18, y + 14, { characterSpacing: .6 });
+    document.fillColor('#EDEDED').font('Helvetica').fontSize(8.55).text(thesisText, x + 18, y + 30, { width: split - 33, lineGap: 2 });
+    document.strokeColor('#4B5563').lineWidth(.65).moveTo(x + split, y + 14).lineTo(x + split, y + boxHeight - 14).stroke();
+    document.fillColor('#9CA3AF').font('Helvetica-Bold').fontSize(7.5).text('PREGUNTA DE DECISIÓN', x + split + 17, y + 14, { width: width - split - 29, characterSpacing: .5 });
+    document.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8.35).text(question, x + split + 17, y + 30, { width: width - split - 31, lineGap: 1.8 });
+    pdfResetFlow(document, y + boxHeight + 18);
 }
 
 function pdfReportPassport(document, report) {
@@ -759,17 +765,17 @@ function pdfReportPassport(document, report) {
         { label: 'HORIZONTE', value: personalization.horizon },
         { label: 'FUENTES', value: `${report.sources?.length || 0} referencias` },
     ];
-    ensurePdfSpace(document, 70);
-    document.fillColor(PDF_COLORS.muted).font('Helvetica-Bold').fontSize(6.55).text('FICHA DE CONTROL DEL CORTE', x, document.y, { characterSpacing: .72 });
-    const y = document.y + 14; const gap = 7; const cardWidth = (contentWidth - gap * 3) / 4;
+    ensurePdfSpace(document, 76);
+    document.fillColor(PDF_COLORS.muted).font('Helvetica-Bold').fontSize(7.5).text('FICHA DE CONTROL DEL CORTE', x, document.y, { characterSpacing: .6 });
+    const y = document.y + 15; const gap = 7; const cardWidth = (contentWidth - gap * 3) / 4;
     items.forEach((item, index) => {
         const cardX = x + index * (cardWidth + gap);
-        document.roundedRect(cardX, y, cardWidth, 43, 6).fillAndStroke('#F9FAFB', '#D1D5DB');
-        document.rect(cardX, y, 3, 43).fill(index === 0 ? PDF_COLORS.gold : index % 2 ? PDF_COLORS.cyan : PDF_COLORS.blue);
-        document.fillColor('#6B7280').font('Helvetica-Bold').fontSize(5.35).text(item.label, cardX + 9, y + 8, { width: cardWidth - 16, ellipsis: true });
-        document.fillColor(PDF_COLORS.navy).font('Helvetica-Bold').fontSize(index === 0 ? 6.3 : 7.3).text(item.value, cardX + 9, y + 19, { width: cardWidth - 16, height: 15, ellipsis: true });
+        document.roundedRect(cardX, y, cardWidth, 46, 6).fillAndStroke('#F9FAFB', '#D1D5DB');
+        document.rect(cardX, y, 3, 46).fill(index === 0 ? PDF_COLORS.gold : index % 2 ? PDF_COLORS.cyan : PDF_COLORS.blue);
+        document.fillColor('#6B7280').font('Helvetica-Bold').fontSize(7.5).text(item.label, cardX + 9, y + 8, { width: cardWidth - 16, ellipsis: true });
+        document.fillColor(PDF_COLORS.navy).font('Helvetica-Bold').fontSize(7.5).text(item.value, cardX + 9, y + 21, { width: cardWidth - 16, height: 18, ellipsis: true });
     });
-    pdfResetFlow(document, y + 56);
+    pdfResetFlow(document, y + 60);
 }
 
 function pdfDecisionMap(document, report) {

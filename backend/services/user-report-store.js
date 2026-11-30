@@ -2,6 +2,10 @@
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const crypto=require('node:crypto');
+const {createClient}=require('@supabase/supabase-js');
+const {connectDatabase}=require('../lib/database-connection');
+const {reportDeadline}=require('../lib/report-deadline');
+const {configureSystemTrust}=require('../lib/tls-trust');
 const {IS_VERCEL}=require('../lib/config');
 const {normalizePreferences}=require('../lib/executive-report-preferences');
 const {normalizePreferenceOverrides}=require('../lib/report-preference-overrides');
@@ -91,26 +95,209 @@ function normalizeReport(input) {
     if(Buffer.byteLength(JSON.stringify(report))>reportSizeLimit(input)) throw failure('El informe excede el tamaño permitido.',413);
     return normalizeEquityEvidence(report);
 }
-function createUserReportStore({directory=process.env.VALL_REPORT_EDITIONS_DIR || (IS_VERCEL ? '/tmp/vall-private-editions' : path.join(__dirname,'../generated-reports/editions')),maxReports=50}={}) {
+const USER_EDITIONS_TABLE='user_report_editions';
+const DEFAULT_EDITIONS_DIR=process.env.VALL_REPORT_EDITIONS_DIR || (IS_VERCEL ? '/tmp/vall-private-editions' : path.join(__dirname,'../generated-reports/editions'));
+
+function createUserReportStore({
+    directory=DEFAULT_EDITIONS_DIR,
+    maxReports=50,
+    clientFactory=null,
+    connect=null,
+    timeoutMs=5000,
+    writeTimeoutMs=15000,
+    localOnly=process.env.VALL_REPORT_STORAGE_LOCAL_ONLY==='true',
+    useRemote,
+}={}) {
     const root=path.resolve(directory),pending=new Map();
-    const folder=owner=>{if(!owner) throw failure('Inicia sesión para consultar tus informes.',401);return path.join(root,crypto.createHash('sha256').update(String(owner).trim().toLowerCase()).digest('hex'));};
+    const isDefaultDir=root===path.resolve(DEFAULT_EDITIONS_DIR);
+    const hasCustomRemote=Boolean(clientFactory || connect);
+    const hasEnvDb=Boolean((process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) && process.env.SUPABASE_SERVICE_ROLE_KEY)
+        || Boolean(process.env.DATABASE_URL || process.env.SUPABASE_DB_URL || process.env.PGHOST);
+    const remoteEnabled=!localOnly && (
+        useRemote===true
+        || hasCustomRemote
+        || (useRemote!==false && isDefaultDir && process.env.NODE_ENV!=='test' && hasEnvDb)
+    );
+    const resolveClientFactory=clientFactory || createClient;
+    const resolveConnect=connect || connectDatabase;
+    let supaClient=null;
+
+    const ownerHash=owner=>{if(!owner) throw failure('Inicia sesión para consultar tus informes.',401);return crypto.createHash('sha256').update(String(owner).trim().toLowerCase()).digest('hex');};
+    const folder=owner=>path.join(root,ownerHash(owner));
     const file=(owner,id)=>{if(!ID.test(String(id))) throw failure('Informe no válido.',400);return path.join(folder(owner),id+'.json');};
-    async function get(owner,id) {
+    const requestWithSignal=(request,signal)=>typeof request.abortSignal==='function' ? request.abortSignal(signal) : request;
+
+    function serviceClient() {
+        const url=process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+        const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
+        if(!clientFactory && (!url || !key)) return null;
+        if(!clientFactory) configureSystemTrust();
+        if(!supaClient) supaClient=resolveClientFactory(url || 'https://fixture.local',key || 'fixture-key',{auth:{persistSession:false,autoRefreshToken:false}});
+        return supaClient;
+    }
+
+    async function withDb(restOp,pgOp,budget=timeoutMs) {
+        const service=serviceClient();
+        if(service) {
+            try { return {ok:true,value:await reportDeadline(signal=>restOp(service,signal),budget)}; }
+            catch(error) { console.warn('[user-reports] REST no disponible; evaluando PostgreSQL:',error?.message || 'REST_ERROR'); }
+        }
+        try {
+            const result=await reportDeadline(async signal=>{
+                const db=await resolveConnect();
+                if(!db) return {connected:false};
+                try { signal.throwIfAborted(); return {connected:true,value:await pgOp(db,signal)}; }
+                finally { await db.end().catch(()=>{}); }
+            },budget);
+            if(result.connected) return {ok:true,value:result.value};
+        } catch(error) { console.warn('[user-reports] PostgreSQL no disponible:',error?.code || error?.message || 'DB_ERROR'); }
+        return {ok:false};
+    }
+
+    async function diskGet(owner,id) {
         const target=file(owner,id);
         try {const size=(await fs.stat(target)).size;if(size>require('../../shared/report-panorama.mjs').PANORAMA_MAX_BYTES+64*1024)throw failure('El archivo del informe no es válido.',500);const value=JSON.parse(await fs.readFile(target,'utf8'));if(size>(reportSizeLimit(value)===384*1024 ? 420*1024 : reportSizeLimit(value)+64*1024))throw failure('El archivo del informe no es válido.',500);return normalizeEquityEvidence(value);}
         catch(error) {if(error.code==='ENOENT') return null;throw error;}
     }
-    async function list(owner) {
+
+    async function diskList(owner) {
         let names;try {names=await fs.readdir(folder(owner));} catch(error) {if(error.code==='ENOENT') return [];throw error;}
-        const reports=await Promise.all(names.filter(name=>ID.test(name.slice(0,-5)) && name.endsWith('.json')).slice(0,maxReports).map(name=>get(owner,name.slice(0,-5))));
+        const reports=await Promise.all(names.filter(name=>ID.test(name.slice(0,-5)) && name.endsWith('.json')).slice(0,maxReports).map(name=>diskGet(owner,name.slice(0,-5))));
         return reports.filter(Boolean).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).map(report=>({key:report.key,editionId:report.editionId,editionVersion:report.editionVersion,title:report.title,eyebrow:'Tu informe guardado',updatedAt:report.updatedAt,userEdition:true}));
     }
+
+    async function diskMirrorWrite(owner,saved) {
+        try {
+            const key=folder(owner);
+            await fs.mkdir(key,{recursive:true,mode:0o700});
+            const target=file(owner,saved.editionId),temporary=target+'.'+crypto.randomUUID()+'.tmp';
+            try {await fs.writeFile(temporary,JSON.stringify(saved),{flag:'wx',mode:0o600});await fs.rename(temporary,target);} finally {await fs.unlink(temporary).catch(()=>{});}
+        } catch { /* El espejo local es secundario cuando la BD está activa. */ }
+    }
+
+    async function dbGetRow(hash,id) {
+        return withDb(
+            async (service,signal)=>{
+                const {data,error}=await requestWithSignal(service.from(USER_EDITIONS_TABLE).select('edition_id, edition_version, title, report, creation_digest, deleted_at, created_at, updated_at').eq('owner_hash',hash).eq('edition_id',id).maybeSingle(),signal);
+                signal.throwIfAborted();
+                if(error) throw error;
+                return data || null;
+            },
+            async (db,signal)=>{
+                const {rows}=await db.query(`SELECT edition_id, edition_version, title, report, creation_digest, deleted_at, created_at, updated_at FROM ${USER_EDITIONS_TABLE} WHERE owner_hash=$1 AND edition_id=$2`,[hash,id]);
+                signal.throwIfAborted();
+                return rows[0] || null;
+            },
+        );
+    }
+
+    async function get(owner,id) {
+        if(!ID.test(String(id))) throw failure('Informe no válido.',400);
+        const hash=ownerHash(owner);
+        if(remoteEnabled) {
+            const res=await dbGetRow(hash,id);
+            if(res.ok) {
+                if(!res.value || res.value.deleted_at) return null;
+                return normalizeEquityEvidence(res.value.report);
+            }
+            if(IS_VERCEL) throw failure('No se pudo acceder al almacenamiento de informes. Intenta de nuevo.',503);
+        }
+        return diskGet(owner,id);
+    }
+
+    async function list(owner) {
+        const hash=ownerHash(owner);
+        if(remoteEnabled) {
+            const res=await withDb(
+                async (service,signal)=>{
+                    const {data,error}=await requestWithSignal(service.from(USER_EDITIONS_TABLE).select('edition_id, edition_version, title, updated_at').eq('owner_hash',hash).is('deleted_at',null).order('updated_at',{ascending:false}).limit(maxReports),signal);
+                    signal.throwIfAborted();
+                    if(error) throw error;
+                    return data || [];
+                },
+                async (db,signal)=>{
+                    const {rows}=await db.query(`SELECT edition_id, edition_version, title, updated_at FROM ${USER_EDITIONS_TABLE} WHERE owner_hash=$1 AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT $2`,[hash,maxReports]);
+                    signal.throwIfAborted();
+                    return rows;
+                },
+            );
+            if(res.ok) {
+                return res.value.map(row=>({
+                    key:'edition_'+row.edition_id,
+                    editionId:row.edition_id,
+                    editionVersion:Number(row.edition_version),
+                    title:row.title,
+                    eyebrow:'Tu informe guardado',
+                    updatedAt:new Date(row.updated_at).toISOString(),
+                    userEdition:true,
+                }));
+            }
+            if(IS_VERCEL) throw failure('No se pudo consultar Mis informes. Intenta de nuevo.',503);
+        }
+        return diskList(owner);
+    }
+
     async function save(owner,{id,version,report,creationId}) {
         if(creationId!=null && (!ID.test(String(creationId)) || typeof creationId!=='string' || id)) throw failure('La identidad del nuevo borrador no es válida.');
+        const hash=ownerHash(owner);
         const key=folder(owner),previous=pending.get(key)||Promise.resolve();
         const work=previous.catch(()=>{}).then(async()=>{
-            const normalized=normalizeReport(report),existing=id || creationId ? await get(owner,id || creationId) : null;
+            const normalized=normalizeReport(report);
             const digest=creationId ? creationDigest(normalized,report) : undefined;
+
+            if(remoteEnabled) {
+                let existingRow=null,dbReachable=true;
+                if(id || creationId) {
+                    const lookup=await dbGetRow(hash,id || creationId);
+                    if(!lookup.ok) dbReachable=false;
+                    else existingRow=lookup.value;
+                }
+                if(dbReachable) {
+                    if(creationId && existingRow?.deleted_at) {
+                        throw Object.assign(failure('El informe de este borrador ya fue eliminado. Un reintento no lo recreará.',410),{code:'REPORT_CREATION_REMOVED'});
+                    }
+                    const existing=existingRow && !existingRow.deleted_at ? normalizeEquityEvidence(existingRow.report) : null;
+                    if(creationId && existing) {
+                        if(existing.creationDigest===digest) return existing;
+                        throw Object.assign(failure('Este borrador ya se guardó con otro contenido. Conservamos ambos textos; guarda el actual como un informe nuevo.',409),{code:'REPORT_CREATION_CONFLICT'});
+                    }
+                    if(id && !existing) throw failure('No se encontró tu informe.',404);
+                    if(existing && Number(version)!==existing.editionVersion) throw failure('El informe cambió en otra pestaña. Abre la versión guardada o guarda tu edición como un informe nuevo.',409);
+                    if(!id && (await list(owner)).length>=maxReports) throw failure('Llegaste al límite de informes. Conserva el borrador y elimina un informe guardado antes de crear otro.',409);
+                    const editionId=id || creationId || crypto.randomUUID(),stamp=new Date().toISOString();
+                    const saved={...normalized,key:'edition_'+editionId,editionId,editionVersion:(existing?.editionVersion||0)+1,createdAt:existing?.createdAt||stamp,updatedAt:stamp,...(digest || existing?.creationDigest ? {creationDigest:digest || existing.creationDigest} : {})};
+                    const dbRow={owner_hash:hash,edition_id:editionId,edition_version:saved.editionVersion,title:saved.title,report:saved,creation_digest:saved.creationDigest || null,deleted_at:null,created_at:saved.createdAt,updated_at:saved.updatedAt};
+                    const written=await withDb(
+                        async (service,signal)=>{
+                            const {error}=await requestWithSignal(service.from(USER_EDITIONS_TABLE).upsert(dbRow,{onConflict:'owner_hash,edition_id'}),signal);
+                            signal.throwIfAborted();
+                            if(error) throw error;
+                            return true;
+                        },
+                        async (db,signal)=>{
+                            await db.query(
+                                `INSERT INTO ${USER_EDITIONS_TABLE} (owner_hash,edition_id,edition_version,title,report,creation_digest,deleted_at,created_at,updated_at)
+                                 VALUES ($1,$2,$3,$4,$5::jsonb,$6,NULL,$7,$8)
+                                 ON CONFLICT (owner_hash,edition_id) DO UPDATE SET
+                                 edition_version=EXCLUDED.edition_version,title=EXCLUDED.title,report=EXCLUDED.report,
+                                 creation_digest=COALESCE(EXCLUDED.creation_digest,${USER_EDITIONS_TABLE}.creation_digest),
+                                 deleted_at=NULL,updated_at=EXCLUDED.updated_at`,
+                                [dbRow.owner_hash,dbRow.edition_id,dbRow.edition_version,dbRow.title,JSON.stringify(dbRow.report),dbRow.creation_digest,dbRow.created_at,dbRow.updated_at],
+                            );
+                            signal.throwIfAborted();
+                            return true;
+                        },
+                        writeTimeoutMs,
+                    );
+                    if(written.ok) {
+                        await diskMirrorWrite(owner,saved);
+                        return saved;
+                    }
+                }
+                if(IS_VERCEL) throw failure('No se pudo guardar tu informe en la base de datos. Intenta de nuevo.',503);
+            }
+
+            const existing=id || creationId ? await diskGet(owner,id || creationId) : null;
             if(creationId && existing) {
                 if(existing.creationDigest===digest) return existing;
                 throw Object.assign(failure('Este borrador ya se guardó con otro contenido. Conservamos ambos textos; guarda el actual como un informe nuevo.',409),{code:'REPORT_CREATION_CONFLICT'});
@@ -121,7 +308,7 @@ function createUserReportStore({directory=process.env.VALL_REPORT_EDITIONS_DIR |
             }
             if(id && !existing) throw failure('No se encontró tu informe.',404);
             if(existing && Number(version)!==existing.editionVersion) throw failure('El informe cambió en otra pestaña. Abre la versión guardada o guarda tu edición como un informe nuevo.',409);
-            if(!id && (await list(owner)).length>=maxReports) throw failure('Llegaste al límite de informes. Conserva el borrador y elimina un informe guardado antes de crear otro.',409);
+            if(!id && (await diskList(owner)).length>=maxReports) throw failure('Llegaste al límite de informes. Conserva el borrador y elimina un informe guardado antes de crear otro.',409);
             const editionId=id || creationId || crypto.randomUUID(),stamp=new Date().toISOString();
             const saved={...normalized,key:'edition_'+editionId,editionId,editionVersion:(existing?.editionVersion||0)+1,createdAt:existing?.createdAt||stamp,updatedAt:stamp,...(digest || existing?.creationDigest ? {creationDigest:digest || existing.creationDigest} : {})};
             await fs.mkdir(key,{recursive:true,mode:0o700});
@@ -132,14 +319,52 @@ function createUserReportStore({directory=process.env.VALL_REPORT_EDITIONS_DIR |
         pending.set(key,work);
         try {return await work;} finally {if(pending.get(key)===work) pending.delete(key);}
     }
+
     async function remove(owner,{id,version}) {
+        const hash=ownerHash(owner);
         const key=folder(owner),target=file(owner,id);
         if(!Number.isInteger(version) || version<1) throw failure('Abre o actualiza el informe antes de eliminarlo.');
         // Guardar y eliminar comparten la cola de la cuenta: una edición en
         // proceso no puede recrear silenciosamente un documento eliminado.
         const previous=pending.get(key)||Promise.resolve();
         const work=previous.catch(()=>{}).then(async()=>{
-            const existing=await get(owner,id);
+            if(remoteEnabled) {
+                const lookup=await dbGetRow(hash,id);
+                if(lookup.ok) {
+                    const existing=lookup.value && !lookup.value.deleted_at ? normalizeEquityEvidence(lookup.value.report) : null;
+                    if(!existing) throw failure('No se encontró tu informe.',404);
+                    if(version!==existing.editionVersion) throw failure('El informe cambió en otra pestaña. Actualiza Mis informes y revisa la versión antes de eliminarla.',409);
+                    const deletedAt=new Date().toISOString();
+                    const removed=await withDb(
+                        async (service,signal)=>{
+                            const op=existing.creationDigest
+                                ? service.from(USER_EDITIONS_TABLE).update({deleted_at:deletedAt,updated_at:deletedAt}).eq('owner_hash',hash).eq('edition_id',id)
+                                : service.from(USER_EDITIONS_TABLE).delete().eq('owner_hash',hash).eq('edition_id',id);
+                            const {error}=await requestWithSignal(op,signal);
+                            signal.throwIfAborted();
+                            if(error) throw error;
+                            return true;
+                        },
+                        async (db,signal)=>{
+                            if(existing.creationDigest) {
+                                await db.query(`UPDATE ${USER_EDITIONS_TABLE} SET deleted_at=$3, updated_at=$3 WHERE owner_hash=$1 AND edition_id=$2`,[hash,id,deletedAt]);
+                            } else {
+                                await db.query(`DELETE FROM ${USER_EDITIONS_TABLE} WHERE owner_hash=$1 AND edition_id=$2`,[hash,id]);
+                            }
+                            signal.throwIfAborted();
+                            return true;
+                        },
+                        writeTimeoutMs,
+                    );
+                    if(removed.ok) {
+                        await fs.unlink(target).catch(()=>{});
+                        return {editionId:id};
+                    }
+                }
+                if(IS_VERCEL) throw failure('No se pudo eliminar tu informe en la base de datos. Intenta de nuevo.',503);
+            }
+
+            const existing=await diskGet(owner,id);
             if(!existing) throw failure('No se encontró tu informe.',404);
             if(version!==existing.editionVersion) throw failure('El informe cambió en otra pestaña. Actualiza Mis informes y revisa la versión antes de eliminarla.',409);
             if(existing.creationDigest) {
@@ -152,6 +377,13 @@ function createUserReportStore({directory=process.env.VALL_REPORT_EDITIONS_DIR |
         pending.set(key,work);
         try {return await work;} finally {if(pending.get(key)===work) pending.delete(key);}
     }
-    return {list,get,save,remove,storage:IS_VERCEL && root.startsWith('/tmp') ? 'temporary_runtime' : 'persistent_disk'};
+
+    return {
+        list,
+        get,
+        save,
+        remove,
+        storage:remoteEnabled ? 'database' : (IS_VERCEL && root.startsWith('/tmp') ? 'temporary_runtime' : 'persistent_disk'),
+    };
 }
 module.exports={createUserReportStore,normalizeReport,userReportStore:createUserReportStore()};

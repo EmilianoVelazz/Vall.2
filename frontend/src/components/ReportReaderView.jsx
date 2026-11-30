@@ -133,16 +133,27 @@ function ChartResults({ series, unit, compact = false, dataOnly = false, monthly
 }
 
 function YieldCurveVisual({ visual, dashboard = false }) {
-  const t = useReportText(), plot = useRef(null), [width, setWidth] = useState(460);
+  const t = useReportText(), plot = useRef(null), [width, setWidth] = useState(460), [hoveredIndex, setHoveredIndex] = useState(null);
   useEffect(() => { if (!plot.current || typeof ResizeObserver === 'undefined') return undefined; const observer = new ResizeObserver(([entry]) => setWidth(Math.max(160, Math.round(entry.contentRect.width)))); observer.observe(plot.current); return () => observer.disconnect(); }, []);
   const points = visual.curvePoints, height = visual.bondExecutiveCurve ? 280 : 218, pad = { left: 44, right: 16, top: 16, bottom: 35 };
   const sets = visual.curveSets ? visual.curveSets.map((set, index) => ({ ...set, label: t(set.label) + ' · ' + set.date, dash: index === 1 ? '6 3' : index === 2 ? '2 3' : undefined })) : [...(visual.previousDate ? [{ key: 'previous', label: t('Anterior') + ' · ' + visual.previousDate, color: '#8c9fb7' }] : []), { key: 'value', label: t('Actual') + ' · ' + visual.currentDate, color: '#315785' }];
   const scale = chartScale(points.flatMap(point => sets.map(set => point[set.key])).filter(Number.isFinite)), xx = index => pad.left + index / (points.length - 1 || 1) * (width - pad.left - pad.right), yy = value => pad.top + (scale.max - value) / (scale.max - scale.min) * (height - pad.top - pad.bottom);
+  const handleCurvePointer = event => {
+    if (!points.length) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width) return;
+    const svgX = ((event.clientX - rect.left) / rect.width) * width;
+    const ratio = Math.max(0, Math.min(1, (svgX - pad.left) / Math.max(1, width - pad.left - pad.right)));
+    setHoveredIndex(Math.round(ratio * (points.length - 1)));
+  };
+  const activePoint = hoveredIndex !== null ? points[hoveredIndex] : null;
   return <figure className={'erh-chart erh-yield-curve' + (dashboard ? ' erh-market-chart' : '')} aria-label={visual.title}>
     <figcaption><span>{visual.title}</span><small>{visual.unit}{visual.proteinCatalogChart ? ' · ' + t('Catálogo de respaldo') : ''}</small></figcaption>
-    <div ref={plot}><svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={visual.title + ' · ' + visual.currentDate}>
+    {activePoint && <div className="erh-chart-hover-readout" role="status" aria-live="polite"><b>{activePoint.label}</b>{sets.map(set => <span key={set.key}><i style={{ backgroundColor: set.color }} aria-hidden="true" />{set.label}: <strong>{Number.isFinite(activePoint[set.key]) ? `${reportNumber(activePoint[set.key], 3)} %` : t('Sin dato')}</strong></span>)}</div>}
+    <div ref={plot}><svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={visual.title + ' · ' + visual.currentDate} onPointerMove={handleCurvePointer} onPointerLeave={() => setHoveredIndex(null)}>
       {scale.ticks.map(value => <g key={value}><line x1={pad.left} x2={width - pad.right} y1={yy(value)} y2={yy(value)} stroke="#dce5ef" /><text x={pad.left - 6} y={yy(value) + 3} textAnchor="end" fontSize="10" fill="#586b78">{reportNumber(value, 2)}</text></g>)}
-      {sets.map(set => <g key={set.key}><polyline points={points.map((point, index) => xx(index) + ',' + yy(point[set.key])).join(' ')} fill="none" stroke={set.color} strokeDasharray={set.dash} strokeWidth="2" />{points.map((point, index) => <circle key={point.label} cx={xx(index)} cy={yy(point[set.key])} r="3" fill={set.color}><title>{point.label + ' · ' + reportNumber(point[set.key], 3) + ' %'}</title></circle>)}</g>)}
+      {hoveredIndex !== null && <line x1={xx(hoveredIndex)} x2={xx(hoveredIndex)} y1={pad.top} y2={height - pad.bottom} className="erh-chart-cursor" />}
+      {sets.map(set => <g key={set.key}><polyline points={points.map((point, index) => xx(index) + ',' + yy(point[set.key])).join(' ')} fill="none" stroke={set.color} strokeDasharray={set.dash} strokeWidth="2" />{points.map((point, index) => <circle key={point.label} cx={xx(index)} cy={yy(point[set.key])} r={hoveredIndex === index ? '4.8' : '3'} fill={set.color}><title>{point.label + ' · ' + reportNumber(point[set.key], 3) + ' %'}</title></circle>)}</g>)}
       {points.map((point, index) => (width >= 390 || points.length <= 7 || index % 2 === 0 || index === points.length - 1) && <text key={point.label} x={xx(index)} y={height - 12} textAnchor="middle" fontSize="10" fill="#586b78">{point.label}</text>)}
     </svg></div>
     <div className="erh-curve-legend">{sets.map(set => <span key={set.key}><svg width="24" height="8" aria-hidden="true"><line x1="0" x2="24" y1="4" y2="4" stroke={set.color} strokeWidth="2" strokeDasharray={set.dash} /></svg>{set.label}</span>)}</div>
@@ -165,6 +176,7 @@ function LineVisual({ visual, dashboard = false, dataOnly = false }) {
 function LineVisualPanel({ visual, dashboard = false, dataOnly = false }) {
   const t = useReportText();
   const [selectedTime, setSelectedTime] = useState(null);
+  const [hoverActive, setHoverActive] = useState(false);
   const [showData, setShowData] = useState(false);
   const [requestedSeries, setFocusedSeries] = useState(null);
   const plot = useRef(null), [width, setWidth] = useState(dashboard ? 480 : 640);
@@ -215,15 +227,31 @@ function LineVisualPanel({ visual, dashboard = false, dataOnly = false }) {
     <div className="erh-chart-values" aria-live="polite" aria-atomic="true">{series.map((item, index) => { const point = item.points.find(point => point.timestamp === selectedDate); return <span key={item.label}><i style={{ backgroundColor: color(index) }} aria-hidden="true" />{item.label}<b>{point ? `${chartNumber(point.value)} ${visual.unit || ''}` : t('Sin dato en esta fecha')}</b></span>; })}</div>
     {!dataOnly && <small>{t('Selecciona una fecha con el control o las flechas del teclado. Cada cifra corresponde a una observación disponible.')}</small>}
   </div>;
+  const handlePlotPointerMove = event => {
+    if (!dates.length || !usableWidth) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width) return;
+    const svgX = ((event.clientX - rect.left) / rect.width) * width;
+    const ratio = Math.max(0, Math.min(1, (svgX - pad.left) / usableWidth));
+    const targetTime = firstDate + ratio * (dateSpan || 0);
+    let nearest = dates[0], bestDist = Math.abs(dates[0] - targetTime);
+    for (let i = 1; i < dates.length; i++) {
+      const dist = Math.abs(dates[i] - targetTime);
+      if (dist < bestDist) { bestDist = dist; nearest = dates[i]; }
+    }
+    setSelectedTime(nearest);
+    setHoverActive(true);
+  };
   return <figure className={`erh-chart${dashboard ? ' erh-market-chart' : ''}${visual.proteinChart ? ' erh-protein-chart' : ''}${visual.bondHistory ? ' erh-bond-history-chart' : ''}${visual.fxOverview ? ' erh-fx-overview' : ''}${visual.equityBenchmark ? ' erh-equity-benchmark-chart' : ''}${visual.unifiedHistory ? ' erh-unified-history-chart' : ''}`} aria-label={visual.title}>
     <figcaption><span><i className="fas fa-chart-line" aria-hidden="true" /> {visual.title}</span><small>{visual.unit}{visual.proteinCatalogChart ? ' · ' + t('Catálogo de respaldo') : ''}</small></figcaption>
+    {hoverActive && selectedDate != null && <div className="erh-chart-hover-readout" role="status" aria-live="polite"><b>{chartDate(selectedDate, intraday, t.locale, visual.monthly)}</b>{series.map((item, index) => { const point = item.points.find(p => p.timestamp === selectedDate); return <span key={item.label}><i style={{ backgroundColor: color(index) }} aria-hidden="true" />{legendLabels[index] || item.label}: <strong>{point ? `${chartNumber(point.value)} ${visual.unit || ''}`.trim() : t('Sin dato')}</strong></span>; })}</div>}
     {dates.length > 0 && <p className="erh-chart-context"><span>{t('Primera observación visible')}: {chartDate(dates[0], intraday, t.locale, visual.monthly)}</span><span>{t('Última observación visible')}: {chartDate(dates.at(-1), intraday, t.locale, visual.monthly)}</span><span>{t(visual.equityLogScale || visual.globalComparison ? 'Escala logarítmica' : 'Escala propia de esta gráfica')}</span>{visual.monthly && <span className="erh-reference-status">{t('Publicación mensual')}</span>}</p>}
     {visual.dailyComparison && dates.length > 0 && <div className="erh-chart-period"><span><i className="erh-point-previous" />{t('Anterior')} · {shortDate(dates[0], false, t.locale)}</span><span><i className="erh-point-current" />{t('Actual')} · {shortDate(dates.at(-1), false, t.locale)}</span></div>}
     {visual.equityBenchmark && !visual.regionalComparison && <div className="erh-equity-benchmark-label"><b>{t('Bolsa de referencia')}: {visual.benchmark}</b><span>{visual.indexBaseDate + ' / ' + visual.indexEndDate}</span><span>{t(visual.equityLogScale ? 'Escala logarítmica' : 'Base común 100 · monedas originales')}</span></div>}
     {visual.globalComparison && dates.length > 0 && <div className="erh-equity-benchmark-label"><b>{t('Escala logarítmica')}</b><span>{new Date(firstDate).toISOString().slice(0, 10) + ' / ' + new Date(dates.at(-1)).toISOString().slice(0, 10)}</span></div>}
     {visual.bondHistory && <p className="erh-chart-period">{visual.rangeStart + ' / ' + visual.rangeEnd} · {t(visual.monthly ? 'Promedios mensuales publicados' : 'Última observación publicada de cada mes')}</p>}
     {visual.fxTreasuryChart && <p className="erh-chart-period">{visual.indexBaseDate + ' / ' + visual.indexEndDate}</p>}
-    <div ref={plot} className="erh-chart-canvas"><svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${visual.title}. ${visual.unit || ''}. ${visual.note || ''}`}>
+    <div ref={plot} className="erh-chart-canvas"><svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${visual.title}. ${visual.unit || ''}. ${visual.note || ''}`} onPointerMove={handlePlotPointerMove} onPointerLeave={() => setHoverActive(false)}>
       <rect x={pad.left} y={pad.top} width={usableWidth} height={usableHeight} rx="5" className="erh-chart-plot-bg" />
       {visual.proteinChart && series.length === 1 && <path className="erh-protein-area" d={`${line(series[0].points)} L${x(series[0].points.at(-1).timestamp)},${height - pad.bottom} L${x(series[0].points[0].timestamp)},${height - pad.bottom} Z`} fill={color(0)} opacity=".09" />}
       {ticks.map(value => { const yy = y(value); return <g key={value}><line x1={pad.left} x2={width - pad.right} y1={yy} y2={yy} className={`erh-chart-grid${visual.fxOverview && value === 100 || (visual.historyKey === 'slope' || visual.bondChange) && value === 0 ? ' erh-chart-baseline' : ''}`} /><text x={pad.left - 10} y={yy + 3.5} textAnchor="end" className="erh-chart-axis">{reportNumber(value, axisDigits)}</text></g>; })}

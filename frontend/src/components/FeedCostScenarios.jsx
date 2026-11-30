@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { calculateFeedCostScenarios } from '../../../shared/feed-cost-scenarios.mjs';
 import { useAuth } from '../context/AuthContext.jsx';
 import { buildProteinOrionHandoff, writeOrionReportHandoff } from '../lib/orionHandoff.js';
+import { reportJsonRequest } from '../lib/reportRequest.js';
 import './DecisionTools.css';
 
 const EXAMPLE_USD = {
@@ -48,8 +49,55 @@ const fmtMoney = (value) =>
 export default function FeedCostScenarios({ onOpenInOrion }) {
   const navigate = useNavigate();
   const { user } = useAuth() || {};
+  const sectionRef = useRef(null);
   const [input, setInput] = useState(createEmpty);
   const [illustrative, setIllustrative] = useState(false);
+  const [prefillNotice, setPrefillNotice] = useState('');
+  const [loadingFx, setLoadingFx] = useState(false);
+
+  useEffect(() => {
+    const onPrefill = (event) => {
+      const detail = event?.detail;
+      if (!detail || typeof detail !== 'object') return;
+      setIllustrative(false);
+      setInput((prev) => ({
+        ...prev,
+        ...(detail.usdMxn ? { usdMxn: String(detail.usdMxn) } : {}),
+        ...(detail.cornUnit ? { cornUnit: detail.cornUnit } : {}),
+        ...(detail.cornUsdTon ? { cornUsdTon: String(detail.cornUsdTon) } : {}),
+        ...(detail.soyUnit ? { soyUnit: detail.soyUnit } : {}),
+        ...(detail.soymealUsdTon ? { soymealUsdTon: String(detail.soymealUsdTon) } : {}),
+      }));
+      if (detail.sourceLabel) {
+        setPrefillNotice(`Cargado desde: ${detail.sourceLabel}. Ajusta base/flete o completa tu mezcla para calcular.`);
+      }
+      sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    };
+    window.addEventListener('vall:feed-scenario-prefill', onPrefill);
+    return () => window.removeEventListener('vall:feed-scenario-prefill', onPrefill);
+  }, []);
+
+  const loadLiveUsdMxn = async () => {
+    setLoadingFx(true);
+    setPrefillNotice('');
+    try {
+      const payload = await reportJsonRequest('/api/finance-executive-reports');
+      const fx = payload.data?.find((item) => item.key === 'fx');
+      const pair = (fx?.sourceSnapshot?.pairs || []).find((item) => /USD\s*\/\s*MXN/i.test(item.label || item.symbol || ''));
+      const rate = Number(pair?.value);
+      if (Number.isFinite(rate) && rate > 0) {
+        setIllustrative(false);
+        setInput((prev) => ({ ...prev, usdMxn: rate.toFixed(4) }));
+        setPrefillNotice(`Tipo de cambio vigente cargado: ${rate.toFixed(4)} MXN/USD (${pair.observedAt || fx.generatedAt?.slice(0, 10) || 'corte actual'}).`);
+      } else {
+        setPrefillNotice('No se encontró USD/MXN vigente en el último corte de Finanzas; captúralo manualmente.');
+      }
+    } catch {
+      setPrefillNotice('No se pudo consultar el tipo de cambio vigente; captúralo manualmente.');
+    } finally {
+      setLoadingFx(false);
+    }
+  };
 
   const result = useMemo(() => calculateFeedCostScenarios(input), [input]);
 
@@ -102,7 +150,7 @@ export default function FeedCostScenarios({ onOpenInOrion }) {
   );
 
   return (
-    <section className="vn-decision-tool" aria-labelledby="feed-scenarios-title">
+    <section ref={sectionRef} className="vn-decision-tool" aria-labelledby="feed-scenarios-title">
       <header>
         <div>
           <span className="vn-tool-kicker">Planeación de costos</span>
@@ -112,11 +160,15 @@ export default function FeedCostScenarios({ onOpenInOrion }) {
           </p>
         </div>
         <div className="vn-tool-actions">
+          <button type="button" disabled={loadingFx} onClick={loadLiveUsdMxn}>
+            {loadingFx ? 'Consultando USD/MXN…' : 'Cargar USD/MXN vigente'}
+          </button>
           <button
             type="button"
             onClick={() => {
               setInput(EXAMPLE_USD);
               setIllustrative(true);
+              setPrefillNotice('');
             }}
           >
             Cargar ejemplo ilustrativo
@@ -126,6 +178,7 @@ export default function FeedCostScenarios({ onOpenInOrion }) {
             onClick={() => {
               setInput(createEmpty());
               setIllustrative(false);
+              setPrefillNotice('');
             }}
           >
             Limpiar supuestos
@@ -135,6 +188,12 @@ export default function FeedCostScenarios({ onOpenInOrion }) {
           </button>
         </div>
       </header>
+
+      {prefillNotice && (
+        <p className="vn-tool-notice" role="status">
+          {prefillNotice}
+        </p>
+      )}
 
       {illustrative && (
         <p className="vn-tool-notice" role="status">

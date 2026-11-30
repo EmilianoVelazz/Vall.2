@@ -513,8 +513,11 @@ class ReportReaderAgent {
         }
         if (/\b(?:produccion\s+(?:nacional|estatal|pecuaria)|estados\s+de\s+mexico)\b/.test(text)) add('mexico', 'mx_production');
         if (/\b(?:granos?|maiz|trigo|soya|forrajes?)\b/.test(text)) add('markets', 'grains');
-        if (/\b(?:energia|petroleo|wti|brent|gas\s+natural|gasolina)\b/.test(text)) add('markets', 'energy');
-        if (/\bnoticias?\b/.test(text)) add(wantsMarkets && !wantsFinance ? 'markets' : 'finance', 'news');
+        if (/\b(?:energia|petroleo|wti|brent|gas\s+natural|gasolina)\b/.test(text)) add('markets', 'energy_metals');
+        if (/\bnoticias?\b/.test(text)) {
+            if (wantsMarkets && !wantsFinance) add('markets', 'market_news');
+            else add('finance', 'daily_news');
+        }
         if (wantsFinance && !candidates.some(c => c.collection === 'finance')) add('finance', 'overview');
         if (wantsMarkets && !candidates.some(c => c.collection === 'markets')) add('markets', 'overview');
         if (wantsMexico && !candidates.some(c => c.collection === 'mexico')) add('mexico', 'mx_overview');

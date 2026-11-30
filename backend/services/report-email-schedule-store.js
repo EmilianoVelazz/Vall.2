@@ -121,7 +121,7 @@ function normalize(row) {
     };
 }
 
-function createScheduleStore({ file=FILE, clock=()=>new Date(), remote=client, databaseConnect=connectDatabase, serverless=!!process.env.VERCEL, localOnly=false }={}) {
+function createScheduleStore({ file=FILE, clock=()=>new Date(), remote=client, databaseConnect=connectDatabase, serverless=!!process.env.VERCEL, localOnly=String(process.env.VALL_REPORT_STORAGE_LOCAL_ONLY||'').toLowerCase()==='true' }={}) {
 let localMode=localOnly;
 let remoteSelected=false;
 let mutation=Promise.resolve();
@@ -157,9 +157,15 @@ function serialize(operation) {
 }
 
 async function withPersistence(operation, databaseOperation, fallback) {
-    // Keep one storage source per running instance. Existing local schedules
-    // remain local; a transient database recovery must not hide them.
-    if(!serverless && !localMode && !remoteSelected) {
+    // Prefer configured remote/DB storage over a stale local cache file unless
+    // localOnly mode is requested or no remote/database backend is configured.
+    const hasConfiguredDb = Boolean(
+        remote()
+        || process.env.DATABASE_URL
+        || process.env.SUPABASE_DB_URL
+        || process.env.PGHOST
+    );
+    if(!serverless && !localMode && !remoteSelected && !hasConfiguredDb) {
         try { await fs.access(file); localMode=true; } catch(error) { if(error.code!=='ENOENT') throw error; }
     }
     if(localMode && !serverless) return serialize(fallback);

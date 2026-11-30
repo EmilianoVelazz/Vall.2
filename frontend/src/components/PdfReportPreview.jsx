@@ -43,9 +43,19 @@ export default function PdfReportPreview({ url, title,accountEmail='',readingKey
 
   useEffect(() => {
     const element = viewportRef.current;
-    const observer = new ResizeObserver(() => setWidth(Math.max(200, element.clientWidth - 32)));
+    if (!element) return undefined;
+    let timer = null;
+    const measure = () => {
+      const next = Math.max(200, element.clientWidth - 32);
+      setWidth(current => (Math.abs(current - next) >= 4 ? next : current));
+    };
+    measure();
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(measure, 100);
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => { window.clearTimeout(timer); observer.disconnect(); };
   }, []);
 
   useEffect(() => {
@@ -98,7 +108,7 @@ export default function PdfReportPreview({ url, title,accountEmail='',readingKey
       if (!cancelled && text) setPageText(text.items.map(item => item.str || '').join(' '));
     }, {signal:controller.signal,timeoutMs:20000}).catch(cause => {
       if (!cancelled && cause?.name !== 'RenderingCancelledException') {
-        setError('No se pudo mostrar esta página. Puedes abrir o guardar el PDF.'); setRendering(false);
+        setError(t('No se pudo mostrar esta página. Puedes abrir o guardar el PDF.')); setRendering(false);
       }
     });
     return () => { cancelled = true; controller.abort(); task?.cancel(); };
@@ -126,7 +136,23 @@ export default function PdfReportPreview({ url, title,accountEmail='',readingKey
   };
 
   const jumpToPage=()=>{const number=Number(pageInput);if(pdf && Number.isInteger(number) && number>=1 && number<=pdf.numPages)setPageNumber(number);else setPageInput(String(pageNumber));};
-  return <section className="erh-pdf-viewer" ref={viewerRef} aria-label={`${t('Vista previa PDF de')} ${title}`}>
+  const handleViewerKeyDown = event => {
+    if (!pdf || ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target?.tagName)) return;
+    if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+      event.preventDefault();
+      setPageNumber(value => Math.max(1, value - 1));
+    } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
+      event.preventDefault();
+      setPageNumber(value => Math.min(pdf.numPages, value + 1));
+    } else if (event.key === '+' || event.key === '=') {
+      event.preventDefault();
+      setZoom(value => Math.min(2, Number((value + 0.25).toFixed(2))));
+    } else if (event.key === '-') {
+      event.preventDefault();
+      setZoom(value => Math.max(0.75, Number((value - 0.25).toFixed(2))));
+    }
+  };
+  return <section className="erh-pdf-viewer" ref={viewerRef} onKeyDown={handleViewerKeyDown} aria-label={`${t('Vista previa PDF de')} ${title}`}>
     <div className="erh-pdf-toolbar">
       <div className="erh-pdf-pagination"><button type="button" title={t('Página anterior del PDF')} aria-label={t("Página anterior del PDF")} disabled={!pdf || pageNumber <= 1} onClick={() => setPageNumber(value => Math.max(1,value - 1))}><ReportControlIcon name="previous" /></button>
         <form className="erh-pdf-jump" onSubmit={event=>{event.preventDefault();jumpToPage();}}><label><span>{t('Página')}</span><input aria-label={t('Número de página del PDF')} type="number" inputMode="numeric" min="1" max={pdf?.numPages || 1} step="1" required value={pageInput} disabled={!pdf} onChange={event=>setPageInput(event.target.value)} onBlur={jumpToPage} /></label><span>/ {pdf?.numPages || '…'}</span></form>

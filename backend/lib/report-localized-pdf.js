@@ -1,16 +1,31 @@
 'use strict';
+const fs=require('node:fs');
 const path=require('node:path');
 const PDFDocument=require('pdfkit');
-const {makeCompanyDashboardPdf}=require('./report-company-dashboard-pdf');
+const {dispatchExecutiveReportPdf,resolveWeeklyModel}=require('./report-pdf-dispatcher');
 const {reportLayout}=require('./report-layout');
 const {reportBrandHeader,reportBrandFooter}=require('./report-branding');
+
+let cachedJpFonts=null;
+function jpFonts() {
+    if(!cachedJpFonts) {
+        cachedJpFonts={
+            regular:fs.readFileSync(path.join(__dirname,'../../assets/fonts/noto-jp/NotoSansJP-Regular.otf')),
+            bold:fs.readFileSync(path.join(__dirname,'../../assets/fonts/noto-jp/NotoSansJP-Bold.otf')),
+        };
+    }
+    return cachedJpFonts;
+}
 
 function localizedPdfDocument(localization) {
     const {language,locale}=localization;
     return class ReportDocument extends PDFDocument {
         constructor(options) {super({...options,lang:locale});}
         font(source,family,size) {
-            if(language==='ja' && /^Helvetica/.test(source)) source=path.join(__dirname,'../../assets/fonts/noto-jp',source.includes('Bold') ? 'NotoSansJP-Bold.otf' : 'NotoSansJP-Regular.otf');
+            if(language==='ja' && /^Helvetica/.test(source)) {
+                const fonts=jpFonts();
+                source=source.includes('Bold') ? fonts.bold : fonts.regular;
+            }
             return super.font(source,family,size);
         }
     };
@@ -26,6 +41,9 @@ async function makeLocalizedReportPdf(title,report,localization,watermark) {
         if(report.panoramaMember)return;
         reportBrandFooter(document,page,{t});
     };
+    report=require('./report-daily-evidence').withDailyEvidence(report);
+    const daily=(await import('../../shared/report-weekly.mjs')).weeklyReport(report,{t:localization.t,source:localization.source,number:value=>localization.t(value.toLocaleString('es-MX',{maximumFractionDigits:5}))});
+    const weekly=resolveWeeklyModel(report,layout,daily);
     const pdfWatermark=document=>{
         if(report.panoramaMember || weekly?.commodityExecutive || weekly?.mexicoExecutive)return;
         for(const [index,data] of (localization.images || []).entries()) {
@@ -35,22 +53,16 @@ async function makeLocalizedReportPdf(title,report,localization,watermark) {
         }
         watermark(document);
     };
-    report=require('./report-daily-evidence').withDailyEvidence(report);
-    const daily=(await import('../../shared/report-weekly.mjs')).weeklyReport(report,{t:localization.t,source:localization.source,number:value=>localization.t(value.toLocaleString('es-MX',{maximumFractionDigits:5}))});
-    const weekly=layout.composition==='weekly-sheet' ? daily : null;
-    const chartGeometry=await import('../../shared/report-chart-geometry.mjs');
-    if(weekly?.panorama)return require('./report-panorama-pdf').makePanoramaPdf(title,report,{weekly,chartGeometry,PDFDocument:localizedPdfDocument(localization),pdfPersonalization,pdfPageHeader,pdfExecutiveFooter,renderPart:(partTitle,part)=>makeLocalizedReportPdf(partTitle,part,localization,watermark)});
-    const helpers={layout,chartGeometry,PDFDocument:localizedPdfDocument(localization),pdfPersonalization,pdfPageHeader,pdfExecutiveFooter,pdfWatermark,localization};
-    const renderCompact=async edition=>{const {compactChartReadings}=await import('../../shared/report-chart-layout.mjs'),charts=compactChartReadings(edition.visuals || []),model={...edition,visuals:charts.visuals,chartNotes:charts.notes};return makeCompanyDashboardPdf(title,{...report,metrics:model.metrics,visuals:model.visuals,tables:model.tables},{...helpers,weekly:model,causes:daily.causes});};
-    const render=edition=>{
-        const specialized={...helpers,weekly:edition};
-        if(edition?.newsExecutive)return require('./report-financial-news-pdf').makeFinancialNewsPdf(title,report,specialized);
-        if(edition?.equityExecutive)return require('./report-equity-executive-pdf').makeEquityExecutivePdf(title,report,specialized);
-        if(edition?.bondExecutive)return require('./report-bond-executive-pdf').makeBondExecutivePdf(title,report,specialized);
-        if(edition?.fxExecutive)return require('./report-fx-executive-pdf').makeFxExecutivePdf(title,report,specialized);
-        return renderCompact(edition);
-    };
-    if(weekly)return require('./report-pdf-page-limit').renderIndividualReportPdf({report,model:weekly,render,renderCompact,t,source:localization.source,completeFirst:Boolean(weekly.newsExecutive || weekly.equityExecutive || weekly.bondExecutive || weekly.fxExecutive || report.panoramaMember)});
-    return makeCompanyDashboardPdf(title,report,{...helpers,weekly,causes:daily.causes});
+    const helpers={PDFDocument:localizedPdfDocument(localization),pdfPersonalization,pdfPageHeader,pdfExecutiveFooter,pdfWatermark,localization};
+    return dispatchExecutiveReportPdf({
+        title,
+        report,
+        layout,
+        daily,
+        helpers,
+        renderPart:(partTitle,part)=>makeLocalizedReportPdf(partTitle,part,localization,watermark),
+        t,
+        source:localization.source,
+    });
 }
 module.exports={makeLocalizedReportPdf};

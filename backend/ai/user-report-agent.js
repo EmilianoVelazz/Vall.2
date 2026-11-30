@@ -114,7 +114,16 @@ class UserReportAgent {
         const adaptation = `ENCARGO DE REDACCIÓN:\n${audienceTask}\n${depthTask}\n${sectorTask}\nHorizonte: ${horizons[settings.decisionHorizon]}. ${settings.decisionHorizon==='current' ? 'Enfoca las acciones en el corte disponible.' : 'Organiza seguimiento y escenarios condicionales para ese horizonte, sin inventar pronósticos.'}\n${settings.objective ? 'Objetivo que deben atender el resumen, el análisis y el cierre: '+settings.objective : 'No se proporcionó un objetivo adicional; usa la audiencia y el pedido.'}\nContextualiza la lectura para el destinatario y la empresa elegidos. Usa el título y la clasificación indicados. Revisa los cinco bloques para incluir o excluir su estructura según los controles.\n`;
         const deadline=new AbortController(),timer=setTimeout(()=>deadline.abort(),this.timeoutMs);
         const workSignal=signal ? AbortSignal.any([signal,deadline.signal]) : deadline.signal;
-        const material={...source,personalization:undefined,aiEdition:undefined};
+        const material={
+            ...source,
+            personalization:undefined,
+            aiEdition:undefined,
+            sourceSnapshot:undefined,
+            dailyReferences:undefined,
+            sessionObservations:undefined,
+            equityObservations:undefined,
+            bondObservations:undefined,
+        };
         const prompt=(instructionMode
             ? `PEDIDO DEL USUARIO (instrucción principal):\n${request}\n\nCONFIGURACIÓN ANTERIOR (sólo valores por defecto; el pedido actual tiene prioridad):\n${JSON.stringify(settings)}\nTono anterior: ${tone}\n\n${sectorTask}\n${promptContext(userContext)}\nINFORME DE ENTRADA:\n${JSON.stringify(material)}\nLos índices de metrics, tables y visuals corresponden a sus arrays de entrada. Interpreta el pedido completo y devuelve la edición con su configuración aplicada. Conserva los bloques no mencionados; no excluyas gráficas, fuentes o datos por resumir el texto. Si pide excluir o volver a incluir un bloque, refléjalo en preferences.sections y dataSelection. Conserva las series originales seleccionadas. No recortes el respaldo por una configuración anterior contradictoria.`
             : `PEDIDO DEL USUARIO:\n${request}\n\nCONFIGURACIÓN DE LOS TRES APARTADOS:\n${JSON.stringify(style)}\n\n${adaptation}\n${promptContext(userContext)}\nINFORME DE ENTRADA:\n${JSON.stringify(material)}\nLos bloques metrics, tables y visuals usan su posición en sus respectivos arrays como índice. Genera la versión de acuerdo con el pedido y todos los controles. Usa [] para los bloques excluidos; fuentes y riesgos excluidos tampoco deben aparecer como bloques.`)+explicit;

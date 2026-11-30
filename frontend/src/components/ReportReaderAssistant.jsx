@@ -72,6 +72,8 @@ export default function ReportReaderAssistant({ area, report, reportDoc = null, 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [response, setResponse] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [copied, setCopied] = useState(false);
   const abortRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -106,7 +108,13 @@ export default function ReportReaderAssistant({ area, report, reportDoc = null, 
         setError(res.data?.error || t('No se pudo consultar el informe en este momento.'));
         return;
       }
-      setResponse(res.data);
+      setResponse(prev => {
+        if (prev?.reading) {
+          setHistory(items => [{ question: prev._question || t('Resumen rápido'), reading: prev.reading }, ...items].slice(0, 6));
+        }
+        return { ...res.data, _question: nextQuestion };
+      });
+      setCopied(false);
     } catch (err) {
       if (err?.name === 'AbortError') return;
       setError(err?.message || t('No se pudo consultar el informe en este momento.'));
@@ -251,6 +259,17 @@ export default function ReportReaderAssistant({ area, report, reportDoc = null, 
             </div>
           )}
           <div className="erh-reader-assistant-actions">
+            <button
+              type="button"
+              className="erh-secondary-button erh-reader-copy-btn"
+              onClick={() => {
+                const text = [reading.headline, reading.answer, ...(reading.keyPoints || []).map(p => `- ${p}`)].filter(Boolean).join('\n\n');
+                void navigator.clipboard?.writeText(text).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 2000); }).catch(() => {});
+              }}
+            >
+              <i className={`fas ${copied ? 'fa-check' : 'fa-copy'}`} aria-hidden="true" />
+              {t(copied ? 'Copiado' : 'Copiar respuesta')}
+            </button>
             <OpenOrionButton
               className="erh-reader-orion-cta"
               disabled={!target && !report}
@@ -262,6 +281,18 @@ export default function ReportReaderAssistant({ area, report, reportDoc = null, 
               <i className="fas fa-arrow-right" aria-hidden="true" />
             </OpenOrionButton>
           </div>
+          {history.length > 0 && (
+            <details className="erh-reader-assistant-history">
+              <summary>{t('Consultas anteriores en esta sesión')} ({history.length})</summary>
+              {history.map((item, idx) => (
+                <div key={idx} className="erh-reader-history-item">
+                  <small>{item.question}</small>
+                  <strong>{item.reading.headline}</strong>
+                  <p>{item.reading.answer}</p>
+                </div>
+              ))}
+            </details>
+          )}
         </div>
       )}
     </section>

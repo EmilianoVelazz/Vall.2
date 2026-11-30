@@ -211,11 +211,18 @@ Cada arreglo de trazabilidad debe tener un elemento por punto en el mismo orden.
 
 DATOS VERIFICADOS:
 ${JSON.stringify(selectedFacts)}${repairNote}`;
-        const output=[...fallbackReports],remaining=new Set(fallbackReports.map(report=>String(report.key)));
+        const output=[...fallbackReports],remaining=new Set();
+        for(const [index,report] of fallbackReports.entries()) {
+            const currentHash=editorialFingerprint(facts[index]);
+            const existing=report.executiveBrief;
+            const reusable=Boolean(existing?.generated && existing?.mode==='ai' && existing?.traceability && existing?.evidenceHash && existing.evidenceHash===currentHash);
+            if(!reusable) remaining.add(String(report.key));
+        }
+        if(!remaining.size) return output;
         let repair='';
         for(let attempt=0;attempt<2 && remaining.size;attempt++) {
             const timeoutMs=deadline-Date.now();if(timeoutMs<=0)break;
-            const targetFacts=attempt===0 ? promptFacts : promptFacts.filter((_,index)=>remaining.has(String(fallbackReports[index].key)));
+            const targetFacts=promptFacts.filter((_,index)=>remaining.has(String(fallbackReports[index].key)));
             try {
                 const response=await reportDeadline(signal=>this.provider.generate({prompt:buildAreaPrompt(targetFacts,repair),systemInstruction,tier:'report',json:true,maxOutputTokens:32768,signal,timeoutMs}),timeoutMs);
                 const parsed=JSON.parse(response.text.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/i,''));

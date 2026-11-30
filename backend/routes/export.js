@@ -250,11 +250,20 @@ function docxParagraphs(content) {
     return blocks;
 }
 
-async function mergeDocxWithVallnewsTemplate(generatedBuffer) {
+let cachedDocxTemplateBuffer = undefined;
+function getDocxTemplateBuffer() {
+    if (cachedDocxTemplateBuffer === undefined) {
+        cachedDocxTemplateBuffer = fs.existsSync(REPORT_TEMPLATE_PATH) ? fs.readFileSync(REPORT_TEMPLATE_PATH) : null;
+    }
+    return cachedDocxTemplateBuffer;
+}
+
+async function mergeDocxWithVallnewsTemplate(generatedBuffer, localization = null) {
     // Se parte de la plantilla subida por VALLNews: conserva la sección Letter,
     // la cabecera y su imagen de marca de agua. Sólo se reemplaza el cuerpo.
-    if (!fs.existsSync(REPORT_TEMPLATE_PATH)) return generatedBuffer;
-    const [templateZip, generatedZip] = await Promise.all([JSZip.loadAsync(fs.readFileSync(REPORT_TEMPLATE_PATH)), JSZip.loadAsync(generatedBuffer)]);
+    const templateBuffer = getDocxTemplateBuffer();
+    if (!templateBuffer) return generatedBuffer;
+    const [templateZip, generatedZip] = await Promise.all([JSZip.loadAsync(templateBuffer), JSZip.loadAsync(generatedBuffer)]);
     const [templateDocument, generatedDocument, templateRelations, generatedRelations] = await Promise.all([
         templateZip.file('word/document.xml').async('string'),
         generatedZip.file('word/document.xml').async('string'),
@@ -288,6 +297,14 @@ async function mergeDocxWithVallnewsTemplate(generatedBuffer) {
     }
     templateZip.file('word/document.xml', templateDocument.replace(/<w:body>[\s\S]*?<\/w:body>/, `<w:body>${mergedContent}${templateSection}</w:body>`));
     templateZip.file('word/_rels/document.xml.rels', mergedRelations);
+    if (localization && localization.language && localization.language !== 'es') {
+        const { t, locale } = localization;
+        for (const name of Object.keys(templateZip.files).filter(file => /^word\/(?:header\d+|footer\d+|styles)\.xml$/.test(file))) {
+            let xml = await templateZip.file(name).async('string');
+            xml = xml.replace(/<w:t([^>]*)>([^<]*)<\/w:t>/g, (match, attrs, text) => t(text) === text ? match : `<w:t${attrs}>${safeHtml(t(text))}</w:t>`).replace(/<w:lang\b[^>]*\/?\s*>/g, `<w:lang w:val="${locale}" w:eastAsia="${locale}"/>`);
+            templateZip.file(name, xml);
+        }
+    }
     return templateZip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
 }
 
@@ -305,15 +322,7 @@ async function makeDocx(title, content, images,localization=reportLabels()) {
     });
     children.push(new Paragraph({ text: language==='es' ? 'Documento informativo. Verifique las cifras antes de tomar decisiones.' : t('Documento informativo. Confirme fecha, unidad y fuente primaria.'), spacing: { before: 300 } }));
     const document = new Document({ sections: [{ properties: {}, children }] });
-    const result=await mergeDocxWithVallnewsTemplate(await Packer.toBuffer(document));
-    if(language==='es') return result;
-    const zip=await JSZip.loadAsync(result);
-    for(const name of Object.keys(zip.files).filter(name=>/^word\/(?:header\d+|footer\d+|styles)\.xml$/.test(name))) {
-        let xml=await zip.file(name).async('string');
-        xml=xml.replace(/<w:t([^>]*)>([^<]*)<\/w:t>/g,(match,attrs,text)=>t(text)===text ? match : `<w:t${attrs}>${safeHtml(t(text))}</w:t>`).replace(/<w:lang\b[^>]*\/?\s*>/g,`<w:lang w:val="${locale}" w:eastAsia="${locale}"/>`);
-        zip.file(name,xml);
-    }
-    return zip.generateAsync({type:'nodebuffer'});
+    return mergeDocxWithVallnewsTemplate(await Packer.toBuffer(document), localization);
 }
 
 function executivePayload(input) {
@@ -1525,26 +1534,20 @@ function pdfFullTables(document,tables) {
 }
 
 async function makeDashboardPdf(title,report,layout) {
+    const {dispatchExecutiveReportPdf,resolveWeeklyModel}=require('../lib/report-pdf-dispatcher');
     report=require('../lib/report-daily-evidence').withDailyEvidence(report);
     const daily=(await import('../../shared/report-weekly.mjs')).weeklyReport(report);
-    const weekly=layout.composition==='weekly-sheet' || daily.annualReport || (!report.aiEdition && !report.editionId && daily.results?.length) ? daily : null;
+    const weekly=resolveWeeklyModel(report,layout,daily);
     const chapterFooter=report.panoramaMember ? ()=>{} : pdfExecutiveFooter;
-    const chartGeometry=await import('../../shared/report-chart-geometry.mjs');
-    // Chapters are intermediate PDFs: metadata and the final watermark belong
-    // to the assembled document, so do that work once after merging.
-    if(weekly?.panorama)return require('../lib/report-panorama-pdf').makePanoramaPdf(title,report,{weekly,chartGeometry,PDFDocument:PreviewPdfDocument,pdfPersonalization,pdfPageHeader,pdfExecutiveFooter:chapterFooter,renderPart:renderExecutivePdf});
-    const helpers={layout,chartGeometry,PDFDocument:PreviewPdfDocument,pdfPersonalization,pdfPageHeader,pdfExecutiveFooter:chapterFooter,pdfSection,pdfWatermark:report.panoramaMember || (!report.userEdition && (weekly?.commodityExecutive || weekly?.mexicoExecutive)) ? ()=>{} : pdfVallnewsWatermarksOnTop};
-    const renderCompact=async edition=>{const {compactChartReadings}=await import('../../shared/report-chart-layout.mjs'),charts=compactChartReadings(edition.visuals || []),model={...edition,visuals:charts.visuals,chartNotes:charts.notes};const metrics=(model.metrics?.length ? model.metrics : daily.metrics) || report.metrics,extraTables=report.userEdition && !report.baseReport ? (report.tables || []).filter(t=>!model.results?.some(r=>r.title===t.title)) : [],tables=model.results?.length ? [...model.results,...extraTables] : (model.tables?.length ? model.tables : report.tables);return makeCompanyDashboardPdf(title,{...report,metrics,visuals:model.visuals,tables},{...helpers,weekly:model,causes:daily.causes});};
-    const render=edition=>{
-        const specialized={...helpers,weekly:edition};
-        if(edition?.newsExecutive)return require('../lib/report-financial-news-pdf').makeFinancialNewsPdf(title,report,specialized);
-        if(edition?.equityExecutive && !report.personalization?.customized)return require('../lib/report-equity-executive-pdf').makeEquityExecutivePdf(title,report,specialized);
-        if(edition?.bondExecutive && !report.personalization?.customized)return require('../lib/report-bond-executive-pdf').makeBondExecutivePdf(title,report,specialized);
-        if(edition?.fxExecutive && !report.personalization?.customized)return require('../lib/report-fx-executive-pdf').makeFxExecutivePdf(title,report,specialized);
-        return renderCompact(edition);
+    const helpers={
+        PDFDocument:PreviewPdfDocument,
+        pdfPersonalization,
+        pdfPageHeader,
+        pdfExecutiveFooter:chapterFooter,
+        pdfSection,
+        pdfWatermark:report.panoramaMember || (!report.userEdition && (weekly?.commodityExecutive || weekly?.mexicoExecutive)) ? ()=>{} : pdfVallnewsWatermarksOnTop,
     };
-    if(weekly)return require('../lib/report-pdf-page-limit').renderIndividualReportPdf({report,model:weekly,render,renderCompact,completeFirst:Boolean(weekly.newsExecutive || weekly.equityExecutive || weekly.bondExecutive || weekly.fxExecutive || report.panoramaMember)});
-    return makeCompanyDashboardPdf(title,report,{...helpers,weekly,causes:daily.causes});
+    return dispatchExecutiveReportPdf({title,report,layout,daily,helpers,renderPart:renderExecutivePdf});
 }
 
 function makeUserEditionPdf(title, report) {
@@ -2016,9 +2019,13 @@ router.get('/report-email-schedules/run', async (req, res) => {
     catch (error) { console.error('/api/report-email-schedules/run:', error.message); res.status(500).json({ success: false, error: 'No se pudieron procesar los envíos programados.' }); }
 });
 
-if (!IS_VERCEL && process.env.NODE_ENV !== 'test' && mailAutomationEnabled()) {
+let reportEmailSchedulerStarted = false;
+function startReportEmailScheduler() {
+    if (reportEmailSchedulerStarted || IS_VERCEL || process.env.NODE_ENV === 'test' || !mailAutomationEnabled()) return false;
+    reportEmailSchedulerStarted = true;
     require('../lib/report-email-worker').startReportEmailWorker(runScheduledReportEmails);
     console.log('[report-email-schedules] Programador activo: revisión al arrancar y al inicio de cada minuto.');
+    return true;
 }
 
 router.get('/report-download/:token', verifyToken, async (req, res) => {
@@ -2047,4 +2054,5 @@ router.get('/report-download/:token', verifyToken, async (req, res) => {
 
 module.exports = router;
 module.exports.runScheduledReportEmails = runScheduledReportEmails;
+module.exports.startReportEmailScheduler = startReportEmailScheduler;
 module.exports._test = { makeDocx, makePdf, makeExecutivePdf, makeEquityWeeklyPdf, executivePayload, htmlReport, plain, safeHtml, runScheduledReportEmails,deliverExecutiveEmail,reportBundleSender };

@@ -33,10 +33,16 @@ async function renderIndividualReportPdf({report,model,render,renderCompact=rend
   const pdf=await render(edition);if(pdf.reportPageCount<=maxBudgetPages)return pdf;
  }
  if(model.newsExecutive){
-  for(let count=model.newsExecutive.stories.length-1;count>=1;count--){
+  const maxNewsPages=REPORT_PDF_MAX_PAGES+traceabilityPages;
+  let low=1,high=model.newsExecutive.stories.length-1,bestPdf=null;
+  while(low<=high){
+   const count=Math.ceil((low+high)/2);
    const stories=distributedSelection(model.newsExecutive.stories,count,item=>item.topic),ids=new Set(stories.map(item=>item.id)),groups=model.newsExecutive.groups.flatMap(group=>{const selected=group.stories.filter(item=>ids.has(item.id));return selected.length ? [{...group,stories:selected}] : [];}),edition={...model,newsExecutive:{...model.newsExecutive,stories,groups,sourceCount:new Set(stories.map(item=>item.source)).size}};
-   const pdf=await render(edition);   if(pdf.reportPageCount<=REPORT_PDF_MAX_PAGES+traceabilityPages)return pdf;
+   const pdf=await render(edition);
+   if(pdf.reportPageCount<=maxNewsPages){bestPdf=pdf;low=count+1;}
+   else{high=count-1;}
   }
+  if(bestPdf)return bestPdf;
  }else{
   const budgets=model.proteinPurchasing ? [{rows:64,charts:6,selectPrices:true},{rows:56,charts:6,selectPrices:true},{rows:48,charts:6,selectPrices:true},{rows:40,charts:6,selectPrices:true},{rows:32,charts:5,selectPrices:true},{rows:24,charts:4,selectPrices:true}] : isProtein ? [{rows:120,charts:4,selectPrices:true},{rows:96,charts:4,selectPrices:true},{rows:80,charts:4,selectPrices:true},{rows:64,charts:3,selectPrices:true},{rows:48,charts:3,selectPrices:true},{rows:32,charts:3,selectPrices:true},{rows:16,charts:2,selectPrices:true},...THREE_PAGE_BUDGETS] : model.mexicoExecutive ? [{rows:1000,charts:2},...THREE_PAGE_BUDGETS] : THREE_PAGE_BUDGETS;
   for(const budget of budgets){

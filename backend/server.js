@@ -280,6 +280,7 @@ if (require.main === module && RUN_BACKGROUND_JOBS) {
     }).then(result=>console.log('[report-content-upgrade]',JSON.stringify(result))).catch(()=>console.warn('[report-content-upgrade] Se revisará en el siguiente corte.'));
     finanzasRouter.startExecutiveReportsScheduler?.();
     startMarketExecutiveReportsScheduler?.();
+    exportRouter.startReportEmailScheduler?.();
     finanzasRouter.initDailyNewsWarmer?.();
     require('./lib/report-schedule').scheduleDailyReport(()=>mexicoReports.refresh(),'mexico-reports');
     require('./lib/report-schedule').scheduleDailyReport(()=>require('./ml/forecast-review-job').runForecastReview(),'orion-forecast-review');
@@ -333,7 +334,7 @@ if (require.main === module) {
         console.log(`   Orígenes CORS: ${allowedOrigins.join(', ')}\n`);
     });
     server.headersTimeout = 10000;
-    server.requestTimeout = 30000;
+    server.requestTimeout = 210000;
     server.keepAliveTimeout = 5000;
     server.maxRequestsPerSocket = 1000;
 

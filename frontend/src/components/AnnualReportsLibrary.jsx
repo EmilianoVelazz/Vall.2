@@ -3,7 +3,7 @@ import {useReportExport} from '../lib/useReportExport.js';
 import useIdioma from '../lib/idioma.js';
 import {useLocalizedReport} from '../lib/useLocalizedReport.js';
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {ReportReader} from './ExecutiveReportsHub.jsx';
+import {ReportReader} from './ReportReaderView.jsx';
 import {ReportLocaleContext,reportText} from '../lib/reportLocale.jsx';
 import {fetchAnnualReports,REPORT_LIBRARY} from '../lib/reportLibrary.js';
 import {reportOutline} from '../lib/reportOutline.js';

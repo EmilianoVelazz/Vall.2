@@ -1,9 +1,20 @@
 'use strict';
 const {PDFDocument:MergeDocument,StandardFonts,rgb,PDFName,PDFHexString}=require('pdf-lib');
+const fs=require('node:fs');
 const path=require('node:path');
 const {availablePresentationModel,hasPublishedReportData}=require('../../shared/report-available-data.mjs');
 const {panoramaChart,panoramaNumber,panoramaSignalLayout}=require('../../shared/report-panorama-chart.mjs');
 const {BRAND}=require('./report-branding');
+let cachedPanoramaFonts=null;
+function panoramaFonts(){
+ if(!cachedPanoramaFonts){
+  cachedPanoramaFonts={
+   regular:fs.readFileSync(path.join(__dirname,'../../assets/fonts/noto-jp/NotoSansJP-Regular.otf')),
+   bold:fs.readFileSync(path.join(__dirname,'../../assets/fonts/noto-jp/NotoSansJP-Bold.otf')),
+  };
+ }
+ return cachedPanoramaFonts;
+}
 function introductoryPdf(report,desk,entries,helpers){
  const {PDFDocument,pdfPersonalization,pdfPageHeader,pdfExecutiveFooter}=helpers;
  return new Promise((resolve,reject)=>{
@@ -13,7 +24,8 @@ function introductoryPdf(report,desk,entries,helpers){
   doc._vallPdfDataOnly=true;doc._vallPdfPersonalization=pdfPersonalization(report);doc.on('data',data=>buffers.push(data));doc.on('error',reject);doc.on('end',()=>resolve({bytes:Buffer.concat(buffers),pages:page,links,summaryPage}));
   const head=()=>{doc._vallPdfPageNumber=page;pdfPageHeader(doc,'PANORAMA GENERAL · INFORME INTEGRADO');};
   const next=()=>{pdfExecutiveFooter(doc,page);doc.addPage();page++;head();y=66;};
-  doc.registerFont('VallBody',path.join(__dirname,'../../assets/fonts/noto-jp/NotoSansJP-Regular.otf'));doc.registerFont('VallBold',path.join(__dirname,'../../assets/fonts/noto-jp/NotoSansJP-Bold.otf'));
+  const fonts=panoramaFonts();
+  doc.registerFont('VallBody',fonts.regular);doc.registerFont('VallBold',fonts.bold);
   const font=(text,bold=false)=>/[↑↓→]/.test(text) ? (bold ? 'VallBold' : 'VallBody') : (bold ? 'Helvetica-Bold' : 'Helvetica');
   const height=(text,width,size=8.6,bold=false)=>doc.font(font(String(text),bold)).fontSize(size).heightOfString(String(text),{width,lineGap:1.5});
   const write=(text,left,top,width,size=8.6,bold=false,color=ink)=>doc.font(font(String(text),bold)).fontSize(size).fillColor(color).text(String(text),left,top,{width,lineGap:1.5});

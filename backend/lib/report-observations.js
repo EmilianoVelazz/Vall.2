@@ -58,7 +58,7 @@ function indexedVisual(title,items,note='',cutoff=new Date()) {
     const first=common[0],last=common.at(-1);
     const series=candidates.map(item=>{
         const base=item.points.find(point=>point.date===first).value;
-        return {label:item.label,points:samplePoints(item.points.filter(point=>point.date>=first && point.date<=last).map(point=>({date:point.date,value:Number((point.value/base*100).toFixed(8))})).filter(point=>number(point.value)))};
+        return {label:item.label,points:samplePoints(item.points.filter(point=>point.date>=first && point.date<=last).map(point=>({date:point.date,value:Number((point.value/base*100).toFixed(2))})).filter(point=>number(point.value)))};
     });
     return {type:'line',title,unit:'Índice base 100',series,note:`${note} Base común: cierre del ${first}; ventana hasta ${last}. Se muestran hasta 42 observaciones por serie, conservando extremos; no se interpolan fechas sin dato. El índice compara cambios relativos, no niveles de precio ni márgenes.`.trim()};
 }

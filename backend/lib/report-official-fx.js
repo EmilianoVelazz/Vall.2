@@ -6,6 +6,19 @@ const {currencies}=require('../../shared/report-fx.json');
 const ECB='https://data-api.ecb.europa.eu/service/data/EXR/D.'+['USD',...currencies.map(item=>item.code).filter(code=>!['EUR','RUB','VES'].includes(code))].join('+')+'.EUR.SP00.A?startPeriod=2019-12-01&format=csvdata';
 const ecbCodes=currencies.map(item=>item.code).filter(code=>!['EUR','RUB','VES'].includes(code)),ECB_BATCHES=Array.from({length:Math.ceil(ecbCodes.length/6)},(_,index)=>'https://data-api.ecb.europa.eu/service/data/EXR/D.USD+'+ecbCodes.slice(index*6,index*6+6).join('+')+'.EUR.SP00.A?startPeriod=2019-12-01&format=csvdata');
 const BOC='https://www.bankofcanada.ca/valet/observations/FXUSDCAD/json?start_date=2019-12-01';
+const BANXICO_FIX='https://www.banxico.org.mx/SieAPIRest/service/v1/series/SF43718/datos/2019-12-01/';
+function parseBanxicoFx(payload,cutoff) {
+    const serie=payload?.bmx?.series?.find(item=>item?.idSerie==='SF43718');
+    if(!serie || !Array.isArray(serie.datos)) throw Error('Serie Banxico FIX SF43718 no válida');
+    const series=dailyPoints(serie.datos.flatMap(row=>{
+        const match=String(row?.fecha || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+        const value=Number(String(row?.dato || '').replace(/,/g,''));
+        if(!match || !positive(value)) return [];
+        const iso=`${match[3]}-${match[2]}-${match[1]}`;
+        return published(iso,cutoff,'America/Mexico_City',12,0) ? [{date:iso,value}] : [];
+    }),cutoff);
+    return series.length ? [{...currencies.find(item=>item.code==='MXN'),baseCurrency:'USD',quoteCurrency:'MXN',label:'USD/MXN',provider:'banxico-fix',source:'Banxico SIE · Tipo de cambio FIX (SF43718)',url:'https://www.banxico.org.mx/SieInternet/consultarDirectorioInternetAction.do?sector=6&accion=consultarCuadro&idCuadro=CF102&locale=es',cadence:'daily',basis:'Tipo de cambio FIX oficial publicado por Banco de México (serie SF43718, determinación 12:00 h CDMX); referencia oficial, no cotización bancaria ejecutable.',series}] : [];
+}
 function parseEcbFxCsv(text,cutoff){
     const {csvRows}=require('./report-bond-global'),days=new Map();
     for(const row of csvRows(text)){
@@ -45,12 +58,17 @@ function parseBocFx(payload,cutoff) {
     }),cutoff);
     return series.length ? [{...currencies.find(item=>item.code==='CAD'),baseCurrency:'USD',quoteCurrency:'CAD',label:'USD/CAD',provider:'boc',source:'Banco de Canadá · promedio diario USD/CAD',url:BOC,cadence:'daily',basis:'Promedio diario publicado por el Banco de Canadá; no es un precio de cierre ni una cotización operable.',series}] : [];
 }
-async function loadOfficialFxHistories({get=externalGet,cutoff=new Date().toISOString(),timeoutMs=15000}={}) {
+async function loadOfficialFxHistories({get=externalGet,cutoff=new Date().toISOString(),timeoutMs=15000,banxicoToken=process.env.BANXICO_TOKEN || ''}={}) {
     if(!Number.isFinite(Date.parse(cutoff)))throw Error('Corte de divisas inválido');
-    const results=await Promise.all([...ECB_BATCHES.map(url=>[url,parseEcbFxCsv,false]),[BOC,parseBocFx,true]].map(async([url,parse,json])=>{
-        try{return await reportDeadline(async()=>{const response=await get(url,{Accept:json ? 'application/json' : 'text/csv'},timeoutMs);if(!response.ok)throw Error('Fuente de divisas no disponible');return parse(await (json ? response.json() : response.text()),cutoff);},timeoutMs);}catch{return [];}
+    const tasks=[...ECB_BATCHES.map(url=>[url,parseEcbFxCsv,false,{}]),[BOC,parseBocFx,true,{}]];
+    if(banxicoToken) {
+        const endIso=new Date(cutoff).toISOString().slice(0,10);
+        tasks.push([`${BANXICO_FIX}${endIso}`,parseBanxicoFx,true,{'Bmx-Token':banxicoToken}]);
+    }
+    const results=await Promise.all(tasks.map(async([url,parse,json,extraHeaders])=>{
+        try{return await reportDeadline(async()=>{const response=await get(url,{Accept:json ? 'application/json' : 'text/csv',...extraHeaders},timeoutMs);if(!response.ok)throw Error('Fuente de divisas no disponible');return parse(await (json ? response.json() : response.text()),cutoff);},timeoutMs);}catch{return [];}
     }));
     const byCode=new Map();for(const quote of results.flat())byCode.set(quote.quoteCurrency,{...quote,retrievedAt:new Date().toISOString(),quoteStatus:'verified'});
     return [...byCode.values()];
 }
-module.exports={parseEcbFx,parseEcbFxCsv,parseBocFx,loadOfficialFxHistories,ECB,BOC};
+module.exports={parseEcbFx,parseEcbFxCsv,parseBocFx,parseBanxicoFx,loadOfficialFxHistories,ECB,BOC,BANXICO_FIX};

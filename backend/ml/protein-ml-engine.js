@@ -1509,51 +1509,40 @@ function buildSpeciesRegionSummary(seriesResults = []) {
 }
 
 function computeProteinTransmissionMatrix(seriesCatalog = [], exogenousPools = {}, now = Date.now()) {
-    const namedSeries = {};
-    const exogKeys = new Set();
-    const proteinKeys = new Set();
-    const upstreamBenchmark = sym => /^(?:HE=F|LE=F|GF=F|US-AMS-|GLOBAL-IMF-)/.test(String(sym || ''));
-    const regionalPhysical = sym => /^(?:MX-SNIIM-|EU-DGAGRI-)/.test(String(sym || ''));
-
-    for (const [k, pts] of Object.entries(exogenousPools)) {
-        const clean = sanitizeSeries(pts, now);
-        if (clean.length >= 25) {
-            namedSeries[k] = clean;
-            exogKeys.add(k);
-        }
-    }
     const anchorIds = [
         'HE=F', 'LE=F', 'GF=F', 'US-AMS-PORK', 'US-AMS-BEEF',
         'GLOBAL-IMF-PORK', 'GLOBAL-IMF-BEEF', 'GLOBAL-IMF-POULTRY',
         'EU-DGAGRI-PORK-ES', 'EU-DGAGRI-POULTRY-FR', 'EU-DGAGRI-EGG-ES',
         'MX-SNIIM-CERDO', 'MX-SNIIM-RES', 'MX-SNIIM-POLLO', 'MX-SNIIM-HUEVO',
     ];
+    const causalPairs = [];
     for (const s of seriesCatalog) {
-        if (anchorIds.some(prefix => String(s.symbol).startsWith(prefix)) && Array.isArray(s.points) && s.points.length >= 20) {
-            const clean = sanitizeSeries(s.points, now);
-            if (clean.length >= 20) {
-                namedSeries[s.symbol] = clean;
-                proteinKeys.add(s.symbol);
-            }
+        if (!anchorIds.some(prefix => String(s.symbol).startsWith(prefix))) continue;
+        const targetPts = sanitizeSeries(s.points, now);
+        if (targetPts.length < 28) continue;
+        const { selected: exogMap } = selectExogenousForSeries(s, exogenousPools);
+        const subMap = { [s.symbol]: targetPts };
+        for (const [k, pts] of Object.entries(exogMap || {})) {
+            const clean = sanitizeSeries(pts, now);
+            if (clean.length >= 28 && k !== s.symbol) subMap[k] = clean;
         }
+        if (Object.keys(subMap).length < 2) continue;
+        try {
+            const raw = estimateCrossAssetElasticities(subMap);
+            const list = Array.isArray(raw) ? raw : (raw?.pairs || []);
+            for (const pair of list) {
+                if (pair?.target === s.symbol
+                    && pair.driver !== s.symbol
+                    && Number(pair.sampleCount) >= 24
+                    && Number.isFinite(pair.elasticity)
+                    && Math.abs(pair.elasticity) > 0
+                    && Math.abs(pair.elasticity) <= 5) {
+                    causalPairs.push(pair);
+                }
+            }
+        } catch { /* serie sin solapamiento suficiente */ }
     }
-    try {
-        const raw = estimateCrossAssetElasticities(namedSeries);
-        const list = Array.isArray(raw) ? raw : (raw?.pairs || []);
-        // Dirección económica causal: macro/insumo/FX/futuros -> proteína, o benchmark global -> plaza física regional.
-        return list.filter(pair => {
-            if (!pair || !proteinKeys.has(pair.target) || pair.driver === pair.target) return false;
-            const validDirection = exogKeys.has(pair.driver)
-                || (upstreamBenchmark(pair.driver) && regionalPhysical(pair.target));
-            return validDirection
-                && Number(pair.sampleCount) >= 30
-                && Number.isFinite(pair.elasticity)
-                && Math.abs(pair.elasticity) <= 5
-                && Math.abs(Number(pair.standardizedBeta) || 0) >= 0.05;
-        });
-    } catch {
-        return [];
-    }
+    return causalPairs.sort((a, b) => Math.abs(b.elasticity) - Math.abs(a.elasticity));
 }
 
 // ── Motor de Paridad de Importación y Arbitraje Internacional (→ México MXN/kg)

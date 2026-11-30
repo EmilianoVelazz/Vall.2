@@ -422,6 +422,7 @@ router.get('/prediction/:symbol', async (req, res) => {
 const BMV_YAHOO_ASSETS = [
     // Muestra líquida y diversa de emisoras BMV. No se etiqueta como el universo
     // completo del IPC: cada fila llega directamente del ticker correspondiente.
+    { ticker:'^MXX',        symbol:'^MXX',    name:'S&P/BMV IPC',    type:'index',     bucket:'ipc'      },
     { ticker:'AMXL.MX',     symbol:'AMXL',    name:'América Móvil',  type:'stock',     bucket:'bmv'      },
     { ticker:'GRUMAB.MX',   symbol:'GRUMA',   name:'Gruma',          type:'stock',     bucket:'bmv'      },
     { ticker:'BIMBOA.MX',   symbol:'BIMBO',   name:'Bimbo',          type:'stock',     bucket:'bmv'      },
@@ -473,10 +474,14 @@ async function _refreshBmvYahoo() {
     if (_bmvYahooFetching) return _bmvYahooFetching;
     _bmvYahooFetching = (async () => {
         const settled = await Promise.allSettled(BMV_YAHOO_ASSETS.map(_fetchBmvYahooAsset));
-        const payload = { timestamp:new Date().toISOString(), bmv:[], porcino:[], gasolina:[], crypto:[] };
+        const payload = { timestamp:new Date().toISOString(), ipc:null, bmv:[], porcino:[], gasolina:[], crypto:[] };
         settled.forEach((result,index) => {
-            if (result.status === 'fulfilled') payload[result.value.bucket].push(result.value.value);
-            else console.warn('[bmv] activo omitido:', BMV_YAHOO_ASSETS[index].ticker, result.reason?.message || 'error');
+            if (result.status === 'fulfilled') {
+                if (result.value.bucket === 'ipc') payload.ipc = result.value.value;
+                else payload[result.value.bucket].push(result.value.value);
+            } else {
+                console.warn('[bmv] activo omitido:', BMV_YAHOO_ASSETS[index].ticker, result.reason?.message || 'error');
+            }
         });
         const loaded = payload.bmv.length + payload.porcino.length + payload.gasolina.length + payload.crypto.length;
         if (!loaded) throw new Error('No fue posible cargar ningún activo BMV');

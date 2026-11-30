@@ -61,7 +61,7 @@ export function executivePrintEdition(model,budget,{source=value=>value,t=value=
   model=availablePresentationModel(model,{source,t});
   const allGrainRows=model.commodityExecutive?.key==='grains' ? model.results.reduce((sum,table)=>sum+table.rows.length,0) : null;
   if(model.energyExecutive)model={...model,visuals:model.visuals.filter(visual=>visual.energyHistoryOverview || visual.energyFeature)};
-  if(model.grainGlobalHistory)model={...model,results:model.results.filter(table=>table.printGroup==='market-levels' || table.derivatives),visuals:model.visuals.filter(visual=>visual.grainHistoryOverview || visual.grainRecentFeatured)};
+  if(model.grainGlobalHistory)model={...model,results:model.results.filter(table=>table.printGroup==='market-levels' || table.derivatives || (table.grainUsdMatrix && budget.rows>=56)),visuals:model.visuals.filter(visual=>visual.grainHistoryOverview || visual.grainRecentFeatured)};
   if(model.commodityExecutive?.key==='grains'){
     // Keep every current price. For each historical matrix, select the two
     // largest compatible grids instead of turning sparse cells into prose.

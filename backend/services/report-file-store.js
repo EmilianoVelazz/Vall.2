@@ -23,23 +23,38 @@ async function serializedWrite(root, work) {
     finally { if (writeQueues.get(root) === pending) writeQueues.delete(root); }
 }
 
-async function checkCapacity(root, owner, bytes, { maxOwnerBytes, maxTotalBytes, maxOwnerFiles, maxTotalFiles }) {
-    let totalBytes = 0, ownerBytes = 0, totalFiles = 0, ownerFiles = 0;
-    const full = () => totalBytes + bytes > maxTotalBytes || ownerBytes + bytes > maxOwnerBytes
+async function checkCapacity(root, owner, bytes, { maxOwnerBytes, maxTotalBytes, maxOwnerFiles, maxTotalFiles, ttlMs = 0 }) {
+    const expiredCutoff = ttlMs > 0 ? Date.now() - ttlMs : 0;
+    const scan = async (purgeOld) => {
+        let totalBytes = 0, ownerBytes = 0, totalFiles = 0, ownerFiles = 0;
+        for await (const folder of await fs.opendir(root)) {
+            if (!folder.isDirectory() || !/^[a-f0-9]{64}$/.test(folder.name)) continue;
+            const folderPath = path.join(root, folder.name);
+            for await (const file of await fs.opendir(folderPath)) {
+                if (!file.isFile() || !/^[a-f0-9]{48}\.bin$/.test(file.name)) continue;
+                const fullPath = path.join(folderPath, file.name);
+                const stat = await fs.stat(fullPath).catch(() => null);
+                if (!stat) continue;
+                if (purgeOld && expiredCutoff > 0 && stat.mtimeMs < expiredCutoff) {
+                    await fs.unlink(fullPath).catch(() => {});
+                    await fs.unlink(fullPath.replace(/\.bin$/, '.json')).catch(() => {});
+                    continue;
+                }
+                totalBytes += stat.size; totalFiles += 1;
+                if (folder.name === owner) { ownerBytes += stat.size; ownerFiles += 1; }
+            }
+        }
+        return { totalBytes, ownerBytes, totalFiles, ownerFiles };
+    };
+    const isFull = ({ totalBytes, ownerBytes, totalFiles, ownerFiles }) =>
+        totalBytes + bytes > maxTotalBytes || ownerBytes + bytes > maxOwnerBytes
         || totalFiles >= maxTotalFiles || ownerFiles >= maxOwnerFiles;
     const exhausted = () => Object.assign(new Error('Se alcanzó el límite de almacenamiento de reportes. Los archivos guardados se conservan.'), { code: 'REPORT_STORAGE_FULL', status: 507 });
-    for await (const folder of await fs.opendir(root)) {
-        if (!folder.isDirectory() || !/^[a-f0-9]{64}$/.test(folder.name)) continue;
-        const folderPath = path.join(root, folder.name);
-        for await (const file of await fs.opendir(folderPath)) {
-            if (!file.isFile() || !/^[a-f0-9]{48}\.bin$/.test(file.name)) continue;
-            const stat = await fs.stat(path.join(folderPath, file.name));
-            totalBytes += stat.size; totalFiles += 1;
-            if (folder.name === owner) { ownerBytes += stat.size; ownerFiles += 1; }
-            if (full()) throw exhausted();
-        }
+    let usage = await scan(false);
+    if (isFull(usage) && expiredCutoff > 0) {
+        usage = await scan(true);
     }
-    if (full()) throw exhausted();
+    if (isFull(usage)) throw exhausted();
     // Reservar espacio para el resto del proyecto aunque otros programas
     // hayan ocupado el disco y todavía no se alcance el cupo de reportes.
     const disk = await fs.statfs(root);
@@ -55,10 +70,12 @@ function ownerKey(owner) {
 function createReportFileStore({ directory = DEFAULT_DIR, temporary = IS_VERCEL && !process.env.VALL_REPORT_STORAGE_DIR,
     maxOwnerBytes = quotaMegabytes(process.env.VALL_REPORT_MAX_OWNER_MB, IS_VERCEL ? 64 : 512),
     maxTotalBytes = quotaMegabytes(process.env.VALL_REPORT_MAX_TOTAL_MB, IS_VERCEL ? 256 : 2048),
-    maxOwnerFiles = 1000, maxTotalFiles = 5000 } = {}) {
+    maxOwnerFiles = 1000, maxTotalFiles = 5000,
+    ttlDays = Number(process.env.VALL_REPORT_STORAGE_TTL_DAYS || 30) } = {}) {
     const root = path.resolve(directory);
-    // No hay vencimiento ni borrado tras descargar. El almacenamiento queda
-    // fuera de los estáticos y cada acceso vuelve a comprobar al propietario.
+    const ttlMs = Number.isFinite(ttlDays) && ttlDays > 0 ? ttlDays * 24 * 60 * 60 * 1000 : 0;
+    // Sin borrado inmediato tras descargar; al alcanzar el cupo se purgan
+    // primero los archivos vencidos (ttlDays) para evitar bloqueos permanentes.
     return {
         async save({ buffer, owner, name, mime }) {
             if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > MAX_BYTES) throw new Error('Tamaño de archivo no válido.');
@@ -71,7 +88,7 @@ function createReportFileStore({ directory = DEFAULT_DIR, temporary = IS_VERCEL 
                 sha256: crypto.createHash('sha256').update(buffer).digest('hex') };
             await serializedWrite(root, async () => {
                 await fs.mkdir(root, { recursive: true, mode: 0o700 });
-                await checkCapacity(root, ownerId, buffer.length, { maxOwnerBytes, maxTotalBytes, maxOwnerFiles, maxTotalFiles });
+                await checkCapacity(root, ownerId, buffer.length, { maxOwnerBytes, maxTotalBytes, maxOwnerFiles, maxTotalFiles, ttlMs });
                 await fs.mkdir(folder, { recursive: true, mode: 0o700 });
                 const binary = path.join(folder, `${token}.bin`);
                 try {

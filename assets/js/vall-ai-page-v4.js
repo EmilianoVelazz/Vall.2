@@ -1227,15 +1227,75 @@
         await sendMessage(replayUser.text, { userMessage: replayUser });
     }
 
+    function showInlineNotice(message, tone = 'error') {
+        if (!message || !els.form) return;
+        let banner = els.form.parentElement?.querySelector('.vai-inline-notice');
+        if (!banner) {
+            banner = document.createElement('div');
+            banner.className = 'vai-inline-notice';
+            banner.setAttribute('role', tone === 'error' ? 'alert' : 'status');
+            banner.style.cssText = 'margin:0 0 10px;padding:10px 14px;border-radius:10px;font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:10px;background:#1b2c40;border:1px solid #3c5a7a;color:#e8f0fa;';
+            els.form.parentElement?.insertBefore(banner, els.form);
+        }
+        banner.style.borderColor = tone === 'error' ? '#b85c68' : '#3c7a6c';
+        banner.replaceChildren();
+        const span = document.createElement('span');
+        span.textContent = message;
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.textContent = '×';
+        close.setAttribute('aria-label', 'Cerrar aviso');
+        close.style.cssText = 'background:transparent;border:0;color:inherit;font-size:16px;cursor:pointer;padding:0 4px;';
+        close.addEventListener('click', () => banner.remove());
+        banner.append(span, close);
+        clearTimeout(banner._hideTimer);
+        banner._hideTimer = setTimeout(() => banner.remove(), 7000);
+    }
+
     async function handleFeedback(queryId, type, button, prefilledCorrection = null) {
         if (!queryId) return;
         let payload = { queryId };
         if (type === 'up') payload.rating = 5;
         else if (type === 'down') payload.rating = 1;
         else if (type === 'correct') {
-            const correction = prefilledCorrection || window.prompt('¿En qué se equivocó la IA? Esta corrección se memorizará para futuras preguntas.');
-            if (!correction) return;
-            payload.correctionText = correction;
+            if (prefilledCorrection) {
+                payload.correctionText = prefilledCorrection;
+            } else if (button) {
+                const group = button.closest('.vai-feedback-group');
+                if (group && !group.querySelector('.vai-inline-correction')) {
+                    const box = document.createElement('div');
+                    box.className = 'vai-inline-correction';
+                    box.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;width:100%;';
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.maxLength = 500;
+                    input.placeholder = '¿En qué se equivocó ORION? Se memorizará para futuras preguntas…';
+                    input.style.cssText = 'flex:1;min-width:200px;padding:6px 10px;border-radius:8px;border:1px solid #3c5a7a;background:#0d1826;color:#fff;font-size:12.5px;';
+                    const submit = document.createElement('button');
+                    submit.type = 'button';
+                    submit.textContent = 'Guardar corrección';
+                    submit.style.cssText = 'padding:6px 10px;border-radius:8px;border:1px solid #4d78a6;background:#1e3a59;color:#fff;font-size:12px;cursor:pointer;';
+                    const cancel = document.createElement('button');
+                    cancel.type = 'button';
+                    cancel.textContent = 'Cancelar';
+                    cancel.style.cssText = 'padding:6px 10px;border-radius:8px;border:1px solid #3a4f66;background:transparent;color:#b8c8db;font-size:12px;cursor:pointer;';
+                    const sendCorrection = () => {
+                        const value = input.value.trim();
+                        if (!value) return;
+                        box.remove();
+                        void handleFeedback(queryId, 'correct', button, value);
+                    };
+                    submit.addEventListener('click', sendCorrection);
+                    cancel.addEventListener('click', () => box.remove());
+                    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendCorrection(); } else if (e.key === 'Escape') { box.remove(); } });
+                    box.append(input, submit, cancel);
+                    group.append(box);
+                    input.focus();
+                }
+                return;
+            } else {
+                return;
+            }
         }
         
         if (button) button.disabled = true;
@@ -2517,7 +2577,7 @@
             controller = null;
             setBusy(false);
             if (els.form) delete els.form.dataset.orionSending;
-            if (error?.name !== 'AbortError' && session.current) window.alert(error.message);
+            if (error?.name !== 'AbortError' && session.current) showInlineNotice(error.message || 'No se pudieron subir los archivos.', 'error');
             if (continuousVoiceMode && els.voiceOverlay) {
                 els.voiceOverlay.hidden = true;
                 setFaceState(els.voiceOrb, 'idle');
@@ -3900,6 +3960,34 @@
             if (!busy) setConversationFaceState('listening');
             els.input.focus();
             els.input.setSelectionRange(els.input.value.length, els.input.value.length);
+        }
+        if (els.form?.parentElement) {
+            els.form.parentElement.querySelector('.vai-handoff-banner')?.remove();
+            const banner = document.createElement('div');
+            banner.className = 'vai-handoff-banner';
+            banner.setAttribute('role', 'status');
+            banner.style.cssText = 'margin:0 0 10px;padding:10px 14px;border-radius:10px;background:#12253b;border:1px solid #3b6ea5;color:#e6f0fc;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;';
+            const label = document.createElement('span');
+            label.textContent = `Contexto cargado: ${handoff.title || handoff.fileName || 'Informe VALLNews'}`;
+            const actions = document.createElement('div');
+            actions.style.cssText = 'display:flex;gap:8px;align-items:center;';
+            const sendNow = document.createElement('button');
+            sendNow.type = 'button';
+            sendNow.textContent = 'Enviar análisis ahora';
+            sendNow.style.cssText = 'padding:6px 12px;border-radius:8px;border:1px solid #5994d4;background:#1f4f85;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;';
+            sendNow.addEventListener('click', () => {
+                banner.remove();
+                if (els.input?.value.trim()) void sendMessage(els.input.value);
+            });
+            const dismiss = document.createElement('button');
+            dismiss.type = 'button';
+            dismiss.textContent = '×';
+            dismiss.setAttribute('aria-label', 'Ocultar aviso de contexto');
+            dismiss.style.cssText = 'background:transparent;border:0;color:inherit;font-size:16px;cursor:pointer;padding:0 4px;';
+            dismiss.addEventListener('click', () => banner.remove());
+            actions.append(sendNow, dismiss);
+            banner.append(label, actions);
+            els.form.parentElement.insertBefore(banner, els.form);
         }
     }
 

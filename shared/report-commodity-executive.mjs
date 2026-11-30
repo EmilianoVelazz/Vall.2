@@ -8,6 +8,7 @@ import {isMercolleidaProtein,proteinMercolleidaComparison} from './report-protei
 import {proteinQualityAnnex,proteinDocumentAnnex,safeProteinMarketContext,proteinPublicComments} from './report-protein-quality.mjs';
 import {proteinPurchasingReport} from './report-protein-purchasing.mjs';
 import {grainHistoricalComparison} from './report-grain-history.mjs';
+import {grainPurchasingMatrix} from './report-grain-purchasing.mjs';
 import {energyExecutiveReport} from './report-energy-executive.mjs';
 import {mapReportText,reportSourceText} from './report-localized-text.mjs';
 const list=value=>Array.isArray(value) ? value : [];
@@ -114,15 +115,20 @@ export function commodityExecutiveReport(input,model,{t:labels=value=>value,sour
  const blocks=[{key:'session',label:t('Lectura ejecutiva')},...(tables.some(table=>!table.derivatives) ? [{key:'comparisons',label:t('Precios y variaciones')}]:[]),...(visuals.length ? [{key:'charts',label:t('Comparativas e historia')}]:[]),...(tables.some(table=>table.derivatives) ? [{key:'derivatives',label:t(tables.some(table=>table.printGroup==='commodity-options') ? 'Call, put e interés abierto' : 'Interés abierto de futuros')}]:[])].map((block,index)=>({...block,number:String(index+1)}));
  if(key==='grains')tables=tables.map(table=>({...table,preserveNumericGrid:true}));
  const grainHistory=key==='grains' ? grainHistoricalComparison(references,{weekly,t}) : null;
+ const grainMatrix=key==='grains' ? grainPurchasingMatrix(references,{fx:report.marketFx,cutoff:report.generatedAt,t}) : null;
  if(grainHistory){
   annex.push(...tables.filter(table=>table.printGroup==='market-levels'));
   const covered=new Set(grainHistory.entries.map(entry=>entry.item.label));
   const standalone=tables.filter(table=>table.printGroup==='market-levels').flatMap(table=>{const rows=table.rows.filter(row=>!covered.has(String(row[0]).split('\n')[0]));return rows.length ? [{...table,rows}] : [];});
-  tables=[grainHistory.table,...standalone,...tables.filter(table=>table.printGroup!=='market-levels')];
+  tables=[grainHistory.table,...standalone,...(grainMatrix ? [grainMatrix.table] : []),...tables.filter(table=>table.printGroup!=='market-levels')];
+  if(grainMatrix)annex.push(grainMatrix.annexTable);
   if(report.personalization?.sections?.charts!==false)visuals=[grainHistory.visual,...visuals.map(visual=>{
    const featured=visual.commodityWindow==='recent' && visual.series?.length===1 && references.some(item=>item.country==='México' && item.label===visual.series[0].label);
    return {...visual,...(featured ? {title:t('México · ')+visual.series[0].label.split(' · ').slice(0,2).join(' · ')+' · '+t('Últimos seis meses disponibles')} : {}),grainRecentFeatured:featured,executiveLead:false,requiredInPrint:false};
   })];
+ }else if(grainMatrix){
+  tables=[...tables.filter(table=>table.printGroup==='market-levels'),grainMatrix.table,...tables.filter(table=>table.printGroup!=='market-levels')];
+  annex.push(grainMatrix.annexTable);
  }
  const result={...model,commodityExecutive:{key,title:t(profile.label),scope:t(profile.scope),catalogReferences:references.filter(item=>item.evidenceOrigin==='catalog').length,references:references.length,countries:[...new Set(references.map(item=>item.country || item.market).filter(Boolean))],chartCount:visuals.length},summary:t(fact),summaryPanels,commentary:summaryPanels,metrics:[],references,results:tables,annexTables:annex,visuals,blocks};
  const output=key==='proteins' ? proteinPurchasingReport(report,result,{t}) : key==='energy_metals' ? energyExecutiveReport(report,result,{t}) : grainHistory ? {...result,grainGlobalHistory:grainHistory.visual,blocks:['session','comparisons','derivatives','charts'].flatMap(key=>result.blocks.filter(block=>block.key===key)).map((block,index)=>({...block,number:String(index+1)}))} : result;

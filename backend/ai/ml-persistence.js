@@ -398,9 +398,11 @@ async function listMarketReviews({ limit = 25 } = {}) {
 async function persistProteinTrainingRun(summary) {
     const supabase = getSupabase();
     if (!supabase || !summary?.training_run_id) return false;
+    const validStatuses = new Set(['completed', 'failed', 'imported']);
+    const normalizedStatus = validStatuses.has(summary.status) ? summary.status : 'imported';
     const row = {
         id: String(summary.training_run_id),
-        status: summary.status || 'running',
+        status: normalizedStatus,
         started_at: toIsoDate(summary.started_at),
         ended_at: toIsoDate(summary.ended_at),
         duration_minutes: Number(summary.duration_minutes) || 40,

@@ -282,23 +282,21 @@ function analyzeMarketAnomalies(rawData = {}) {
         });
     }
 
-    if (speciesVectors.length >= 4) {
-        const forest = new IsolationForest({ nTrees: 48, sampleSize: speciesVectors.length }).fit(speciesVectors.map(s => s.vec));
-        const isoScores = forest.score(speciesVectors.map(s => s.vec));
-        speciesVectors.forEach((item, idx) => {
-            const maxMad = Math.max(0, ...item.madScores.map(Math.abs));
-            const iso = isoScores[idx] ?? 0;
-            if (maxMad >= 2.8 || iso >= 0.65) {
-                anomalies.push({
-                    metric: item.metric,
-                    type: 'regional_dispersion',
-                    isolationScore: iso,
-                    maxRobustZ: round(maxMad, 2),
-                    severity: iso >= 0.72 || maxMad >= 3.5 ? 'warning' : 'info',
-                    detail: `Dispersión regional inusual entre plazas (${item.regions.join('/')}) con z-MAD=${round(maxMad, 2)} e Isolation=${iso}.`,
-                });
-            }
-        });
+    // Evaluación intra-especie robusta (evita Isolation Forest sobre N=4 heterogéneo)
+    for (const item of speciesVectors) {
+        const maxMad = Math.max(0, ...item.madScores.map(Math.abs));
+        const relSpread = item.vec[2] || 0;
+        if (maxMad >= 2.8 || relSpread >= 0.35) {
+            anomalies.push({
+                metric: item.metric,
+                type: 'regional_dispersion',
+                isolationScore: null,
+                maxRobustZ: round(maxMad, 2),
+                relSpreadPct: round(relSpread * 100, 1),
+                severity: maxMad >= 3.5 || relSpread >= 0.5 ? 'warning' : 'info',
+                detail: `Dispersión regional inusual entre plazas (${item.regions.join('/')}) con z-MAD=${round(maxMad, 2)} y brecha relativa=${round(relSpread * 100, 1)}%.`,
+            });
+        }
     }
 
     // 2. Detección MAD + Isolation Forest + K-Means sobre series en commodities

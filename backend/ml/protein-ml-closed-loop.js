@@ -499,14 +499,14 @@ async function runProteinClosedLoopCycle({ retrain = true, seedAuditIfEmpty = fa
         // Paso 2: Construir mapa de retroalimentación real desde forecast_evaluations
         let audit = await buildClosedLoopAuditAndFeedback({ supabase, now }).catch(() => loadCachedClosedLoopAudit());
 
-        // Paso 3: Si se solicita reentrenamiento completo, ejecutar pipeline con feedbackMap real
+        // Paso 3: Si se solicita reentrenamiento completo, ejecutar pipeline en proceso hijo aislado
         let trainingResult = null;
         if (retrain) {
-            const { runProteinTrainingPipeline } = require('../../scripts/train-protein-ml.cjs');
-            trainingResult = await runProteinTrainingPipeline({
-                closedLoopFeedback: audit || null,
+            const { runProteinTrainingIsolated } = require('./protein-ml-runner');
+            trainingResult = await runProteinTrainingIsolated({
                 seedOutOfTimeAudit: seedAuditIfEmpty && (audit?.summary?.totalEvaluated || 0) < 10,
                 now,
+                owner: 'closed-loop',
             });
             // Re-auditar después de ingestar nuevas observaciones frescas!
             const evalAfter = await evaluateDueProteinPredictions({ supabase, now }).catch(() => ({ evaluated: 0 }));

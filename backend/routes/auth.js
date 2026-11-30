@@ -639,11 +639,12 @@ router.post(['/admin/marranas/retrain', '/admin/vall-proteinas/retrain'], verify
             });
         }
 
-        if (_marranasAdminJob.running) {
+        const { isProteinTrainingRunning, runProteinTrainingIsolated } = require('../ml/protein-ml-runner');
+        if (_marranasAdminJob.running || isProteinTrainingRunning()) {
             return res.status(409).json({
                 success: false,
                 error: 'Ya hay un re-entrenamiento completo de VALL-Proteínas en ejecución.',
-                jobStatus: { ..._marranasAdminJob },
+                jobStatus: { ..._marranasAdminJob, running: true },
             });
         }
 
@@ -653,16 +654,15 @@ router.post(['/admin/marranas/retrain', '/admin/vall-proteinas/retrain'], verify
         _marranasAdminJob.finishedAt = null;
         _marranasAdminJob.lastError = null;
 
-        // Ejecuta el pipeline completo en segundo plano para no agotar el timeout HTTP
+        // Ejecuta el pipeline en proceso hijo aislado para no bloquear el Event Loop ni agotar el timeout HTTP
         setImmediate(async () => {
             try {
-                const { runProteinTrainingPipeline } = require('../../scripts/train-protein-ml.cjs');
-                const result = await runProteinTrainingPipeline({ seedOutOfTimeAudit: false });
+                const result = await runProteinTrainingIsolated({ seedOutOfTimeAudit: false, owner: 'admin-retrain' });
                 _marranasAdminJob.lastSummary = {
-                    version: result?.artifact?.version || null,
-                    activeModels: result?.artifact?.stats?.activeModels || 0,
-                    avgWalkForwardDirectionalAccuracyPct: result?.artifact?.stats?.avgWalkForwardDirectionalAccuracyPct ?? null,
-                    avgBrierScore: result?.artifact?.stats?.avgBrierScore ?? null,
+                    version: result?.summary?.version || result?.artifact?.version || null,
+                    activeModels: result?.summary?.activeModels ?? result?.artifact?.stats?.activeModels ?? 0,
+                    avgWalkForwardDirectionalAccuracyPct: result?.summary?.avgWalkForwardDirectionalAccuracyPct ?? result?.artifact?.stats?.avgWalkForwardDirectionalAccuracyPct ?? null,
+                    avgBrierScore: result?.summary?.avgBrierScore ?? result?.artifact?.stats?.avgBrierScore ?? null,
                     persistedRuns: result?.dbStats?.persistedForecastRuns || 0,
                 };
             } catch (err) {

@@ -264,9 +264,21 @@ function saveRuleProposals(newRules, source) {
         return true;
     });
     if (!fresh.length) return [];
-    fs.mkdirSync(path.dirname(output), { recursive: true });
-    fs.writeFileSync(output, JSON.stringify([...existing, ...fresh].slice(-300), null, 2), 'utf8');
+    writeJsonAtomic(output, [...existing, ...fresh].slice(-300));
     return fresh;
+}
+
+function writeJsonAtomic(filePath, data) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+        fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+        fs.renameSync(tmp, filePath);
+    } finally {
+        if (fs.existsSync(tmp)) {
+            try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+        }
+    }
 }
 
 function saveTrainingEvent(event) {
@@ -275,8 +287,7 @@ function saveTrainingEvent(event) {
         const parsed = JSON.parse(fs.readFileSync(EVENTS_FILE, 'utf8'));
         if (Array.isArray(parsed)) existing = parsed;
     } catch { /* primer evento */ }
-    fs.mkdirSync(path.dirname(EVENTS_FILE), { recursive: true });
-    fs.writeFileSync(EVENTS_FILE, JSON.stringify([...existing, event].slice(-1000), null, 2), 'utf8');
+    writeJsonAtomic(EVENTS_FILE, [...existing, event].slice(-1000));
 }
 
 function fetchJSON(url) {

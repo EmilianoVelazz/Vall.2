@@ -339,7 +339,23 @@ async function triggerMarranasClosedLoop(req, res) {
     }
     try {
         const { runProteinClosedLoopCycle } = require('../ml/protein-ml-closed-loop');
+        const { isProteinTrainingRunning } = require('../ml/protein-ml-runner');
         const retrain = req.query.retrain !== '0';
+        if (retrain && req.query.sync !== '1') {
+            if (isProteinTrainingRunning()) {
+                return res.status(409).json({ success: false, model: 'VALL-Proteínas', error: 'Ya hay un ciclo de reentrenamiento en ejecución.' });
+            }
+            void runProteinClosedLoopCycle({ retrain: true }).catch(err => {
+                console.error('[VALL-Proteínas Ciclo Cerrado async] Error:', err.message);
+            });
+            return res.status(202).json({
+                success: true,
+                accepted: true,
+                model: 'VALL-Proteínas',
+                retrained: true,
+                message: 'Ciclo cerrado de VALL-Proteínas iniciado en proceso aislado.',
+            });
+        }
         const result = await runProteinClosedLoopCycle({ retrain });
         res.json({ success: true, model: 'VALL-Proteínas', ...result });
     } catch (error) {

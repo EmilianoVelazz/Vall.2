@@ -591,14 +591,49 @@ function selectExogenousForSeries(seriesDef, exogenousPools = {}) {
 }
 
 // ── Transfer Learning: Panel Global por Especie (De-biased Local Intercept) ─
+function fitPanelPriorModel(rows, labels, sourceSeries, asOfMs, atFn) {
+    if (rows.length < 40) return null;
+    const logitPrior = fitLogisticL2(rows, labels, { lambda: 5.0, decay: 0.996, iterations: 40 });
+    const gbdtPrior = fitBoostedStumps(rows, labels, { nTrees: 12, lr: 0.12, decay: 0.996, l2Leaf: 8.5 });
+    const panelBaseRate = clamp(mean(labels), 0.15, 0.85);
+    const panelBaseLogit = Math.log(panelBaseRate / (1 - panelBaseRate));
+    return {
+        sampleSize: rows.length,
+        sourceSeries,
+        trainedThrough: new Date(asOfMs).toISOString(),
+        at: atFn,
+        predictProba(vector, localBaseRate = 0.5) {
+            const pL = logitPrior ? logitPrior.predictProba(vector) : 0.5;
+            const pG = gbdtPrior ? gbdtPrior.predictProba(vector) : 0.5;
+            const pRaw = clamp(0.55 * pL + 0.45 * pG, 0.08, 0.92);
+            const rawLogit = Math.log(pRaw / (1 - pRaw));
+            const localRate = clamp(localBaseRate, 0.2, 0.8);
+            const localLogit = Math.log(localRate / (1 - localRate));
+            const adjustedLogit = (rawLogit - panelBaseLogit) * 0.72 + localLogit;
+            return clamp(sigmoid(adjustedLogit), 0.1, 0.9);
+        },
+        explainLogOdds(vector, localBaseRate = 0.5) {
+            const eL = logitPrior ? logitPrior.explainLogOdds(vector) : { baseLogOdds: 0, contribs: Array(vector.length).fill(0) };
+            const eG = gbdtPrior ? gbdtPrior.explainLogOdds(vector) : { baseLogOdds: 0, contribs: Array(vector.length).fill(0) };
+            const localRate = clamp(localBaseRate, 0.2, 0.8);
+            const localLogit = Math.log(localRate / (1 - localRate));
+            const contribs = vector.map((_, idx) => (0.55 * (eL.contribs[idx] || 0) + 0.45 * (eG.contribs[idx] || 0)) * 0.72);
+            const baseLogOdds = localLogit + ((0.55 * eL.baseLogOdds + 0.45 * eG.baseLogOdds) - panelBaseLogit) * 0.72;
+            return { baseLogOdds, contribs };
+        },
+    };
+}
+
 function buildSpeciesPanelPriors(seriesCatalog = [], enrichedExog = {}, now = Date.now()) {
     const priors = {};
     const historical = new Map();
+    // Precomputa vectores causales una sola vez por serie (evita re-alinear en cada mes histórico).
+    const precomputedBySpecies = {};
+
     for (const sp of Object.keys(SPECIES_META)) {
-        const rows = [];
-        const labels = [];
         const spMeta = SPECIES_META[sp];
         const spSeries = seriesCatalog.filter(s => s.species === sp && Array.isArray(s.points) && s.points.length >= 35);
+        const seriesBuckets = [];
 
         for (const def of spSeries) {
             const pts = sanitizeSeries(def.points, now);
@@ -614,11 +649,13 @@ function buildSpeciesPanelPriors(seriesCatalog = [], enrichedExog = {}, now = Da
 
             const hSteps = def.cadence === 'daily' ? 20 : def.cadence === 'weekly' ? 4 : 1;
             const feedLag = spMeta.feedLagSteps[def.cadence] || 4;
-            const start = Math.max(8, seq.length - 120);
-            for (let t = start; t < seq.length - hSteps; t++) {
+            const entries = [];
+            for (let t = 8; t < seq.length - hSteps; t++) {
                 const cur = seq[t].value;
                 const fut = seq[t + hSteps].value;
                 if (!(cur > 0 && fut > 0)) continue;
+                const targetMs = Date.parse(seq[t + hSteps].date);
+                if (!Number.isFinite(targetMs)) continue;
                 const { vector } = buildUnifiedFeatures(seq, t, {
                     feedLag,
                     cadence: def.cadence,
@@ -629,54 +666,49 @@ function buildSpeciesPanelPriors(seriesCatalog = [], enrichedExog = {}, now = Da
                     spreadKey,
                     parityKey,
                 });
-                rows.push(vector);
-                labels.push(fut > cur ? 1 : 0);
+                entries.push({ targetMs, vector, label: fut > cur ? 1 : 0 });
+            }
+            if (entries.length) seriesBuckets.push(entries);
+        }
+        precomputedBySpecies[sp] = { seriesCount: spSeries.length, seriesBuckets };
+    }
+
+    const fitSpeciesAt = (sp, asOfMs) => {
+        const bucketInfo = precomputedBySpecies[sp];
+        if (!bucketInfo) return null;
+        const rows = [];
+        const labels = [];
+        let activeSeries = 0;
+        for (const entries of bucketInfo.seriesBuckets) {
+            const eligible = entries.filter(e => e.targetMs <= asOfMs);
+            if (!eligible.length) continue;
+            activeSeries++;
+            const tail = eligible.slice(-120);
+            for (const item of tail) {
+                rows.push(item.vector);
+                labels.push(item.label);
             }
         }
+        return fitPanelPriorModel(rows, labels, activeSeries, asOfMs, null);
+    };
 
-        if (rows.length >= 40) {
-            const logitPrior = fitLogisticL2(rows, labels, { lambda: 5.0, decay: 0.996, iterations: 40 });
-            const gbdtPrior = fitBoostedStumps(rows, labels, { nTrees: 12, lr: 0.12, decay: 0.996, l2Leaf: 8.5 });
-            const panelBaseRate = clamp(mean(labels), 0.15, 0.85);
-            const panelBaseLogit = Math.log(panelBaseRate / (1 - panelBaseRate));
-            priors[sp] = {
-                sampleSize: rows.length,
-                sourceSeries: spSeries.length,
-                trainedThrough: new Date(now).toISOString(),
-                at(cutoff) {
-                    const cutoffMs = Date.parse(cutoff);
-                    if (!Number.isFinite(cutoffMs) || cutoffMs > now) return null;
-                    // El panel global se reajusta con el mes ya cerrado. Se
-                    // comparte entre series y se limita su memoria histórica.
-                    const date = new Date(cutoffMs);
-                    const asOf = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) - 1;
-                    const key = String(asOf);
-                    if (!historical.has(key)) {
-                        if (historical.size >= 96) historical.delete(historical.keys().next().value);
-                        historical.set(key, buildSpeciesPanelPriors(seriesCatalog, enrichedExog, asOf));
-                    }
-                    return historical.get(key)[sp] || null;
-                },
-                predictProba(vector, localBaseRate = 0.5) {
-                    const pL = logitPrior ? logitPrior.predictProba(vector) : 0.5;
-                    const pG = gbdtPrior ? gbdtPrior.predictProba(vector) : 0.5;
-                    const pRaw = clamp(0.55 * pL + 0.45 * pG, 0.08, 0.92);
-                    const rawLogit = Math.log(pRaw / (1 - pRaw));
-                    const localRate = clamp(localBaseRate, 0.2, 0.8);
-                    const localLogit = Math.log(localRate / (1 - localRate));
-                    const adjustedLogit = (rawLogit - panelBaseLogit) * 0.72 + localLogit;
-                    return clamp(sigmoid(adjustedLogit), 0.1, 0.9);
-                },
-                explainLogOdds(vector, localBaseRate = 0.5) {
-                    const eL = logitPrior ? logitPrior.explainLogOdds(vector) : { baseLogOdds: 0, contribs: Array(vector.length).fill(0) };
-                    const eG = gbdtPrior ? gbdtPrior.explainLogOdds(vector) : { baseLogOdds: 0, contribs: Array(vector.length).fill(0) };
-                    const localRate = clamp(localBaseRate, 0.2, 0.8);
-                    const localLogit = Math.log(localRate / (1 - localRate));
-                    const contribs = vector.map((_, idx) => (0.55 * (eL.contribs[idx] || 0) + 0.45 * (eG.contribs[idx] || 0)) * 0.72);
-                    const baseLogOdds = localLogit + ((0.55 * eL.baseLogOdds + 0.45 * eG.baseLogOdds) - panelBaseLogit) * 0.72;
-                    return { baseLogOdds, contribs };
-                },
-            };
+    for (const sp of Object.keys(SPECIES_META)) {
+        const atFn = cutoff => {
+            const cutoffMs = Date.parse(cutoff);
+            if (!Number.isFinite(cutoffMs) || cutoffMs > now) return null;
+            const date = new Date(cutoffMs);
+            const asOf = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) - 1;
+            const key = `${sp}:${asOf}`;
+            if (!historical.has(key)) {
+                if (historical.size >= 384) historical.delete(historical.keys().next().value);
+                historical.set(key, fitSpeciesAt(sp, asOf));
+            }
+            return historical.get(key) || null;
+        };
+        const current = fitSpeciesAt(sp, now);
+        if (current) {
+            current.at = atFn;
+            priors[sp] = current;
         }
     }
     return priors;

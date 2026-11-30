@@ -1001,10 +1001,28 @@ async function runProteinTrainingPipeline({ closedLoopFeedback = null, seedOutOf
 
 if (require.main === module) {
     const seedAudit = process.argv.includes('--seed-audit');
-    runProteinTrainingPipeline({ seedOutOfTimeAudit: seedAudit }).catch(err => {
-        console.error('[Protein-ML FATAL]', err);
-        process.exit(1);
-    });
+    const envNow = Number(process.env.PROTEIN_ML_NOW_MS);
+    const now = Number.isFinite(envNow) && envNow > 0 ? envNow : Date.now();
+    runProteinTrainingPipeline({ seedOutOfTimeAudit: seedAudit, now })
+        .then(res => {
+            if (typeof process.send === 'function') {
+                process.send({
+                    type: 'result',
+                    dbStats: res?.dbStats || null,
+                    summary: {
+                        version: res?.artifact?.version || null,
+                        activeModels: res?.artifact?.stats?.activeModels || 0,
+                        avgWalkForwardDirectionalAccuracyPct: res?.artifact?.stats?.avgWalkForwardDirectionalAccuracyPct ?? null,
+                        avgBrierScore: res?.artifact?.stats?.avgBrierScore ?? null,
+                        dokployPersistence: res?.artifact?.stats?.dokployPersistence || null,
+                    },
+                });
+            }
+        })
+        .catch(err => {
+            console.error('[Protein-ML FATAL]', err);
+            process.exit(1);
+        });
 }
 
 module.exports = { runProteinTrainingPipeline };

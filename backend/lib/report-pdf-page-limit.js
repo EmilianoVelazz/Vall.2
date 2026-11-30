@@ -25,7 +25,7 @@ async function renderIndividualReportPdf({report,model,render,renderCompact=rend
  // Executive Mexico chapters use the same executive distribution as their
  // individual editions, keeping a small FX table beside the equities board.
  const mexicoChapter=report.panoramaMember && report.panoramaPrint==='executive' && model.mexicoExecutive;
- if(completeFirst && !mexicoChapter){const pdf=await render(model);if(pdf.reportPageCount<=maxBudgetPages)return pdf;}
+ if(completeFirst && !mexicoChapter){const limit=model.newsExecutive ? REPORT_PDF_MAX_PAGES : maxBudgetPages;const pdf=await render(model);if(pdf.reportPageCount<=limit)return pdf;}
  // Keep the sovereign curve and all core funding rates. International countries
  // share a compact board instead of separate global and European appendices.
  if(model.bondExecutive?.international?.references.length){
@@ -33,7 +33,7 @@ async function renderIndividualReportPdf({report,model,render,renderCompact=rend
   const pdf=await render(edition);if(pdf.reportPageCount<=maxBudgetPages)return pdf;
  }
  if(model.newsExecutive){
-  const maxNewsPages=REPORT_PDF_MAX_PAGES+traceabilityPages;
+  const maxNewsPages=REPORT_PDF_MAX_PAGES;
   let low=1,high=model.newsExecutive.stories.length-1,bestPdf=null;
   while(low<=high){
    const count=Math.ceil((low+high)/2);

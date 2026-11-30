@@ -35,31 +35,31 @@ function makeFxExecutivePdf(title,report,helpers){
   };
   try{
    doc._vallPdfDataOnly=true;doc._vallPdfPageNumber=1;doc._vallPdfPersonalization=pdfPersonalization(report);pdfPageHeader(doc,t('Tesorería cambiaria').toUpperCase());
-   write(t('Tablero ejecutivo de divisas y coberturas'),x,y,w-93,13,true);write(t('Corte')+': '+report.generatedAt.slice(0,10),x+w-115,y+3,115,8);y+=25;
+   write(t('Tablero ejecutivo de divisas y coberturas'),x,y,w-93,13,true);write(t('Corte')+': '+report.generatedAt.slice(0,10),x+w-115,y+3,115,8);y+=22;
    const dxy=desk.dxy,delta=dxy?.periods.day?.value,dxyText='DXY: '+n(dxy?.last.value,2)+(Number.isFinite(delta) ? ' ('+(delta>0 ? '+' : '')+n(delta,2)+'%)' : '')+' · '+(dxy?.last.date || '—');
-   if(dxy){doc.roundedRect(x,y,w,29,3).fill('#edf3f8');write(dxyText,x+7,y+4,w-14,10,true);write(t('Cesta ICE de seis monedas. Cada par conserva su fecha; no son precios ejecutables.'),x+7,y+18,w-14,7,false,muted);if(dxy?.url)doc.link(x,y,w,29,dxy.url);y+=35;}
-   for(const bullet of desk.bullets){const text=bullet.heading+': '+bullet.body;write(text,x,y,w,7.5);y+=measure(text,w,7.5)+5;}
+   if(dxy){doc.roundedRect(x,y,w,29,3).fill('#edf3f8');write(dxyText,x+7,y+4,w-14,10,true);write(t('Cesta ICE de seis monedas. Cada par conserva su fecha; no son precios ejecutables.'),x+7,y+18,w-14,7,false,muted);if(dxy?.url)doc.link(x,y,w,29,dxy.url);y+=32;}
+   for(const bullet of desk.bullets){const text=bullet.heading+': '+bullet.body;write(text,x,y,w,7.5);y+=measure(text,w,7.5)+4;}
    for(const table of coreTables)renderTable(table);
-   if(model.results.length){const note=t('Costo de comprar la moneda base: rojo = mayor, verde = menor. USD/MXN: USD con pesos; EUR/USD: EUR con USD.');write(note,x,y,w,7,false,muted);y+=measure(note,w,7)+5;}
+   if(model.results.length){const note=t('Costo de comprar la moneda base: rojo = mayor, verde = menor. USD/MXN: USD con pesos; EUR/USD: EUR con USD.');write(note,x,y,w,7,false,muted);y+=measure(note,w,7)+3;}
    const rateText=[['Fed',desk.carry.fed],['Banxico',desk.carry.banxico],['Selic',desk.carry.selic],['MX–Fed',desk.carry.mexicoDifferential],['BR–Fed',desk.carry.brazilDifferential]].filter(([,value])=>!missingReportValue(value)).map(([label,value])=>label+' '+value).join(' · ');
-   if(rateText){doc.roundedRect(x,y,w,31,3).fillAndStroke('#f7f9fb',line);write(t('Tasas objetivo / diferencial'),x+6,y+4,w-12,7.7,true);write(rateText,x+6,y+17,w-12,7.5);y+=37;}
+   if(rateText){doc.roundedRect(x,y,w,31,3).fillAndStroke('#f7f9fb',line);write(t('Tasas objetivo / diferencial'),x+6,y+4,w-12,7.7,true);write(rateText,x+6,y+17,w-12,7.5);y+=34;}
    const risk=desk.risk;
-   if(risk){const text='USD/MXN · '+t('Vol. realizada 20 sesiones')+' '+n(risk.volatility,2)+'% · '+t('Rango de cierres')+' '+n(risk.low)+'–'+n(risk.high)+' · '+t('Escenario al cierre de mes')+' '+n(risk.scenarioLow)+'–'+n(risk.scenarioHigh)+' ('+risk.endDate+')';write(text,x,y,w,7.5);y+=measure(text,w,7.5)+5;}
+   if(risk){const text='USD/MXN · '+t('Vol. realizada 20 sesiones')+' '+n(risk.volatility,2)+'% · '+t('Rango de cierres')+' '+n(risk.low)+'–'+n(risk.high)+' · '+t('Escenario al cierre de mes')+' '+n(risk.scenarioLow)+'–'+n(risk.scenarioHigh)+' ('+risk.endDate+')';write(text,x,y,w,7.5);y+=measure(text,w,7.5)+3;}
    const visual=model.visuals.find(item=>!item.fxRegionalChart);
    if(visual){
     section('Dólar y monedas comerciales de América · seis meses · base 100');
-    const ph=99,px=x+29,pw=w-133,py=y+3,series=visual.series,values=series.flatMap(item=>item.points.map(point=>point.value)),scale=chartGeometry.chartScale(values,{ticks:4}),first=Date.parse(visual.indexBaseDate),last=Date.parse(visual.indexEndDate),xx=date=>px+(Date.parse(date)-first)/(last-first || 1)*pw,yy=value=>py+(scale.max-value)/(scale.max-scale.min)*ph;
+    const ph=92,px=x+29,pw=w-133,py=y+3,series=visual.series,values=series.flatMap(item=>item.points.map(point=>point.value)),scale=chartGeometry.chartScale(values,{ticks:4}),first=Date.parse(visual.indexBaseDate),last=Date.parse(visual.indexEndDate),xx=date=>px+(Date.parse(date)-first)/(last-first || 1)*pw,yy=value=>py+(scale.max-value)/(scale.max-scale.min)*ph;
     for(const value of scale.ticks){doc.moveTo(px,yy(value)).lineTo(px+pw,yy(value)).strokeColor(line).lineWidth(.4).stroke();write(n(value,1),x,yy(value)-3,25,7);}
     series.forEach(item=>{doc.save();item.points.forEach((point,index)=>{if(index && Date.parse(point.date)-Date.parse(item.points[index-1].date)<=7*86400000)doc.lineTo(xx(point.date),yy(point.value));else doc.moveTo(xx(point.date),yy(point.value));});doc.strokeColor(FX_TREASURY_COLORS[item.label] || '#668399').lineWidth(1.8).stroke().restore();});
     const endings=chartGeometry.spreadChartLabels(series.map(item=>({label:item.label,value:item.points.at(-1).value,y:yy(item.points.at(-1).value),actualY:yy(item.points.at(-1).value)})),py+3,py+ph-3,15);
     for(const item of endings){const color=FX_TREASURY_COLORS[item.label] || '#668399';doc.moveTo(px+pw+2,item.actualY).lineTo(px+pw+10,item.y).strokeColor(color).lineWidth(.6).stroke();write(item.label+' '+n(item.value,2),px+pw+14,item.y-3,91,7.5,true,color);}
-    write(visual.indexBaseDate,px,py+ph+4,90,7,false,muted);write(visual.indexEndDate,px+pw-70,py+ph+4,75,7,false,muted);y=py+ph+19;
+    write(visual.indexBaseDate,px,py+ph+4,90,7,false,muted);write(visual.indexEndDate,px+pw-70,py+ph+4,75,7,false,muted);y=py+ph+16;
    }
    const decision=desk.decision;
    if(decision.items.length){
     const statements=decision.items.map(item=>item.heading+': '+item.body);
     statements.push(decision.note);
-    const h=22+statements.reduce((sum,text)=>sum+measure(text,w-14,7.4)+4,0);doc.roundedRect(x,y,w,h,3).fillAndStroke('#f2f6f3','#afc1b4');write(decision.title,x+7,y+6,w-14,8,true);let top=y+21;for(const text of statements){write(text,x+7,top,w-14,7.4);top+=measure(text,w-14,7.4)+4;}y+=h+5;
+    const h=20+statements.reduce((sum,text)=>sum+measure(text,w-14,7.4)+3,0);doc.roundedRect(x,y,w,h,3).fillAndStroke('#f2f6f3','#afc1b4');write(decision.title,x+7,y+6,w-14,8,true);let top=y+19;for(const text of statements){write(text,x+7,top,w-14,7.4);top+=measure(text,w-14,7.4)+3;}y+=h+3;
    }
    write(desk.methodology,x,y,w,7,false,muted);y+=measure(desk.methodology,w,7)+3;
    const dateText=desk.main.filter(item=>coreCodes.has(item.code)).map(item=>item.label+' '+item.last.date.slice(5)).join(' · ');write(dateText,x,y,w,6.8,false,muted);y+=measure(dateText,w,6.8)+3;

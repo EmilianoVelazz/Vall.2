@@ -1275,7 +1275,7 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
 
         const point = [
             arx?.eligible ? {...extractPointForecast(arx, true), model: 'ridge_arx_conformal'} : null,
-            adaptive?.eligible ? {...extractPointForecast(adaptive), model: 'adaptive_' + (adaptive.selectedStrategy || 'ensemble')} : null,
+            adaptive?.eligible ? {...extractPointForecast(adaptive), model: 'adaptive_' + (adaptive.learning?.selectedStrategy || adaptive.selectedStrategy || 'ensemble')} : null,
         ].filter(item => item && Number.isFinite(item.value))
             .sort((a, b) => (b.improvementPct ?? -Infinity) - (a.improvementPct ?? -Infinity))[0] || null;
         const predictedValue = point?.value ?? last.value;
@@ -1327,10 +1327,10 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
             probDownPct,
             expectedChangePct: round(expectedChangePct, 2),
             projectedValue: round(predictedValue, 4),
-            low80: round(Math.max(0.01, safeLow80), 4),
-            high80: round(safeHigh80, 4),
-            low90: round(Math.max(0.01, safeLow90), 4),
-            high90: round(safeHigh90, 4),
+            low80: safeLow80 != null ? round(Math.max(0.01, safeLow80), 4) : null,
+            high80: safeHigh80 != null ? round(safeHigh80, 4) : null,
+            low90: safeLow90 != null ? round(Math.max(0.01, safeLow90), 4) : null,
+            high90: safeHigh90 != null ? round(safeHigh90, 4) : null,
             modelUsed,
             stackMode: meta.mode || 'continuous_only',
             modelWeights: meta.modelWeights || null,
@@ -1349,16 +1349,30 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
                 conformal80CoveragePct,
                 calibration80CoveragePct: point?.calibration80CoveragePct ?? null,
                 intervalCoverageScope: conformal80CoveragePct == null ? 'calibration_only' : 'prequential_out_of_sample',
-                evalWindows: meta.available ? meta.evalWindows : (adaptive?.evaluation?.windows || null),
+                evalWindows: meta.available ? meta.evalWindows : (adaptive?.evaluation?.nonOverlapping?.evaluationPoints || adaptive?.evaluation?.evaluationPoints || null),
             },
-            drivers: (meta.topSignals?.length ? meta.topSignals : arx?.drivers || []).slice(0, 4),
+            drivers: (meta.topSignals?.length ? meta.topSignals : arx?.topDrivers || arx?.drivers || []).slice(0, 4),
         });
     }
 
     let anomaly = null;
     try {
-        const res = analyzeMarketAnomalies({ [seriesDef.symbol]: points });
-        anomaly = res?.assets?.[seriesDef.symbol] || null;
+        const res = analyzeMarketAnomalies({ commodities: { [seriesDef.symbol]: { series: points } } });
+        const hit = res?.anomalies?.[0] || null;
+        const reg = res?.regimes?.[0] || null;
+        if (hit || reg) {
+            anomaly = {
+                isAnomaly: Boolean(hit),
+                madZScore: hit?.robustZ ?? null,
+                isolationScore: hit?.isolationScore ?? null,
+                returnPct: hit?.returnPct ?? null,
+                severity: hit?.severity || null,
+                date: hit?.date || reg?.cutoff || null,
+                detail: hit?.detail || null,
+                clusteredRegime: reg?.currentRegime || null,
+                regimeShift: Boolean(reg?.regimeShift),
+            };
+        }
     } catch { anomaly = null; }
 
     const publishedHorizons = horizonForecasts.filter(h => h.eligible);
@@ -1772,7 +1786,7 @@ function buildProteinMLReport({ seriesCatalog = [], exogenousPools = {}, ingesti
         importParity,
         nlpEvents: activeNlpEvents,
         transmission: {
-            topElasticities: (transmission?.pairs || []).slice(0, 20),
+            topElasticities: (Array.isArray(transmission) ? transmission : transmission?.pairs || []).slice(0, 20),
         },
         forecasts: results,
     };

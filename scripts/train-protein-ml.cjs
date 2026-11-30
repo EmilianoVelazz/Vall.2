@@ -34,7 +34,11 @@ const {
     saveProteinMLArtifact,
 } = require('../backend/ml/protein-ml-engine');
 
-const TODAY = new Date().toISOString().slice(0, 10);
+let TODAY = new Date().toISOString().slice(0, 10);
+function refreshToday(now = Date.now()) {
+    TODAY = new Date(now).toISOString().slice(0, 10);
+    return TODAY;
+}
 const MARKET_REPORTS_FILE = path.resolve(__dirname, '../backend/cache/market_executive_reports.json');
 
 function getDokployClient() {
@@ -759,7 +763,8 @@ async function persistToDokploy(seriesCatalog, artifact) {
 }
 
 async function runProteinTrainingPipeline({ closedLoopFeedback = null, seedOutOfTimeAudit = false, now = Date.now() } = {}) {
-    console.log('=== [VALLNews Protein ML] Iniciando ingesta masiva multi-región y entrenamiento ===');
+    refreshToday(now);
+    console.log(`=== [VALLNews Protein ML] Iniciando ingesta masiva multi-región y entrenamiento (${TODAY}) ===`);
     const startedAt = Date.now();
 
     // ── A) Descarga de Drivers Exógenos (Maíz, Pasta Soya, WTI, Divisas, CME) ──

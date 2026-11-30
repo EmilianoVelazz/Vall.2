@@ -195,8 +195,8 @@ function evaluateHorizonWithTrace(points, { horizon = 1, profileId = 'general', 
             changePct: round(chosen.forecast.changePct, 2),
             confidenceScore: round(chosen.forecast.confidenceScore ?? (chosen.eligible ? Math.min(96, Math.round(58 + Math.max(0, (evalObj.improvement || 0) * 180))) : 42), 1),
             rangeMethod: chosen.forecast.rangeMethod,
-            conformal80: adaptive?.forecast?.conformal80 || null,
-            conformal90: adaptive?.forecast?.conformal90 || null,
+            conformal80: engine === 'adaptive_ensemble' ? (adaptive?.forecast?.conformal80 || null) : (chosen.forecast.conformal80 || null),
+            conformal90: engine === 'adaptive_ensemble' ? (adaptive?.forecast?.conformal90 || null) : (chosen.forecast.conformal90 || null),
         }
         : null;
 
@@ -242,21 +242,25 @@ function buildCrossAssetDemonstration(assetModels) {
     const soy = findBest('ZS=F');
     const hogs = findBest('HE=F');
 
-    const fxSpot = fx?.lastValue || 19.85;
-    const fxPred = fx?.forecast?.value || fxSpot;
-    const fxUpper = fx?.forecast?.upperBound || fxSpot * 1.03;
+    if (!(fx?.lastValue > 0) || !(corn?.lastValue > 0) || !(soy?.lastValue > 0)) {
+        return null;
+    }
+
+    const fxSpot = fx.lastValue;
+    const fxPred = fx.forecast?.value > 0 ? fx.forecast.value : fxSpot;
+    const fxUpper = fx.forecast?.upperBound > 0 ? fx.forecast.upperBound : fxSpot * 1.03;
 
     // ZC=F cotiza en centavos USD/bushel (1 tonelada métrica ≈ 39.368 bushels)
     // Si viene de CORN-LOCAL ya está en USD/ton
     const cornIsCentsBu = (findBest('ZC=F') != null);
-    const cornRawSpot = corn?.lastValue || 430;
-    const cornRawPred = corn?.forecast?.value || cornRawSpot;
+    const cornRawSpot = corn.lastValue;
+    const cornRawPred = corn.forecast?.value > 0 ? corn.forecast.value : cornRawSpot;
     const cornUsdTonSpot = cornIsCentsBu ? (cornRawSpot / 100) * 39.368 : cornRawSpot;
     const cornUsdTonPred = cornIsCentsBu ? (cornRawPred / 100) * 39.368 : cornRawPred;
 
     // ZS=F cotiza en centavos USD/bushel (1 tonelada métrica ≈ 36.7437 bushels)
-    const soyRawSpot = soy?.lastValue || 1010;
-    const soyRawPred = soy?.forecast?.value || soyRawSpot;
+    const soyRawSpot = soy.lastValue;
+    const soyRawPred = soy.forecast?.value > 0 ? soy.forecast.value : soyRawSpot;
     const soyUsdTonSpot = (soyRawSpot / 100) * 36.7437;
     const soyUsdTonPred = (soyRawPred / 100) * 36.7437;
 
@@ -267,10 +271,11 @@ function buildCrossAssetDemonstration(assetModels) {
     const feedDeltaPct = feedMxnTonSpot > 0 ? ((feedMxnTonPred - feedMxnTonSpot) / feedMxnTonSpot) * 100 : 0;
 
     // Paridad de cerdo CME Lean Hogs (cUSD/lb -> MXN/kg: cUSD/100 * 2.20462 * USD/MXN)
-    const hogSpotCentsLb = hogs?.lastValue || 82;
-    const hogPredCentsLb = hogs?.forecast?.value || hogSpotCentsLb;
-    const hogParityMxnKgSpot = (hogSpotCentsLb / 100) * 2.20462 * fxSpot;
-    const hogParityMxnKgPred = (hogPredCentsLb / 100) * 2.20462 * fxPred;
+    const hasHogs = hogs?.lastValue > 0;
+    const hogSpotCentsLb = hasHogs ? hogs.lastValue : null;
+    const hogPredCentsLb = hasHogs ? (hogs.forecast?.value > 0 ? hogs.forecast.value : hogSpotCentsLb) : null;
+    const hogParityMxnKgSpot = hasHogs ? (hogSpotCentsLb / 100) * 2.20462 * fxSpot : null;
+    const hogParityMxnKgPred = hasHogs ? (hogPredCentsLb / 100) * 2.20462 * fxPred : null;
 
     return {
         title: 'Transmisión Multivariable ML: Divisas + Granos CBOT → Costo de Alimento y Paridad Pecuaria en México',
@@ -279,7 +284,7 @@ function buildCrossAssetDemonstration(assetModels) {
             usdMxn: { spot: round(fxSpot, 4), predicted: round(fxPred, 4), upperBound: round(fxUpper, 4), horizon: fx?.horizon || 1, interval: fx?.interval || '1wk', eligible: Boolean(fx?.eligible) },
             cornUsdTon: { spot: round(cornUsdTonSpot, 2), predicted: round(cornUsdTonPred, 2), sourceSymbol: cornIsCentsBu ? 'ZC=F' : 'CORN-LOCAL', eligible: Boolean(corn?.eligible) },
             soyUsdTon: { spot: round(soyUsdTonSpot, 2), predicted: round(soyUsdTonPred, 2), sourceSymbol: 'ZS=F', eligible: Boolean(soy?.eligible) },
-            hogsParityMxnKg: { spot: round(hogParityMxnKgSpot, 2), predicted: round(hogParityMxnKgPred, 2), sourceSymbol: 'HE=F', eligible: Boolean(hogs?.eligible) },
+            hogsParityMxnKg: hasHogs ? { spot: round(hogParityMxnKgSpot, 2), predicted: round(hogParityMxnKgPred, 2), sourceSymbol: 'HE=F', eligible: Boolean(hogs?.eligible) } : null,
         },
         outputs: {
             feedCostMxnTonSpot: round(feedMxnTonSpot, 2),
@@ -321,7 +326,8 @@ function distillPredictiveRulesFromShowcase(showcase) {
     }
     for (const mv of Array.isArray(showcase.multivariateModels) ? showcase.multivariateModels : []) {
         if (!mv?.eligible && !mv?.beatsUnivariate) continue;
-        const drivers = Array.isArray(mv.exogenousDrivers) ? mv.exogenousDrivers.join(', ') : 'variables exógenas';
+        const driverList = Array.isArray(mv.exogenousUsed) && mv.exogenousUsed.length ? mv.exogenousUsed : mv.exogenousDrivers;
+        const drivers = Array.isArray(driverList) && driverList.length ? driverList.join(', ') : 'variables exógenas';
         rules.push({
             domain: 'both',
             topic: `ml_arx_${String(mv.id || mv.target).toLowerCase().replace(/[^a-z0-9]/g, '')}`,
@@ -529,11 +535,18 @@ async function buildPredictiveShowcase({ offlineOnly = false, persistSupabase = 
     return showcase;
 }
 
+let _showcaseMemCache = { mtimeMs: 0, data: null };
+
 function loadCachedPredictiveShowcase() {
     try {
-        if (fs.existsSync(SHOWCASE_CACHE_FILE)) {
-            return JSON.parse(fs.readFileSync(SHOWCASE_CACHE_FILE, 'utf8'));
+        if (!fs.existsSync(SHOWCASE_CACHE_FILE)) return null;
+        const stat = fs.statSync(SHOWCASE_CACHE_FILE);
+        if (_showcaseMemCache.data && _showcaseMemCache.mtimeMs === stat.mtimeMs) {
+            return _showcaseMemCache.data;
         }
+        const parsed = JSON.parse(fs.readFileSync(SHOWCASE_CACHE_FILE, 'utf8'));
+        _showcaseMemCache = { mtimeMs: stat.mtimeMs, data: parsed };
+        return parsed;
     } catch { /* recalcular */ }
     return null;
 }
@@ -564,10 +577,15 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
             .filter(mv => relevantSymbols.has(mv.target) && (mv.eligible || mv.beatsUnivariate))
             .slice(0, 3)
             .map(mv => {
-                const drivers = Array.isArray(mv.exogenousDrivers) ? mv.exogenousDrivers.join(', ') : 'variables exógenas';
+                const driverList = Array.isArray(mv.exogenousUsed) && mv.exogenousUsed.length ? mv.exogenousUsed : mv.exogenousDrivers;
+                const drivers = Array.isArray(driverList) && driverList.length ? driverList.join(', ') : 'variables exógenas';
                 return `- [Transmisión multivariable Ridge-ARX · ${mv.label}]: cruzar la evolución del activo con sus impulsores rezagados (${drivers}) sin fuga temporal para explicar presiones compuestas en costos y márgenes.`;
             });
-        const regimeShiftNote = showcase.unsupervisedDiagnostics?.regimeShifts?.length
+        const hasRegimeShift = Boolean(
+            showcase.unsupervisedDiagnostics?.regimeShifts?.length
+            || showcase.unsupervisedDiagnostics?.regimes?.some(r => r?.regimeShift)
+        );
+        const regimeShiftNote = hasRegimeShift
             ? `- [Diagnóstico no supervisado de régimen]: considerar los cambios de régimen de volatilidad detectados por agrupación estadística para distinguir ruido transitorio de tendencia persistente.`
             : '';
         return [
@@ -598,7 +616,8 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
     }
     if (showcase.crossAssetDemo && /ma[ií]z|soya|cerdo|pollo|prote[ií]na|alimento|margen| raci[oó]n|costo/.test(folded)) {
         const d = showcase.crossAssetDemo;
-        lines.push(`- Transmisión multivariable (Maíz + Soya + USD/MXN): costo estimado de ración balanceada=${d.outputs.feedCostMxnTonPredicted} MXN/ton (spot=${d.outputs.feedCostMxnTonSpot} MXN/ton, banda estrés P90=${d.outputs.feedCostMxnTonStressBand} MXN/ton); paridad porcina CME=${d.inputs.hogsParityMxnKg.predicted} MXN/kg.`);
+        const hogText = d.inputs?.hogsParityMxnKg?.predicted != null ? `; paridad porcina CME=${d.inputs.hogsParityMxnKg.predicted} MXN/kg.` : '.';
+        lines.push(`- Transmisión multivariable (Maíz + Soya + USD/MXN): costo estimado de ración balanceada=${d.outputs.feedCostMxnTonPredicted} MXN/ton (spot=${d.outputs.feedCostMxnTonSpot} MXN/ton, banda estrés P90=${d.outputs.feedCostMxnTonStressBand} MXN/ton)${hogText}`);
     }
     if (proteinContext) lines.push('', proteinContext);
     return lines.join('\n');

@@ -36,9 +36,18 @@ function dateOnly(value) { return new Date(value).toISOString().slice(0, 10); }
 function targetDate(latestDate, intervalCode, horizon = 1) {
     const steps = Math.max(1, Number(horizon) || 1);
     const next = new Date(`${latestDate}T00:00:00.000Z`);
-    if (intervalCode === '1mo') next.setUTCMonth(next.getUTCMonth() + steps);
-    else if (intervalCode === '1wk') next.setUTCDate(next.getUTCDate() + 7 * steps);
-    else next.setUTCDate(next.getUTCDate() + steps);
+    if (intervalCode === '1mo') {
+        next.setUTCMonth(next.getUTCMonth() + steps);
+    } else if (intervalCode === '1wk') {
+        next.setUTCDate(next.getUTCDate() + 7 * steps);
+    } else {
+        let added = 0;
+        while (added < steps) {
+            next.setUTCDate(next.getUTCDate() + 1);
+            const day = next.getUTCDay();
+            if (day !== 0 && day !== 6) added++;
+        }
+    }
     return dateOnly(next);
 }
 

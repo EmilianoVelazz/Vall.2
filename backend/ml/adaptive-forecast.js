@@ -49,7 +49,7 @@ function learnedPolicy(candidates, samples) {
         corrections[key] = bias;
         errors[key] = { examples: signed.length, mae, meanSignedError: signed.length ? mean(signed) : null };
         const prior = PRIOR[key] ?? .1;
-        weights[key] = ready ? shrinkage / (mae + scale) + (1 - shrinkage) * prior / scale : prior;
+        weights[key] = ready ? shrinkage / (mae + scale) + (1 - shrinkage) * prior / scale : prior / scale;
     }
     const total = Object.values(weights).reduce((sum, value) => sum + value, 0);
     keys.forEach(key => { weights[key] /= total; });
@@ -154,10 +154,15 @@ function assessAdaptiveForecast(points, { horizon = 1, feedback = [], now = Date
     const sufficientWindows = nonOverlapping.length >= 8;
     const eligible = sufficientWindows && Number.isFinite(policy.value) && policy.value > 0
         && improvement >= MIN_IMPROVEMENT && independentImprovement >= MIN_IMPROVEMENT && policy.selectedStrategy !== 'last_value';
-    const recentMoves = values.slice(-10).map((val, idx, arr) => (idx ? Math.abs(val - arr[idx - 1]) : 0)).slice(1);
-    const liveScale = Math.max(recentMoves.length ? mean(recentMoves) : 0, values.at(-1) * 0.004, 1e-6);
+    const localScaleAt = endIdx => {
+        const slice = values.slice(Math.max(0, endIdx - 10), endIdx);
+        const moves = slice.map((val, idx, arr) => (idx ? Math.abs(val - arr[idx - 1]) : 0)).slice(1);
+        const anchor = values[Math.max(0, endIdx - 1)] || 0;
+        return Math.max(moves.length ? mean(moves) : 0, anchor * 0.004, 1e-6);
+    };
+    const liveScale = localScaleAt(values.length);
     const evalResiduals = evaluations.map(row => row.signedError);
-    const evalScales = evaluations.map(row => Math.max(row.baseline, values[row.origin - 1] * 0.004, 1e-6));
+    const evalScales = evaluations.map(row => localScaleAt(row.origin));
     const c80 = computeConformalInterval(evalResiduals, { alpha: 0.2, scales: evalScales, currentScale: liveScale });
     const c90 = computeConformalInterval(evalResiduals, { alpha: 0.1, scales: evalScales, currentScale: liveScale });
     return {

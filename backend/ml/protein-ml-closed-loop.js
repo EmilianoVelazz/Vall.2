@@ -396,7 +396,7 @@ async function runStrictOutOfTimeBacktestAudit({
         .from('forecast_runs')
         .select('symbol')
         .eq('cutoff_at', cutoffIso)
-        .ilike('model_version', 'protein-ml%');
+        .ilike('model_version', '%protein-ml%');
     const alreadySeeded = new Set((existingPast || []).map(r => r.symbol));
 
     let seededRuns = 0;

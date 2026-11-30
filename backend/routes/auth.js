@@ -633,7 +633,7 @@ router.post(['/admin/marranas/retrain', '/admin/vall-proteinas/retrain'], verify
             return res.json({
                 success: true,
                 mode,
-                auditResult: auditResult?.audit?.summary || null,
+                auditResult: auditResult?.auditSummary || auditResult?.audit?.summary || null,
                 health: buildMarranasHealthPayload(),
                 jobStatus: { ..._marranasAdminJob },
             });

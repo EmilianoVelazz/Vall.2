@@ -36,7 +36,14 @@ function validateSniimSnapshot(snapshot) {
     return issues;
 }
 
-function snapshotSummary(rawData) { return { sniim: rawData.sniim, commodities: rawData.commodities }; }
+function snapshotSummary(rawData) {
+    const compactCommodities = {};
+    for (const [key, item] of Object.entries(rawData.commodities || {})) {
+        const { series: _series, ...rest } = item || {};
+        compactCommodities[key] = rest;
+    }
+    return { sniim: rawData.sniim, commodities: compactCommodities };
+}
 
 function normalizeModelReview(value) {
     const levels = new Set(['info', 'warning', 'critical']);
@@ -82,7 +89,7 @@ async function gatherRawData({ commodityFile = COMMODITY_CACHE_FILE, sniimFile =
             const commodities = JSON.parse(fs.readFileSync(commodityFile, 'utf8'));
             for (const [key, value] of Object.entries(commodities)) {
                 const rows = value?.data?.data || value?.data;
-                if (Array.isArray(rows) && rows[0]) rawState.commodities[key] = { ...rows[0], name: value?.data?.name || key, unit: value?.data?.unit || null, interval: value?.data?.interval || null, cachedAt: value?.ts || null };
+                if (Array.isArray(rows) && rows[0]) rawState.commodities[key] = { ...rows[0], name: value?.data?.name || key, unit: value?.data?.unit || null, interval: value?.data?.interval || null, cachedAt: value?.ts || null, series: rows.slice(0, 120) };
             }
         }
     } catch (error) { console.warn('[Loopus] No se pudo leer commodity-cache:', error.message); }

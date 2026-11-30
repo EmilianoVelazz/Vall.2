@@ -201,7 +201,7 @@ function triggerRemoteSupabaseHydration() {
                         if (!item?.condition_trigger || !item?.learned_rule || !isPublicRule(item)) return false;
                         if (item.status === 'rejected') return false;
                         if (remoteRejectedKeys.has(ruleKey(item.condition_trigger, item.learned_rule))) return false;
-                        return item.status === 'approved' || Number(item.confidence_score) >= 0.82;
+                        return item.status === 'approved' || (process.env.VALL_LOOPUS_ALLOW_PENDING === 'true' && Number(item.confidence_score) >= 0.82);
                     })
                     .map(item => ({
                         id: item.id || item.fingerprint || `sb-${fold(item.condition_trigger).slice(0, 32)}`,

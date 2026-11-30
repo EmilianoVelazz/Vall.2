@@ -966,7 +966,7 @@ function pdfCompactTable(document, table) {
     const cols = table.columns.slice(0, 6);
     const widths = cols.map((_, index) => cols.length === 1 ? contentWidth : index === 0 ? contentWidth * .25 : (contentWidth * .75) / (cols.length - 1));
     const rowHeight = (cells, header = false) => {
-        document.font(header ? 'Helvetica-Bold' : 'Helvetica').fontSize(header ? 7.1 : 7.45);
+        document.font(header ? 'Helvetica-Bold' : 'Helvetica').fontSize(header ? 7.5 : 7.8);
         return Math.max(header ? 21 : 23, ...cols.map((_, index) => document.heightOfString(String(cells[index] || ''), { width: widths[index] - 10, lineGap: 1.5 }) + 9));
     };
     const drawRow = (cells, header = false) => {
@@ -974,7 +974,7 @@ function pdfCompactTable(document, table) {
         cols.forEach((_, index) => { document.rect(cursor, y, widths[index], height).fillAndStroke(header ? '#E5E7EB' : '#F9FAFB', '#D1D5DB'); cursor += widths[index]; });
         cursor = x;
         cols.forEach((_, index) => {
-            document.fillColor(header ? '#1F2937' : PDF_COLORS.ink).font(header ? 'Helvetica-Bold' : 'Helvetica').fontSize(header ? 7.1 : 7.45)
+            document.fillColor(header ? '#1F2937' : PDF_COLORS.ink).font(header ? 'Helvetica-Bold' : 'Helvetica').fontSize(header ? 7.5 : 7.8)
                 .text(String(cells[index] || ''), cursor + 5, y + 5, { width: widths[index] - 10, lineGap: 1.5, ellipsis: true });
             cursor += widths[index];
         });
@@ -1355,7 +1355,7 @@ function pdfEquityPerformanceTable(document, y, series) {
             const cellWidth = width * ratios[index];
             const negative = index > 3 && String(value).startsWith('-');
             document.fillColor(index < 3 ? '#1F2937' : negative ? '#a94351' : index > 3 ? '#18745a' : '#4B5563')
-                .font(index === 2 ? 'Helvetica-Bold' : 'Helvetica').fontSize(index < 3 ? 6.8 : 7.1).text(value, cursor + 4, rowY + 6, { width: cellWidth - 7, align: index > 2 ? 'right' : 'left', ellipsis: true });
+                .font(index === 2 ? 'Helvetica-Bold' : 'Helvetica').fontSize(7.5).text(value, cursor + 4, rowY + 6, { width: cellWidth - 7, align: index > 2 ? 'right' : 'left', ellipsis: true });
             cursor += cellWidth;
         });
     });
@@ -1390,7 +1390,7 @@ function pdfEquityScenarioTable(document, y, series) {
         values.forEach((value, valueIndex) => {
             const cellWidth = width * ratios[valueIndex];
             document.fillColor(valueIndex < 2 ? '#1F2937' : valueIndex === 5 && scenario?.slope < 0 ? '#a94351' : '#4B5563')
-                .font(valueIndex === 1 ? 'Helvetica-Bold' : 'Helvetica').fontSize(valueIndex < 2 ? 6.8 : 7.1).text(value, cursor + 4, rowY + 6, { width: cellWidth - 7, align: valueIndex > 1 ? 'right' : 'left', ellipsis: true });
+                .font(valueIndex === 1 ? 'Helvetica-Bold' : 'Helvetica').fontSize(7.5).text(value, cursor + 4, rowY + 6, { width: cellWidth - 7, align: valueIndex > 1 ? 'right' : 'left', ellipsis: true });
             cursor += cellWidth;
         });
     });

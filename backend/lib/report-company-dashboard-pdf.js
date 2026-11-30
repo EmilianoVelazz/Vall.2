@@ -554,7 +554,7 @@ function makeCompanyDashboardPdf(title,report,helpers) {
             return dataFirst ? label.replace(/^[↑↓→]\s*/u,'') : label;
         };
         const cellArrow=cell=>dataFirst ? String(cell ?? '').match(/^[↑↓→]/u)?.[0] : null;
-        const tableBodySize=grainTable ? 7.2 : 7.6;
+        const tableBodySize=grainTable ? 7.5 : 7.6;
         const rowSize=(cells,widths,header=false)=>Math.max(header ? 19 : weekly?.sessionReport ? 14 : 16,...widths.map((w,i)=>measure(cellLabel(cells[i]),w-8-(cellArrow(cells[i]) ? 7 : 0),header ? 7.2 : tableBodySize,header ? 'Helvetica-Bold' : 'Helvetica')+(!header && grainTable ? 3 : weekly?.sessionReport && !header ? 5 : 7)));
         const tableSize=(item,w)=>{
             // Allocate by content: dates and percentages need less room than

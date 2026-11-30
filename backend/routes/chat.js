@@ -506,6 +506,10 @@ router.post('/ai-insight-stream', verifyToken, aiLimiter, chatJson, aiWork(async
         const generationController = new AbortController();
         const cancelGeneration = () => { if (!res.writableEnded) generationController.abort(); };
         res.once('close', cancelGeneration);
+        const heartbeat = setInterval(() => {
+            if (!res.destroyed && !res.writableEnded) res.write(': ping\n\n');
+        }, 4500);
+        heartbeat.unref?.();
         let sentText = false;
         try {
             send({ status: 'analyzing', mode: richInput.mode });
@@ -543,6 +547,7 @@ router.post('/ai-insight-stream', verifyToken, aiLimiter, chatJson, aiWork(async
             if (sentText) send({ done: true, tier: richInput.tier, mode: richInput.mode, warning: publicAiError(err).message });
             else send({ error: publicAiError(err).message, code: err.code || 'AI_ERROR' });
         } finally {
+            clearInterval(heartbeat);
             res.removeListener('close', cancelGeneration);
             res.end();
         }

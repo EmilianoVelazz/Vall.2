@@ -531,10 +531,15 @@ class ReportReaderAgent {
 
     async forQuery({ message = '', signal } = {}) {
         const targets = ReportReaderAgent.matchTargets(message);
+        const analysisPeriod = /\banual(?:es)?\b|\b202[2-5]\b/i.test(message)
+            ? 'annual'
+            : /\bsemanal(?:es)?\b/i.test(message)
+                ? 'weekly'
+                : 'daily';
         const warnings = [];
         const loaded = await Promise.all(targets.map(async target => {
             try {
-                const res = await this.read({ ...target, analysisPeriod: 'daily', question: '', signal });
+                const res = await this.read({ ...target, analysisPeriod, question: String(message || '').slice(0, 400), signal });
                 return res?.hasData ? res : null;
             } catch (error) {
                 if (error?.status !== 404) {

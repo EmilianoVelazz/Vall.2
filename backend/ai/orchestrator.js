@@ -128,8 +128,8 @@ function evidenceBudget(plan = {}) {
     if (plan.needsIssuerResearch || plan.needsLiveQuote) return 12_000;
     if (plan.needsProteinPrices || plan.needsProteinResearch && plan.needsLiveNews) return 12_000;
     if (plan.needsTradeResearch || plan.needsRabobank) return 11_000;
-    if (plan.needsMercolleida) return 6000;
-    if (plan.needsLiveQuote || plan.needsLiveNews) return 2600;
+    if (plan.needsMercolleida || plan.needsExecutiveReport) return 6000;
+    if (plan.needsLiveNews) return 2600;
     if (plan.asksAnalysis || plan.asksExecutiveBrief || plan.asksDecision) return 2200;
     return 1500;
 }
@@ -335,6 +335,7 @@ function toolLabelsForSlot(slot, plan) {
         if (plan?.needsIssuerResearch && !labels.length) labels.push('Fuentes oficiales');
         return labels.length ? labels : ['Mercado en vivo'];
     }
+    if (slot === 'marranas_proteins_ml') return ['ORION ML Proteínas'];
     return [];
 }
 
@@ -347,6 +348,7 @@ function describeToolPlan(plan, retrievalQuery = '') {
     const hasMarket = Boolean(plan?.needsIssuerResearch || plan?.needsProteinPrices || plan?.needsRabobank || plan?.needsTradeResearch || plan?.needsMercolleida || plan?.needsLiveQuote || plan?.needsLiveNews);
     if (hasMarket) pushAll(toolLabelsForSlot('market_research', plan));
     if (plan?.asksForecast) pushAll(toolLabelsForSlot('forecast_analysis', plan));
+    if (plan?.needsVallProteinasML || plan?.needsMarranasML) pushAll(toolLabelsForSlot('marranas_proteins_ml', plan));
     if (wantsStatisticalAnalysis(retrievalQuery)) pushAll(toolLabelsForSlot('statistical_analysis', plan));
     if (plan?.needsExecutiveReport) pushAll(toolLabelsForSlot('report_reader', plan));
     if (!plan?.providedInputsOnly && !plan?.needsTradeResearch && !plan?.explicitRabobank && !tools.length) {
@@ -362,20 +364,32 @@ function describeCompletedEvidence(execution, plan, retrievalQuery = '') {
     const planned = describeToolPlan(plan, retrievalQuery);
     const traceTools = Array.isArray(execution?.tools) ? execution.tools : [];
     const completed = [];
+    const failed = [];
     const seen = new Set();
+    const seenFailed = new Set();
     traceTools.forEach((entry) => {
-        if (entry?.status !== 'completed') return;
-        toolLabelsForSlot(entry.name, plan).forEach((label) => {
-            if (!seen.has(label)) { seen.add(label); completed.push(label); }
-        });
+        const slot = entry?.tool || entry?.name;
+        if (!slot) return;
+        if (entry?.status === 'completed') {
+            toolLabelsForSlot(slot, plan).forEach((label) => {
+                if (!seen.has(label)) { seen.add(label); completed.push(label); }
+            });
+        } else if (entry?.status && entry.status !== 'pending') {
+            toolLabelsForSlot(slot, plan).forEach((label) => {
+                if (!seenFailed.has(label)) { seenFailed.add(label); failed.push(label); }
+            });
+        }
     });
     const activeList = planned.tools.length ? planned.tools : completed;
-    const summaryList = (completed.length ? completed : activeList).slice(0, 4);
+    const completedList = traceTools.length ? completed.slice(0, 5) : activeList.slice(0, 5);
+    const summaryList = (completedList.length ? completedList : activeList).slice(0, 4);
+    const partialNote = failed.length ? ` (sin respuesta de ${failed.slice(0, 2).join(', ')})` : '';
     return {
         tools: activeList.slice(0, 5),
-        completedTools: completed.length ? completed.slice(0, 5) : activeList.slice(0, 5),
+        completedTools: completedList,
+        ...(failed.length ? { failedTools: failed.slice(0, 5) } : {}),
         detail: summaryList.length
-            ? `Evidencia lista (${summaryList.join(', ')}) · redactando respuesta…`
+            ? `Evidencia lista (${summaryList.join(', ')})${partialNote} · redactando respuesta…`
             : 'Ordenando hallazgos, riesgos y próximos pasos antes de responder.',
     };
 }
@@ -423,10 +437,24 @@ class AIOrchestrator {
         if (plan.needsExecutiveReport && this.reportReader) {
             handlers.report_reader = ({ signal }) => this.reportReader.forQuery({ message: retrievalQuery, signal });
         }
+        if (plan.needsVallProteinasML || plan.needsMarranasML) {
+            handlers.marranas_proteins_ml = async () => {
+                const engine = require('../ml/protein-ml-engine');
+                const snapshot = engine.getCachedForecasts?.() || null;
+                if (!snapshot) return { available: false, reason: 'Sin modelo ORION ML Proteínas en caché.' };
+                return {
+                    available: true,
+                    modelVersion: snapshot.modelVersion || 'orion-protein-ml',
+                    generatedAt: snapshot.generatedAt || null,
+                    stats: snapshot.stats || {},
+                    seriesCount: Array.isArray(snapshot.series) ? snapshot.series.length : 0,
+                };
+            };
+        }
         const fallbackForecast = plan.asksForecast ? { requested: true, available: false, records: [], reason: 'No se completó la validación numérica durante esta consulta.' } : null;
         const fallbackReportDigest = { available: false, context: '', citations: [], sourceCodes: [], strategy: 'report_reader_skipped_v1', reports: [] };
-        const fallbacks = [emptyEvidence(), directConversion, emptyLiveData(), null, fallbackForecast, fallbackReportDigest];
-        const names = ['knowledge_search', null, 'market_research', 'statistical_analysis', 'forecast_analysis', 'report_reader'];
+        const fallbacks = [emptyEvidence(), directConversion, emptyLiveData(), null, fallbackForecast, fallbackReportDigest, null];
+        const names = ['knowledge_search', null, 'market_research', 'statistical_analysis', 'forecast_analysis', 'report_reader', 'marranas_proteins_ml'];
         if (!Object.keys(handlers).length) return { values: fallbacks, execution: { protocol: 'mcp', status: 'not_needed', tools: [] } };
         let session;
         try {

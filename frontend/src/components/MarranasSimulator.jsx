@@ -163,6 +163,8 @@ export default function MarranasSimulator({ forecasts = [], activeSpecies = 'all
                   freightPerUnit: Number(freightPerKg) || 0,
                   shrinkagePct: Number(shrinkagePct) || 0,
                   tariffPct: Number(tariffPct) || 0,
+                  fxLabel: scenarios.fxCurrencyLabel || (isEurSeries ? 'EUR/MXN' : 'USD/MXN'),
+                  fxEffective: Number(scenarios.fxEffective) || (isEurSeries ? 20.8 : 19.2),
                   usdMxn: Number(scenarios.fxEffective) || 19.2,
                   fxShockPct: Number(fxShockPct) || 0,
                   inventoryDays: Number(inventoryDays) || 0,

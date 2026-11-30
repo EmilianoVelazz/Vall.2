@@ -2493,7 +2493,7 @@
         if (els.form) els.form.dataset.orionSending = '1';
         
         const conversation = ensureConversation();
-        const correctionKeywords = /te equivocaste|est(a|á) mal|est(a|á)s mal|no era lo que ped[ií]|eso no|no me refer[ií]a a|incorrecto|corr[ií]ge|corr[ií]gelo|as[ií] no|m[aá]l/i;
+        const correctionKeywords = /te equivocaste|est[aá]s? mal|no era lo que ped[ií]|eso no es correcto|no me refer[ií]a a|dato incorrecto|corr[ií]ge(?:lo)?|as[ií] no era/i;
         if (correctionKeywords.test(clean)) {
             const previousAiMessage = conversation.messages.slice().reverse().find(m => m.role === 'model' && m.queryId);
             if (previousAiMessage) {

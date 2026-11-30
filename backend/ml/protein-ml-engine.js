@@ -1508,10 +1508,19 @@ function buildSpeciesRegionSummary(seriesResults = []) {
     return { bySpecies, byRegion, matrix };
 }
 
-function computeProteinTransmissionMatrix(seriesCatalog = [], exogenousPools = {}) {
+function computeProteinTransmissionMatrix(seriesCatalog = [], exogenousPools = {}, now = Date.now()) {
     const namedSeries = {};
+    const exogKeys = new Set();
+    const proteinKeys = new Set();
+    const upstreamBenchmark = sym => /^(?:HE=F|LE=F|GF=F|US-AMS-|GLOBAL-IMF-)/.test(String(sym || ''));
+    const regionalPhysical = sym => /^(?:MX-SNIIM-|EU-DGAGRI-)/.test(String(sym || ''));
+
     for (const [k, pts] of Object.entries(exogenousPools)) {
-        if (Array.isArray(pts) && pts.length >= 25) namedSeries[k] = pts;
+        const clean = sanitizeSeries(pts, now);
+        if (clean.length >= 25) {
+            namedSeries[k] = clean;
+            exogKeys.add(k);
+        }
     }
     const anchorIds = [
         'HE=F', 'LE=F', 'GF=F', 'US-AMS-PORK', 'US-AMS-BEEF',
@@ -1521,13 +1530,29 @@ function computeProteinTransmissionMatrix(seriesCatalog = [], exogenousPools = {
     ];
     for (const s of seriesCatalog) {
         if (anchorIds.some(prefix => String(s.symbol).startsWith(prefix)) && Array.isArray(s.points) && s.points.length >= 20) {
-            namedSeries[s.symbol] = s.points;
+            const clean = sanitizeSeries(s.points, now);
+            if (clean.length >= 20) {
+                namedSeries[s.symbol] = clean;
+                proteinKeys.add(s.symbol);
+            }
         }
     }
     try {
-        return estimateCrossAssetElasticities(namedSeries);
+        const raw = estimateCrossAssetElasticities(namedSeries);
+        const list = Array.isArray(raw) ? raw : (raw?.pairs || []);
+        // Dirección económica causal: macro/insumo/FX/futuros -> proteína, o benchmark global -> plaza física regional.
+        return list.filter(pair => {
+            if (!pair || !proteinKeys.has(pair.target) || pair.driver === pair.target) return false;
+            const validDirection = exogKeys.has(pair.driver)
+                || (upstreamBenchmark(pair.driver) && regionalPhysical(pair.target));
+            return validDirection
+                && Number(pair.sampleCount) >= 30
+                && Number.isFinite(pair.elasticity)
+                && Math.abs(pair.elasticity) <= 5
+                && Math.abs(Number(pair.standardizedBeta) || 0) >= 0.05;
+        });
     } catch {
-        return { pairs: [], matrix: {} };
+        return [];
     }
 }
 
@@ -1779,7 +1804,7 @@ function buildProteinMLReport({ seriesCatalog = [], exogenousPools = {}, ingesti
     });
     const valid = results.filter(r => r.available);
     const summary = buildSpeciesRegionSummary(results);
-    const transmission = computeProteinTransmissionMatrix(seriesCatalog, enrichedExog);
+    const transmission = computeProteinTransmissionMatrix(seriesCatalog, enrichedExog, now);
 
     const accs = valid.map(r => r.primaryForecast?.validation?.walkForwardDirectionalAccuracyPct).filter(Number.isFinite);
     const briers = valid.map(r => r.primaryForecast?.validation?.brierScore).filter(Number.isFinite);
@@ -2053,12 +2078,39 @@ function getProteinMLContextForQuery(queryText = '', { stripNumbers = false, lim
         const accTxt = p.validation?.walkForwardDirectionalAccuracyPct != null ? ` | WF: ${p.validation.walkForwardDirectionalAccuracyPct}% (Brier ${p.validation.brierScore ?? '—'})` : '';
         const maeTxt = p.validation?.maeImprovementPct != null ? ` | MAE vs baseline: ${p.validation.maeImprovementPct > 0 ? '+' : ''}${p.validation.maeImprovementPct}%` : '';
         const marginTxt = p.feedMarginState ? ` | ${p.feedMarginState}` : '';
-        const shockTxt = item.anomaly?.isAnomaly ? ' | ALERTA CHOQUE ACTIVO' : '';
+        const shockTxt = item.anomaly?.isAnomaly ? ` | ALERTA CHOQUE ACTIVO (z-MAD=${item.anomaly.madZScore ?? '—'})` : '';
         const shapTxt = p.explainability?.narrative ? ` | Factores asociados: ${p.explainability.narrative}` : '';
         const intervalNote = p.validation?.intervalCoverageScope === 'calibration_only' ? ' | Banda P80 calibrada; cobertura fuera de muestra no acreditada' : '';
         lines.push(
             `- ${item.label} [${item.regionLabel} · ${item.species}]: último=${item.lastValue} ${item.unit} (${item.lastDate}) -> ${p.horizonLabel} (objetivo ${p.targetDate}): ${p.direction} (Subida ${p.probUpPct}% vs Baja ${p.probDownPct}%, objetivo ${p.projectedValue} ${item.unit}, ${p.expectedChangePct > 0 ? '+' : ''}${p.expectedChangePct}%, P80 [${p.low80}, ${p.high80}])${accTxt}${maeTxt}${intervalNote}${marginTxt}${shockTxt}${shapTxt}`
         );
+    }
+
+    // Choques de volatilidad activos detectados por MAD / Isolation Forest incluso en series con abstención puntual
+    const pickedSymbols = new Set(picked.map(item => item.symbol));
+    const extraShocks = (artifact.forecasts || [])
+        .filter(item => item?.anomaly?.isAnomaly && !pickedSymbols.has(item.symbol)
+            && (!wantedSpecies.length || wantedSpecies.includes(item.species)))
+        .slice(0, 4);
+    if (extraShocks.length) {
+        lines.push('* Choques de volatilidad activos (detección MAD / Isolation Forest):');
+        for (const s of extraShocks) {
+            lines.push(`  - ${s.label} [${s.regionLabel} · ${s.species}]: último=${s.lastValue} ${s.unit} (${s.lastDate}), z-MAD=${s.anomaly.madZScore ?? '—'}${s.anomaly.returnPct != null ? `, var=${s.anomaly.returnPct}%` : ''}. Validar disrupción física/sanitaria.`);
+        }
+    }
+
+    // Transmisión causal VAR(1) filtrada por dirección económica
+    const topElast = Array.isArray(artifact.transmission?.topElasticities) ? artifact.transmission.topElasticities : [];
+    if (topElast.length && /transmisi|elasticidad|driver|insumo|ma[ií]z|soya|grano|fx|d[oó]lar|energ|margen|costo|impacto|prote[ií]na|cerdo|res|pollo|huevo/.test(q)) {
+        const cleanElast = topElast
+            .filter(e => Number.isFinite(e?.elasticity) && Math.abs(e.elasticity) <= 5)
+            .slice(0, 4);
+        if (cleanElast.length) {
+            lines.push('* Transmisión rezagada VAR(1) (asociaciones históricas por dirección económica; no demuestran causalidad directa):');
+            for (const e of cleanElast) {
+                lines.push(`  - ${e.driver} -> ${e.target} (rezago ${e.lag}): elasticidad=${e.elasticity}, beta=${e.standardizedBeta}, R²=${e.r2} (n=${e.sampleCount}).`);
+            }
+        }
     }
 
     return lines.join('\n');

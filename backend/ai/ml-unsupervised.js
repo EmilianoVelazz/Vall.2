@@ -122,6 +122,60 @@ function startMLWorker(intervalHours = 6) {
     return true;
 }
 
+let _reviewCache = { mtimeMs: 0, data: null };
+
+function loadCachedMarketReview(filePath = REVIEW_FILE) {
+    try {
+        if (!fs.existsSync(filePath)) return null;
+        const stat = fs.statSync(filePath);
+        if (_reviewCache.data && _reviewCache.mtimeMs === stat.mtimeMs && filePath === REVIEW_FILE) {
+            return _reviewCache.data;
+        }
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        if (filePath === REVIEW_FILE) _reviewCache = { mtimeMs: stat.mtimeMs, data: parsed };
+        return parsed;
+    } catch {
+        return null;
+    }
+}
+
+function getUnsupervisedAnomalyContext(queryText = '', { stripNumbers = false } = {}) {
+    const review = loadCachedMarketReview();
+    const unsup = review?.unsupervised;
+    if (!unsup || (!(unsup.anomalies?.length) && !(unsup.regimes?.length))) return '';
+    const q = String(queryText || '').toLowerCase();
+    const relevant = /anomal|choque|volatilidad|r[eé]gimen|riesgo|alerta|dispersi|brecha|snii?m|commodit|ma[ií]z|soya|trigo|petr[oó]leo|wti|gas|prote[ií]na|cerdo|res|pollo|huevo|mercado|overview/.test(q);
+    if (!relevant) return '';
+
+    const anomalies = (unsup.anomalies || []).slice(0, 4);
+    const regimeShifts = (unsup.regimes || []).filter(r => r?.regimeShift).slice(0, 3);
+    if (!anomalies.length && !regimeShifts.length) return '';
+
+    if (stripNumbers) {
+        return '- [Monitor no supervisado de anomalías y regímenes]: existen señales estadísticas activas de dispersión o cambio de régimen en el corte vigente; validar causas físicas antes de asumir continuidad de tendencia.';
+    }
+
+    const lines = [
+        `[MONITOR NO SUPERVISADO DE ANOMALÍAS Y REGÍMENES · ${String(review.createdAt || '').slice(0, 10)}]`,
+    ];
+    for (const a of anomalies) {
+        lines.push(`- [${a.severity || 'info'}] ${a.metric} (${a.type}): ${a.detail}`);
+    }
+    for (const r of regimeShifts) {
+        lines.push(`- [cambio_regimen] ${r.symbol} (${r.cutoff}): transición de ${r.previousRegime} a ${r.currentRegime}.`);
+    }
+    return lines.join('\n');
+}
+
 if (require.main === module) runIntegrityPipeline().catch(error => { console.error('[Loopus] Error crítico:', error.message); process.exitCode = 1; });
 
-module.exports = { gatherRawData, buildDeterministicReview, normalizeModelReview, runIntegrityPipeline, startMLWorker, validateSniimSnapshot };
+module.exports = {
+    gatherRawData,
+    buildDeterministicReview,
+    normalizeModelReview,
+    runIntegrityPipeline,
+    startMLWorker,
+    validateSniimSnapshot,
+    loadCachedMarketReview,
+    getUnsupervisedAnomalyContext,
+};

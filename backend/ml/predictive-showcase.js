@@ -619,6 +619,11 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
         const hogText = d.inputs?.hogsParityMxnKg?.predicted != null ? `; paridad porcina CME=${d.inputs.hogsParityMxnKg.predicted} MXN/kg.` : '.';
         lines.push(`- Transmisión multivariable (Maíz + Soya + USD/MXN): costo estimado de ración balanceada=${d.outputs.feedCostMxnTonPredicted} MXN/ton (spot=${d.outputs.feedCostMxnTonSpot} MXN/ton, banda estrés P90=${d.outputs.feedCostMxnTonStressBand} MXN/ton)${hogText}`);
     }
+    try {
+        const { getUnsupervisedAnomalyContext } = require('../ai/ml-unsupervised');
+        const unsupCtx = getUnsupervisedAnomalyContext(queryText, { stripNumbers: false });
+        if (unsupCtx) lines.push('', unsupCtx);
+    } catch { /* módulo opcional */ }
     if (proteinContext) lines.push('', proteinContext);
     return lines.join('\n');
 }

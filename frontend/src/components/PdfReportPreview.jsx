@@ -112,7 +112,7 @@ export default function PdfReportPreview({ url, title,accountEmail='',readingKey
       }
     });
     return () => { cancelled = true; controller.abort(); task?.cancel(); };
-  }, [pdf, pageNumber, width, zoom]);
+  }, [pdf, pageNumber, width, zoom, t]);
 
   const search=async event=>{
     event.preventDefault();if(!pdf || searchText(query).length<2)return;

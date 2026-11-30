@@ -73,7 +73,7 @@ export default function ReportWorkspace(props) {
   const [preferredPdf, setPreferredPdf] = useState(() => {
     try { return window.sessionStorage.getItem('vall_report_view_mode') !== 'reading'; } catch { return true; }
   });
-  const [pdfMode, setPdfMode] = useState(() => preferredPdf && !Boolean(p.contentDraft));
+  const [pdfMode, setPdfMode] = useState(() => preferredPdf && !p.contentDraft);
   const chooseViewMode = nextPdf => {
     setPreferredPdf(nextPdf);
     setPdfMode(nextPdf);

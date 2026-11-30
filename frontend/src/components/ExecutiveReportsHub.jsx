@@ -6,7 +6,6 @@ import {
   reportPreferencesChanged,
 } from '../lib/executiveReportPreferences.js';
 import { reportEditionPreferences, visibleReportEdition, reportAiFocusSignature, reportHasContent } from '../lib/reportAiPreferences.js';
-import { reportLayout } from '../lib/reportLayout.js';
 import {reportPresentation,REPORT_PRESENTATION_VERSION} from '../lib/reportPresentation.js';
 import { requestReportPdf,requestReportFile } from '../lib/reportPdf.js';
 import {createReportPdfCache} from '../lib/reportPdfCache.js';

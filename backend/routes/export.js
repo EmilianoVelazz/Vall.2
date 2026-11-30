@@ -26,7 +26,6 @@ const REPORT_COLLECTIONS = require('../../shared/report-collections.json');
 const {reportLayout}=require('../lib/report-layout');
 const {reportVisualLimit}=require('../lib/report-fx');
 const {dailyPoints}=require('../lib/report-observations');
-const {makeCompanyDashboardPdf}=require('../lib/report-company-dashboard-pdf');
 const {normalizeEquityEvidence}=require('../lib/report-equity-quality');
 const reportEmailSchedules = require('../services/report-email-schedule-store');
 const {normalizeScheduleSelection}=require('../lib/report-schedule-selection');

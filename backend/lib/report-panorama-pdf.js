@@ -27,8 +27,8 @@ function introductoryPdf(report,desk,entries,helpers){
   const fonts=panoramaFonts();
   doc.registerFont('VallBody',fonts.regular);doc.registerFont('VallBold',fonts.bold);
   const font=(text,bold=false)=>/[↑↓→]/.test(text) ? (bold ? 'VallBold' : 'VallBody') : (bold ? 'Helvetica-Bold' : 'Helvetica');
-  const height=(text,width,size=8.6,bold=false)=>doc.font(font(String(text),bold)).fontSize(size).heightOfString(String(text),{width,lineGap:1.5});
-  const write=(text,left,top,width,size=8.6,bold=false,color=ink)=>doc.font(font(String(text),bold)).fontSize(size).fillColor(color).text(String(text),left,top,{width,lineGap:1.5});
+  const height=(text,width,size=8.6,bold=false)=>doc.font(font(String(text),bold)).fontSize(Math.max(7.5,size)).heightOfString(String(text),{width,lineGap:1.5});
+  const write=(text,left,top,width,size=8.6,bold=false,color=ink)=>doc.font(font(String(text),bold)).fontSize(Math.max(7.5,size)).fillColor(color).text(String(text),left,top,{width,lineGap:1.5});
   const band=(title,reserve=45)=>{if(y+reserve>bottom)next();doc.rect(x,y,w,18).fill(ink);write(title,x+6,y+4,w-12,8.5,true,'#ffffff');y+=24;};
   const paragraph=(title,body)=>{const h=height(body,w,8.7)+height(title,w,9,true)+13;if(y+h>bottom)next();write(title,x,y,w,9,true);y+=height(title,w,9,true)+5;write(body,x,y,w,8.7);y+=height(body,w,8.7)+8;};
   try{
@@ -77,7 +77,7 @@ function introductoryPdf(report,desk,entries,helpers){
        const chart=panoramaChart(item,{width:cardWidth-58,height:47}),px=left+43,py=top+5;
        for(const tick of chart.ticks){const yy=py+chart.y(tick);doc.moveTo(px,yy).lineTo(px+chart.width,yy).lineWidth(.4).strokeColor('#dce3e8').stroke();write(panoramaNumber(tick),left+5,yy-3,33,6.2,false,muted);}
        if(chart.annual){doc.moveTo(px,py+chart.zero).lineTo(px+chart.width,py+chart.zero).lineWidth(.6).strokeColor('#9aabb8').stroke();for(const point of chart.nodes){doc.rect(px+point.x-chart.barWidth/2,py+Math.min(point.y,chart.zero),chart.barWidth,Math.max(.8,Math.abs(point.y-chart.zero))).fill(chart.tone);write(point.date,px+point.x-11,py+53,25,6.4,false,muted);}}
-       else{for(const [n,point] of chart.nodes.entries()){if(n)doc.lineTo(px+point.x,py+point.y);else doc.moveTo(px+point.x,py+point.y);}doc.lineWidth(1.2).strokeColor(chart.tone).stroke();for(const point of [chart.nodes[0],chart.nodes.at(-1)])doc.circle(px+point.x,py+point.y,1.8).fill(chart.tone);write(chart.first,px,py+53,chart.width/2,6.4,false,muted);for(const tick of chart.timeTicks)write(tick.label,px+tick.x-8,py+53,20,6.4,false,muted);doc.font('Helvetica').fontSize(6.4);const sw=doc.widthOfString(chart.last);write(chart.last,px+chart.width-sw,py+53,sw+1,6.4,false,muted);}
+       else{for(const [n,point] of chart.nodes.entries()){if(n)doc.lineTo(px+point.x,py+point.y);else doc.moveTo(px+point.x,py+point.y);}doc.lineWidth(1.2).strokeColor(chart.tone).stroke();for(const point of [chart.nodes[0],chart.nodes.at(-1)])doc.circle(px+point.x,py+point.y,1.8).fill(chart.tone);write(chart.first,px,py+53,chart.width/2,6.4,false,muted);for(const tick of chart.timeTicks)write(tick.label,px+tick.x-8,py+53,20,6.4,false,muted);doc.font('Helvetica').fontSize(7.5);const sw=doc.widthOfString(chart.last);write(chart.last,px+chart.width-sw,py+53,sw+1,6.4,false,muted);}
       }
      }
      y+=cardHeight+8;

@@ -7,8 +7,8 @@ function makeFxExecutivePdf(title,report,helpers){
   const doc=new PDFDocument({size:'A4',margins:{top:30,bottom:38,left:32,right:32},bufferPages:true,info:{Title:title,Author:'VALLNEWS'}}),chunks=[];let pages=1,y=61;
   doc.on('data',chunk=>chunks.push(chunk));doc.on('pageAdded',()=>pages++);doc.on('error',reject);doc.on('end',()=>{const buffer=Buffer.concat(chunks);Object.defineProperty(buffer,'reportPageCount',{value:pages});resolve(buffer);});
   const x=32,w=doc.page.width-64,bottom=doc.page.height-62,ink='#193758',muted='#526882',line='#dce5ed',n=(value,digits=4)=>Number.isFinite(value) ? value.toLocaleString('es-MX',{maximumFractionDigits:digits}) : '—';
-  const write=(text,left,top,width,size=8,bold=false,color=ink)=>doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(size).fillColor(color).text(String(text),left,top,{width,lineGap:1});
-  const measure=(text,width,size=8)=>doc.font('Helvetica').fontSize(size).heightOfString(String(text),{width,lineGap:1});
+  const write=(text,left,top,width,size=8,bold=false,color=ink)=>doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(Math.max(7.5,size)).fillColor(color).text(String(text),left,top,{width,lineGap:1});
+  const measure=(text,width,size=8)=>doc.font('Helvetica').fontSize(Math.max(7.5,size)).heightOfString(String(text),{width,lineGap:1});
   const section=label=>{doc.rect(x,y,w,16).fill(ink);write(t(label),x+5,y+3,w-10,8,true,'#ffffff');y+=19;};
   const next=()=>{pdfExecutiveFooter(doc,pages);doc.addPage();doc._vallPdfPageNumber=pages;pdfPageHeader(doc,t('Tesorería cambiaria').toUpperCase());y=61;};
   const selectRows=(table,predicate)=>{const indices=table.rows.flatMap((row,index)=>predicate(table.rowCodes[index]) ? [index] : []);return {...table,rows:indices.map(index=>table.rows[index]),rowCodes:indices.map(index=>table.rowCodes[index]),costTones:indices.map(index=>table.costTones[index])};};

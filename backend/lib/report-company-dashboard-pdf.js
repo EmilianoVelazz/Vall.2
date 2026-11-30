@@ -30,8 +30,8 @@ function makeCompanyDashboardPdf(title,report,helpers) {
         document._vallPdfDataOnly=Boolean(weekly);
         document.on('pageAdded',()=>{document._vallPdfPageNumber++;pdfPageHeader(document,document._vallPdfPageLabel);pdfExecutiveFooter(document,document._vallPdfPageNumber);});
         const reset=y=>{document.x=margin;document.y=y;};
-        const measure=(text,w,size=8,font='Helvetica',lineGap=1,options={})=>document.font(bodyFont(font,text)).fontSize(size).heightOfString(String(text),{width:w,lineGap,...options});
-        const write=(text,x,y,w,size=8,font='Helvetica',color=INK,options={})=>document.fillColor(color).font(bodyFont(font,text)).fontSize(size).text(String(text),x,y,{width:w,lineGap:1,...options});
+        const measure=(text,w,size=8,font='Helvetica',lineGap=1,options={})=>document.font(bodyFont(font,text)).fontSize(Math.max(7.5,size)).heightOfString(String(text),{width:w,lineGap,...options});
+        const write=(text,x,y,w,size=8,font='Helvetica',color=INK,options={})=>document.fillColor(color).font(bodyFont(font,text)).fontSize(Math.max(7.5,size)).text(String(text),x,y,{width:w,lineGap:1,...options});
         const nextPage=()=>document.addPage({size:pageSize,margins:pageMargins});
         const ensure=height=>{if(document.y+height>bottom()) nextPage();};
         const band=(heading,minBody=48,tableStart=false)=>{
@@ -321,8 +321,8 @@ function makeCompanyDashboardPdf(title,report,helpers) {
             if(item.type==='bar') {
                 // Reservar el ancho real de la cifra antes de distribuir la
                 // etiqueta y la barra. Una cantidad no se divide entre líneas.
-                const valueWidth=Math.max((w-16)*.21-3,...item.allBars.map(bar=>document.font('Helvetica').fontSize(6.6).widthOfString(formatBar(item,bar))+3));
-                const desired=Math.max(36,...item.allBars.map(bar=>document.font('Helvetica').fontSize(6.8).widthOfString(bar.date && !item.proteinHistorical ? date(bar.date) : bar.label)+5));
+                const valueWidth=Math.max((w-16)*.21-3,...item.allBars.map(bar=>document.font('Helvetica').fontSize(7.5).widthOfString(formatBar(item,bar))+3));
+                const desired=Math.max(36,...item.allBars.map(bar=>document.font('Helvetica').fontSize(7.5).widthOfString(bar.date && !item.proteinHistorical ? date(bar.date) : bar.label)+5));
                 const labelWidth=Math.max(24,Math.min(desired,(w-16)*(weekly?.proteinBulletin ? .46 : .35),w-16-valueWidth-30)),barWidth=w-16-labelWidth-valueWidth-9;
                 const rows=item.bars.map(bar=>{
                     const index=item.allBars.indexOf(bar),group=bar.reference && (!index || item.allBars[index-1].reference!==bar.reference),groupHeight=group ? measure(bar.reference,w-16,7,'Helvetica-Bold')+7 : 0,label=bar.date && !item.proteinHistorical ? date(bar.date) : bar.label;
@@ -366,7 +366,7 @@ function makeCompanyDashboardPdf(title,report,helpers) {
             document.roundedRect(x,y,w,size.height,6).fillAndStroke('#ffffff','#cbd8e6');write(item.title,x+8,y+6,w-16,8.3,'Helvetica-Bold');let cursor=y+size.heading+10;
             if(item.grainHistoryOverview && item.historyStrips){
                 write(t('Unidad')+': '+item.unit,x+8,cursor,w-16,6.8,'Helvetica',MUTED);
-                let legendX=x+8;for(const [family,label] of GRAIN_FAMILIES.filter(([family])=>item.series.some(series=>series.grainFamily===family))){const text=t(label),color=grainHistoryColor({grainFamily:family});document.circle(legendX+2,cursor+13,1.8).fill(color);const legendWidth=document.font('Helvetica').fontSize(6.5).widthOfString(text);write(text,legendX+8,cursor+9,legendWidth+2,6.5,'Helvetica',MUTED);legendX+=legendWidth+17;}
+                let legendX=x+8;for(const [family,label] of GRAIN_FAMILIES.filter(([family])=>item.series.some(series=>series.grainFamily===family))){const text=t(label),color=grainHistoryColor({grainFamily:family});document.circle(legendX+2,cursor+13,1.8).fill(color);const legendWidth=document.font('Helvetica').fontSize(7.5).widthOfString(text);write(text,legendX+8,cursor+9,legendWidth+2,6.5,'Helvetica',MUTED);legendX+=legendWidth+17;}
             }else write(t('Unidad')+': '+(item.unit || t('No declarada'))+(item.proteinCatalogChart ? ' · '+t('Catálogo de respaldo') : '')+(item.historyStrips ? '\n'+t('Escala propia por referencia') : item.densityPanel ? '\n'+t('Escala propia del panel') : '')+(item.source ? '\n'+t('Fuentes')+': '+item.source : ''),x+8,cursor,w-16,6.8,'Helvetica',MUTED);
             cursor+=size.unit+9;
             if(item.historyStrips){
@@ -423,7 +423,7 @@ function makeCompanyDashboardPdf(title,report,helpers) {
             } else {
                 const times=[...new Set(item.dailyComparison && item.dailyDates?.length===2 ? item.dailyDates.map(Date.parse) : item.series.flatMap(series=>series.points.map(point=>point.timestamp)))].sort((a,b)=>a-b),first=times[0],span=times.at(-1)-first,values=item.series.flatMap(series=>series.points.map(point=>point.value)),scale=item.globalComparison && !item.energyHistoryOverview ? chartLogScale(values) : chartScale(values),{min,max,ticks}=scale;
                 const axisDigits=reportAxisDigits(min,max),axisLabels=ticks.map(value=>number(value,axisDigits));
-                const axisWidth=Math.max(30,...axisLabels.map(label=>document.font('Helvetica').fontSize(6.3).widthOfString(label)));
+                const axisWidth=Math.max(30,...axisLabels.map(label=>document.font('Helvetica').fontSize(7.5).widthOfString(label)));
                 const plotX=x+axisWidth+7,plotWidth=w-axisWidth-15-(item.fxOverview && values.length ? 87 : 0),plotHeight=size.plotHeight,plotY=cursor;
                 const xx=time=>plotX+(span ? (time-first)/span : .5)*plotWidth,yy=value=>plotY+(1-(scale.position ? scale.position(value) : (value-min)/(max-min)))*plotHeight;
                 document.roundedRect(plotX,plotY,plotWidth,plotHeight,3).fill('#f8fafc');

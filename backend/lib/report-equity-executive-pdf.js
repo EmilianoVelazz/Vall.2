@@ -22,8 +22,8 @@ function makeEquityExecutivePdf(title,report,helpers){
         doc._vallPdfDataOnly=true;doc._vallPdfPageNumber=1;doc._vallPdfPageLabel=t('Bolsa · informe ejecutivo').toUpperCase();doc._vallPdfPersonalization=pdfPersonalization(report);
         const font=(bold,text)=>/[↑↓→]/u.test(String(text)) ? bold ? 'VallBold' : 'VallBody' : bold ? 'Helvetica-Bold' : 'Helvetica';
         const printable=text=>String(text).replace(/[↑↓→]\s*/gu,'');
-        const measure=(text,w,size=8,bold=false)=>doc.font(font(bold,printable(text))).fontSize(size).heightOfString(printable(text),{width:w,lineGap:1});
-        const write=(text,x,top,w,size=8,bold=false,color=INK,extra={})=>doc.font(font(bold,printable(text))).fontSize(size).fillColor(color).text(printable(text),x,top,{width:w,lineGap:1,...extra});
+        const measure=(text,w,size=8,bold=false)=>doc.font(font(bold,printable(text))).fontSize(Math.max(7.5,size)).heightOfString(printable(text),{width:w,lineGap:1});
+        const write=(text,x,top,w,size=8,bold=false,color=INK,extra={})=>doc.font(font(bold,printable(text))).fontSize(Math.max(7.5,size)).fillColor(color).text(printable(text),x,top,{width:w,lineGap:1,...extra});
         const heading=(text,top=y)=>{doc.rect(left,top,width,17).fill(INK);write(text,left+6,top+4,width-12,8,true,'#ffffff');return top+21;};
         const short=date=>date ? date.slice(8,10)+'/'+date.slice(5,7)+(date.slice(0,4)!==report.generatedAt.slice(0,4) ? '/'+date.slice(2,4) : '') : '—';
         const foot=()=>pdfExecutiveFooter(doc,page);
@@ -206,28 +206,28 @@ function makeEquityExecutivePdf(title,report,helpers){
                     }
                 }
             }
-            y=Math.max(a,b)+4;
-            const note=t('ETF: precios sin dividendos. Futuros: precios continuos; 2020 a la fecha compara contra la primera sesión de 2020.');write(note,left,y,width,6.8,false,MUTED);y+=measure(note,width,6.8)+7;
+            y=Math.max(a,b)+3;
+            const note=t('ETF: precios sin dividendos. Futuros: precios continuos; 2020 a la fecha compara contra la primera sesión de 2020.');write(note,left,y,width,7.5,false,MUTED);y+=measure(note,width,7.5)+3;
         }
         stages.push({stage:'context',y});
         if(desk.annualComparison && report.personalization?.sections?.charts!==false){
             const annual=desk.annualComparison,wLabel=width*.26,cw=(width-wLabel)/annual.years.length;
-            write(t('Comparativa de años · 2020 a la fecha'),left,y,width,8.5,true);y+=13;
-            write(t('Mismo tramo acumulado de cada año hasta')+' '+short(annual.cutoff)+' · '+t('Variación acumulada · %'),left,y,width,6.8,false,MUTED);y+=12;
-            annual.years.forEach((year,index)=>{const x=left+wLabel+index*cw;doc.rect(x,y,cw-2,13).fill(year===annual.currentYear ? '#dce6ee' : '#eef2f6');write(year,x+2,y+2,cw-6,7,true,INK,{align:'center'});});y+=15;
-            for(const row of annual.printRows){if(row.cells.some(cell=>!Number.isFinite(cell.value))){const facts=row.cells.filter(cell=>Number.isFinite(cell.value)).map(cell=>cell.year+': '+percent(cell.value)+' %').join(' · ');if(facts){write(row.label+': '+facts,left,y,width,7.2);y+=measure(row.label+': '+facts,width,7.2)+4;}continue;}write(row.label+(row.returnBasis==='total-return' ? ' †' : ''),left,y,wLabel-5,7.2);row.cells.forEach((cell,index)=>{const x=left+wLabel+index*cw;doc.rect(x,y,cw-2,14).fill(cell.value===null ? '#eef2f6' : cell.value>=0 ? '#e6ecdf' : '#efe4e1');if(cell.year===annual.currentYear)doc.rect(x,y,cw-2,12).lineWidth(.5).strokeColor('#668399').stroke();write(cell.value===null ? '—' : percent(cell.value)+' %',x+2,y+2,cw-6,6.8,cell.year===annual.currentYear,cell.value===null ? MUTED : tone(cell.value),{align:'center'});});y+=12.5;}
-            const note=t('† Con dividendos. Monedas originales; cada fila conserva su índice. Bases y fechas completas en anexos.');write(note,left,y,width,6.7,false,MUTED);y+=measure(note,width,6.7)+5;
+            write(t('Comparativa de años · 2020 a la fecha'),left,y,width,8.5,true);y+=11;
+            write(t('Mismo tramo acumulado de cada año hasta')+' '+short(annual.cutoff)+' · '+t('Variación acumulada · %'),left,y,width,7.5,false,MUTED);y+=10;
+            annual.years.forEach((year,index)=>{const x=left+wLabel+index*cw;doc.rect(x,y,cw-2,13).fill(year===annual.currentYear ? '#dce6ee' : '#eef2f6');write(year,x+2,y+2,cw-6,7.5,true,INK,{align:'center'});});y+=13;
+            for(const row of annual.printRows){if(row.cells.some(cell=>!Number.isFinite(cell.value))){const facts=row.cells.filter(cell=>Number.isFinite(cell.value)).map(cell=>cell.year+': '+percent(cell.value)+' %').join(' · ');if(facts){write(row.label+': '+facts,left,y,width,7.5);y+=measure(row.label+': '+facts,width,7.5)+3;}continue;}write(row.label+(row.returnBasis==='total-return' ? ' †' : ''),left,y,wLabel-5,7.5);row.cells.forEach((cell,index)=>{const x=left+wLabel+index*cw;doc.rect(x,y,cw-2,13).fill(cell.value===null ? '#eef2f6' : cell.value>=0 ? '#e6ecdf' : '#efe4e1');if(cell.year===annual.currentYear)doc.rect(x,y,cw-2,12).lineWidth(.5).strokeColor('#668399').stroke();write(cell.value===null ? '—' : percent(cell.value)+' %',x+2,y+2,cw-6,7.5,cell.year===annual.currentYear,cell.value===null ? MUTED : tone(cell.value),{align:'center'});});y+=12;}
+            const note=t('† Con dividendos. Monedas originales; cada fila conserva su índice. Bases y fechas completas en anexos.');write(note,left,y,width,7.5,false,MUTED);y+=measure(note,width,7.5)+2;
         }else if(!isGlobalChart && desk.heatmap && report.personalization?.sections?.charts!==false){
-            write(t('Diferencias frente al S&P 500 · mismo periodo'),left,y,width,8.5,true);y+=14;
+            write(t('Diferencias frente al S&P 500 · mismo periodo'),left,y,width,8.5,true);y+=12;
             const items=desk.heatmap.bars,cw=width/items.length;
-            items.forEach((item,index)=>{const x=left+index*cw;doc.roundedRect(x,y,cw-4,32,3).fill(item.value>0 ? '#e6ecdf' : item.value<0 ? '#efe4e1' : '#edf1f5');write(item.label,x+4,y+4,cw-12,6.8,true);write(percent(item.value)+' p. p.',x+4,y+18,cw-12,7.2,true,tone(item.value));});y+=37;
-            write(t('Tres mayores y tres menores diferencias relativas; sólo fechas idénticas. Positivo no implica que el índice haya subido.'),left,y,width,6.8,false,MUTED);y+=measure(t('Tres mayores y tres menores diferencias relativas; sólo fechas idénticas. Positivo no implica que el índice haya subido.'),width,6.8)+6;
+            items.forEach((item,index)=>{const x=left+index*cw;doc.roundedRect(x,y,cw-4,32,3).fill(item.value>0 ? '#e6ecdf' : item.value<0 ? '#efe4e1' : '#edf1f5');write(item.label,x+4,y+4,cw-12,7.5,true);write(percent(item.value)+' p. p.',x+4,y+18,cw-12,7.5,true,tone(item.value));});y+=35;
+            write(t('Tres mayores y tres menores diferencias relativas; sólo fechas idénticas. Positivo no implica que el índice haya subido.'),left,y,width,7.5,false,MUTED);y+=measure(t('Tres mayores y tres menores diferencias relativas; sólo fechas idénticas. Positivo no implica que el índice haya subido.'),width,7.5)+3;
         }
         stages.push({stage:'heatmap',y});
         const remainingBusiness=desk.business.filter(panel=>!placedBusiness.has(panel));
-        if(remainingBusiness.length){y=heading(t('Implicaciones para el negocio'));const w=(width-16*(remainingBusiness.length-1))/remainingBusiness.length,stacked=remainingBusiness.reduce((sum,panel)=>sum+measure(panel.heading+': '+panel.body,width,8.2)+5,0),columnsHeight=Math.max(...remainingBusiness.map(panel=>13+measure(panel.body,w,8.2)))+5;
-            if(stacked<=columnsHeight)for(const panel of remainingBusiness){const text=panel.heading+': '+panel.body;write(text,left,y,width,8.2);y+=measure(text,width,8.2)+5;}
-            else{const top=y;let end=top;remainingBusiness.forEach((panel,index)=>{const x=left+index*(w+16);write(panel.heading,x,top,w,8.2,true);write(panel.body,x,top+13,w,8.2);end=Math.max(end,top+13+measure(panel.body,w,8.2));});y=end+5;}}
+        if(remainingBusiness.length){y=heading(t('Implicaciones para el negocio'));const w=(width-16*(remainingBusiness.length-1))/remainingBusiness.length,stacked=remainingBusiness.reduce((sum,panel)=>sum+measure(panel.heading+': '+panel.body,width,8.2)+3,0),columnsHeight=Math.max(...remainingBusiness.map(panel=>12+measure(panel.body,w,8.2)))+3;
+            if(stacked<=columnsHeight)for(const panel of remainingBusiness){const text=panel.heading+': '+panel.body;write(text,left,y,width,8.2);y+=measure(text,width,8.2)+3;}
+            else{const top=y;let end=top;remainingBusiness.forEach((panel,index)=>{const x=left+index*(w+16);write(panel.heading,x,top,w,8.2,true);write(panel.body,x,top+12,w,8.2);end=Math.max(end,top+12+measure(panel.body,w,8.2));});y=end+3;}}
         if(y>bottom+2 || totalPages>2){doc.end();const error=Error('El informe de Bolsa requiere ajustar la composición para conservar dos páginas legibles.');error.layout={y,bottom,pages:totalPages,indices:rows.length,stages};reject(error);return;}
         write(t('USD: se convierte el índice, sin añadir dividendos ni costos. Fuentes enlazadas en el tablero; respaldo en anexos y Excel.'),left,bottom+5,width,6.8,false,MUTED);
         if(report.personalization?.sections?.charts!==false)for(const [index,series] of equityHistoryPages(desk.globalHistory).entries()){

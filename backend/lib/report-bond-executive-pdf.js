@@ -11,8 +11,8 @@ function makeBondExecutivePdf(title,report,helpers){
         const left=34,width=doc.page.width-68,bottom=doc.page.height-84,flags=report.personalization?.sections || {};
         doc._vallPdfDataOnly=true;doc._vallPdfPageNumber=1;doc._vallPdfPageLabel=t('Bonos · informe ejecutivo').toUpperCase();doc._vallPdfPersonalization=pdfPersonalization(report);
         const font=(bold,text)=>/[↑↓→]/u.test(String(text)) ? bold ? 'VallBold' : 'VallBody' : bold ? 'Helvetica-Bold' : 'Helvetica';
-        const measure=(text,w,size=8.2,bold=false)=>doc.font(font(bold,text)).fontSize(size).heightOfString(String(text),{width:w,lineGap:1});
-        const write=(text,x,top,w,size=8.2,bold=false,color=INK,extra={})=>doc.font(font(bold,text)).fontSize(size).fillColor(color).text(String(text),x,top,{width:w,lineGap:1,...extra});
+        const measure=(text,w,size=8.2,bold=false)=>doc.font(font(bold,text)).fontSize(Math.max(7.5,size)).heightOfString(String(text),{width:w,lineGap:1});
+        const write=(text,x,top,w,size=8.2,bold=false,color=INK,extra={})=>doc.font(font(bold,text)).fontSize(Math.max(7.5,size)).fillColor(color).text(String(text),x,top,{width:w,lineGap:1,...extra});
         const header=()=>{doc._vallPdfPageNumber=page;pdfPageHeader(doc,doc._vallPdfPageLabel);};
         const next=()=>{pdfExecutiveFooter(doc,page);doc.addPage();page++;header();y=65;};
         const heading=text=>{doc.rect(left,y,width,18).fill(INK);write(text,left+6,y+4,width-12,8.3,true,'#ffffff');y+=23;};

@@ -18,7 +18,7 @@ function drawEquityHistoryPage(doc,series,{left,top,width,bottom,write,t=value=>
         const x=left+(index%columns)*cw,y=legendTop+Math.floor(index/columns)*rowHeight,last=item.points.at(-1),change=last.value-100,percent=(change>0 ? '+' : '')+change.toLocaleString('es-MX',{maximumFractionDigits:1})+' %';
         doc.save();if(item.dash)doc.dash(item.dash.split(' ').map(Number));doc.moveTo(x+1,y+4).lineTo(x+14,y+4).strokeColor(item.color).lineWidth(1.2).stroke().restore();
         const label=item.ordinal+'. '+item.label+(item.returnBasis==='total-return' ? ' †' : '');
-        doc.save();doc.font('Helvetica-Bold').fontSize(7.1);
+        doc.save();doc.font('Helvetica-Bold').fontSize(7.5);
         const percentWidth=doc.widthOfString(percent)+2,labelWidth=Math.min(doc.widthOfString(label)+1,cw-18-percentWidth-11);
         doc.restore();
         write(label,x+18,y,labelWidth,7.1,true,INK,{height:9,ellipsis:true});

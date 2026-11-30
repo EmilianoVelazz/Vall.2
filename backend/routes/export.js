@@ -802,12 +802,12 @@ function pdfDecisionMap(document, report) {
     ensurePdfSpace(document, cardHeight + 54, 'portrait', 'MAPA DE DECISIÓN');
     const startY = document.y;
     document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(10.8).text('MAPA DE DECISIÓN', x, startY, { characterSpacing: .34 });
-    document.fillColor(PDF_COLORS.muted).font('Helvetica').fontSize(7.2).text('Señales que respaldan la lectura y condiciones que requieren contraste antes de escalar una decisión.', x, startY + 15, { width: contentWidth });
+    document.fillColor(PDF_COLORS.muted).font('Helvetica').fontSize(7.5).text('Señales que respaldan la lectura y condiciones que requieren contraste antes de escalar una decisión.', x, startY + 15, { width: contentWidth });
     const y = startY + 31;
     const drawPanel = (panelX, heading, points, accent, background, empty) => {
         document.roundedRect(panelX, y, width, cardHeight, 8).fillAndStroke(background, accent);
         document.rect(panelX, y, 4, cardHeight).fill(accent);
-        document.fillColor(accent).font('Helvetica-Bold').fontSize(6.7).text(heading, panelX + 14, y + 14, { width: width - 26, characterSpacing: .64 });
+        document.fillColor(accent).font('Helvetica-Bold').fontSize(7.5).text(heading, panelX + 14, y + 14, { width: width - 26, characterSpacing: .64 });
         if (!points.length) {
             document.fillColor(PDF_COLORS.muted).font('Helvetica').fontSize(8).text(empty, panelX + 14, y + 36, { width: width - 28, lineGap: 2 });
             return;
@@ -818,7 +818,7 @@ function pdfDecisionMap(document, report) {
             const height = Math.max(24, document.heightOfString(point, { width: width - 48, lineGap: 2 }) + 10);
             if (index) document.strokeColor('#D1D5DB').lineWidth(.45).moveTo(panelX + 14, cursorY - 4).lineTo(panelX + width - 14, cursorY - 4).stroke();
             document.circle(panelX + 21, cursorY + 6, 5.5).fill(accent);
-            document.fillColor('#ffffff').font('Helvetica-Bold').fontSize(5.5).text(String(index + 1), panelX + 17.4, cursorY + 3.6, { width: 7, align: 'center' });
+            document.fillColor('#ffffff').font('Helvetica-Bold').fontSize(7.5).text(String(index + 1), panelX + 17.4, cursorY + 3.6, { width: 7, align: 'center' });
             document.fillColor(PDF_COLORS.ink).font('Helvetica').fontSize(9.2).text(point, panelX + 33, cursorY, { width: width - 48, lineGap: 2 });
             cursorY += height;
         });
@@ -844,7 +844,7 @@ function pdfValidationPlan(document, report) {
     ensurePdfSpace(document, 175, 'portrait', 'PLAN DE VALIDACIÓN');
     const startY = document.y;
     document.fillColor(PDF_COLORS.blue).font('Helvetica-Bold').fontSize(10.8).text('PLAN DE VALIDACIÓN', x, startY, { characterSpacing: .3 });
-    document.fillColor(PDF_COLORS.muted).font('Helvetica').fontSize(7.15).text('Acciones de contraste derivadas de las señales disponibles. No constituye una recomendación de inversión.', x, startY + 15, { width: contentWidth });
+    document.fillColor(PDF_COLORS.muted).font('Helvetica').fontSize(7.5).text('Acciones de contraste derivadas de las señales disponibles. No constituye una recomendación de inversión.', x, startY + 15, { width: contentWidth });
     let y = startY + 32;
     items.forEach((item, index) => {
         document.font('Helvetica').fontSize(8.25);
@@ -855,7 +855,7 @@ function pdfValidationPlan(document, report) {
         document.roundedRect(x, y, contentWidth, height, 7).fillAndStroke(index === 0 ? '#F3F4F6' : '#F9FAFB', '#D1D5DB');
         document.roundedRect(x + 12, y + 11, 22, 22, 11).fill(index === 0 ? PDF_COLORS.gold : PDF_COLORS.blue);
         document.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8).text(String(index + 1), x + 12, y + 17, { width: 22, align: 'center' });
-        document.fillColor('#4B5563').font('Helvetica-Bold').fontSize(5.95).text(item.label, x + 45, y + 9, { width: contentWidth - 58, characterSpacing: .46 });
+        document.fillColor('#4B5563').font('Helvetica-Bold').fontSize(7.5).text(item.label, x + 45, y + 9, { width: contentWidth - 58, characterSpacing: .46 });
         document.fillColor(PDF_COLORS.ink).font('Helvetica').fontSize(8.25).text(item.text, x + 45, y + 19, { width: contentWidth - 58, height: height - 22, lineGap: 1.75, ellipsis: true });
         y += height + 6;
     });
@@ -891,7 +891,7 @@ function pdfEditorialTraceability(document, report) {
         pdfResetFlow(document,document.y+4);
         const refs=(trace.evidenceIds||[]).map(id=>evidenceById.get(id)).filter(Boolean);
         if(!refs.length) {
-            document.font('Helvetica-Oblique').fontSize(7.4);
+            document.font('Helvetica-Oblique').fontSize(7.5);
             ensurePdfSpace(document,22);
             document.fillColor(PDF_COLORS.muted).text('No hay una referencia individual vinculada en este corte.',x+10,document.y,{width:width-10});
             pdfResetFlow(document,document.y+5);
@@ -900,18 +900,18 @@ function pdfEditorialTraceability(document, report) {
         for(const ref of refs) {
             const metadata=[ref.date,ref.unit,ref.source].filter(Boolean).join(' · ');
             const title=`Referencia: ${ref.label||ref.id}${metadata?` · ${metadata}`:''}`;
-            document.font('Helvetica-Bold').fontSize(7.4);
+            document.font('Helvetica-Bold').fontSize(7.5);
             ensurePdfSpace(document,document.heightOfString(title,{width:width-10})+8);
             document.fillColor(PDF_COLORS.blue).text(title,x+10,document.y,{width:width-10});
             pdfResetFlow(document,document.y+2);
             if(ref.excerpt) {
-                document.font('Helvetica').fontSize(7.4);
+                document.font('Helvetica').fontSize(7.5);
                 ensurePdfSpace(document,document.heightOfString(ref.excerpt,{width:width-10})+7);
                 document.fillColor(PDF_COLORS.muted).text(ref.excerpt,x+10,document.y,{width:width-10,lineGap:1.5});
                 pdfResetFlow(document,document.y+2);
             }
             if(/^https?:\/\//i.test(ref.url||'')) {
-                document.font('Helvetica').fontSize(7.1);
+                document.font('Helvetica').fontSize(7.5);
                 ensurePdfSpace(document,18);
                 document.fillColor(PDF_COLORS.blue).text(ref.url,x+10,document.y,{width:width-10,link:ref.url,underline:true});
                 pdfResetFlow(document,document.y+6);
@@ -1001,9 +1001,9 @@ function pdfDataCards(document, table) {
     table.rows.forEach((row, rowIndex) => {
         const fields = dataColumns.map((column, index) => ({ label: column, value: String(row[index + 1] || '') }));
         const fieldRows = Math.ceil(fields.length / 3);
-        const labelHeight = document.font('Helvetica-Bold').fontSize(6.25).heightOfString(String(row[0] || ''), { width: contentWidth - 26, lineGap: 1 });
+        const labelHeight = document.font('Helvetica-Bold').fontSize(7.5).heightOfString(String(row[0] || ''), { width: contentWidth - 26, lineGap: 1 });
         const gridHeights = Array.from({ length: fieldRows }, (_, rowIndex) => Math.max(...fields.slice(rowIndex * 3, rowIndex * 3 + 3).map(field => {
-            document.font('Helvetica').fontSize(7.1);
+            document.font('Helvetica').fontSize(7.5);
             return document.heightOfString(`${field.label}\n${field.value}`, { width: dataWidth - 10, lineGap: 1.4 }) + 4;
         })));
         const height = Math.max(48, 19 + labelHeight + gridHeights.reduce((sum, value) => sum + value, 0) + 10);
@@ -1013,15 +1013,15 @@ function pdfDataCards(document, table) {
         const y = document.y;
         document.roundedRect(x, y, contentWidth, height, 6).fillAndStroke(rowIndex % 2 ? '#F9FAFB' : '#F3F4F6', '#D1D5DB');
         document.rect(x, y, 4, height).fill(rowIndex % 2 ? PDF_COLORS.cyan : PDF_COLORS.blue);
-        document.fillColor(PDF_COLORS.navy).font('Helvetica-Bold').fontSize(7.1).text(String(row[0] || ''), x + 12, y + 8, { width: contentWidth - 24, lineGap: 1, ellipsis: true });
+        document.fillColor(PDF_COLORS.navy).font('Helvetica-Bold').fontSize(7.5).text(String(row[0] || ''), x + 12, y + 8, { width: contentWidth - 24, lineGap: 1, ellipsis: true });
         let fieldY = y + 11 + labelHeight;
         fields.forEach((field, index) => {
             const fieldColumn = index % 3; const fieldRow = Math.floor(index / 3);
             const previousRowsHeight = gridHeights.slice(0, fieldRow).reduce((sum, value) => sum + value, 0);
             const fieldX = x + 12 + fieldColumn * (dataWidth + dataGap);
             const rowY = fieldY + previousRowsHeight;
-            document.fillColor('#6B7280').font('Helvetica-Bold').fontSize(5.7).text(field.label, fieldX, rowY, { width: dataWidth - 10, ellipsis: true });
-            document.fillColor(PDF_COLORS.ink).font('Helvetica').fontSize(7.1).text(field.value, fieldX, rowY + 8, { width: dataWidth - 10, lineGap: 1.4, ellipsis: true });
+            document.fillColor('#6B7280').font('Helvetica-Bold').fontSize(7.5).text(field.label, fieldX, rowY, { width: dataWidth - 10, ellipsis: true });
+            document.fillColor(PDF_COLORS.ink).font('Helvetica').fontSize(7.5).text(field.value, fieldX, rowY + 8, { width: dataWidth - 10, lineGap: 1.4, ellipsis: true });
         });
         pdfResetFlow(document, y + height + cardGap);
     });
@@ -1060,7 +1060,7 @@ function pdfLineChart(document, visual, pageLabel = 'SEÑALES DEL MERCADO', opti
     const x = document.page.margins.left;
     const contentWidth=document.page.width-document.page.margins.left-document.page.margins.right;
     const legendColumns=series.length>1 ? 2 : 1,legendWidth=contentWidth/legendColumns;
-    const legendRows=Array.from({length:Math.ceil(series.length/legendColumns)},(_,row)=>Math.max(...series.slice(row*legendColumns,(row+1)*legendColumns).map(item=>document.font('Helvetica').fontSize(7.3).heightOfString(item.legend,{width:legendWidth-22})+8)));
+    const legendRows=Array.from({length:Math.ceil(series.length/legendColumns)},(_,row)=>Math.max(...series.slice(row*legendColumns,(row+1)*legendColumns).map(item=>document.font('Helvetica').fontSize(7.5).heightOfString(item.legend,{width:legendWidth-22})+8)));
     const caption=`${visual.unit || ''}${visual.note ? ` · ${visual.note}` : ''}`;
     const headingHeight=document.font('Helvetica-Bold').fontSize(14).heightOfString(visual.title,{width:contentWidth});
     const captionHeight=document.font('Helvetica').fontSize(7.7).heightOfString(caption,{width:contentWidth});
@@ -1074,7 +1074,7 @@ function pdfLineChart(document, visual, pageLabel = 'SEÑALES DEL MERCADO', opti
     [0, .5, 1].forEach(position => {
         const y = y0 + chartHeight * position; const value = max - ((max - min) * position);
         document.strokeColor(PDF_COLORS.grid).lineWidth(.55).moveTo(x0, y).lineTo(x0 + chartWidth, y).stroke();
-        document.fillColor(PDF_COLORS.muted).font('Helvetica').fontSize(6.7).text(value.toLocaleString('es-MX', { maximumFractionDigits: axisDigits }), x, y - 3, { width: 31, align: 'right' });
+        document.fillColor(PDF_COLORS.muted).font('Helvetica').fontSize(7.5).text(value.toLocaleString('es-MX', { maximumFractionDigits: axisDigits }), x, y - 3, { width: 31, align: 'right' });
     });
     const colors = options.colors || ['#111827', '#4B5563', '#6B7280', '#9CA3AF', '#D1D5DB'];
     const dates=[...new Set(series.flatMap(item=>item.points.map(point=>point.timestamp)))].sort((a,b)=>a-b);
@@ -1094,14 +1094,14 @@ function pdfLineChart(document, visual, pageLabel = 'SEÑALES DEL MERCADO', opti
     [...new Set([0,Math.round((dates.length-1)/2),dates.length-1])].forEach(index=>{
         const label=new Date(dates[index]).toLocaleDateString('es-MX',{timeZone:'UTC',day:'2-digit',month:'short',year:'numeric'});
         const position=index===0 ? x0 : index===dates.length-1 ? x0+chartWidth-64 : coordinate(dates[index])-32;
-        document.fillColor(PDF_COLORS.muted).font('Helvetica').fontSize(6.7).text(label,position,y0+chartHeight+8,{width:64,align:index===0 ? 'left' : index===dates.length-1 ? 'right' : 'center'});
+        document.fillColor(PDF_COLORS.muted).font('Helvetica').fontSize(7.5).text(label,position,y0+chartHeight+8,{width:64,align:index===0 ? 'left' : index===dates.length-1 ? 'right' : 'center'});
     });
     let legendY=y0+chartHeight+25;
     legendRows.forEach((height,row)=>{
         series.slice(row*legendColumns,(row+1)*legendColumns).forEach((item,column)=>{
             const index=row*legendColumns+column,legendX=x+column*legendWidth;
             document.rect(legendX,legendY+3,10,3).fill(colors[index%colors.length]);
-            document.fillColor('#4B5563').font('Helvetica').fontSize(7.3).text(item.legend,legendX+16,legendY,{width:legendWidth-22});
+            document.fillColor('#4B5563').font('Helvetica').fontSize(7.5).text(item.legend,legendX+16,legendY,{width:legendWidth-22});
         });
         legendY+=height;
     });
@@ -1207,10 +1207,10 @@ function pdfEquityPageHeader(document, label, title, generatedAt, report) {
     document.rect(x, 27, width, 50).fillAndStroke('#F3F4F6', '#4B5563');
     document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(7.5).text('VALLNEWS · INTELIGENCIA ECONÓMICA', x + 12, 37, { characterSpacing: .8 });
     document.fillColor('#111827').font('Helvetica-Bold').fontSize(14.2).text(title || 'INFORME DE BOLSA', x + 12, 49, { width: width - 170, ellipsis: true });
-    document.fillColor('#4B5563').font('Helvetica-Bold').fontSize(7.2).text(label, x + width - 153, 38, { width: 141, align: 'right', characterSpacing: .4 });
-    document.fillColor('#6B7280').font('Helvetica').fontSize(7.0).text(`Corte: ${pdfCutLabel(generatedAt)}`, x + width - 153, 52, { width: 141, align: 'right' });
+    document.fillColor('#4B5563').font('Helvetica-Bold').fontSize(7.5).text(label, x + width - 153, 38, { width: 141, align: 'right', characterSpacing: .4 });
+    document.fillColor('#6B7280').font('Helvetica').fontSize(7.5).text(`Corte: ${pdfCutLabel(generatedAt)}`, x + width - 153, 52, { width: 141, align: 'right' });
     const owner = [personalization.recipientName, personalization.organization].filter(Boolean).join(' · ') || personalization.audience;
-    document.fillColor('#6B7280').font('Helvetica').fontSize(6.8).text(`${personalization.confidentialityLabel.toUpperCase()} · ${owner} · ${personalization.horizon}`, x + 12, 65, { width: width - 177, ellipsis: true });
+    document.fillColor('#6B7280').font('Helvetica').fontSize(7.5).text(`${personalization.confidentialityLabel.toUpperCase()} · ${owner} · ${personalization.horizon}`, x + 12, 65, { width: width - 177, ellipsis: true });
     return 91;
 }
 
@@ -1219,9 +1219,9 @@ function pdfEquitySectionBar(document, y, index, heading, caption) {
     const width = document.page.width - document.page.margins.left - document.page.margins.right;
     document.rect(x, y, width, 20).fillAndStroke('#F3F4F6', '#9CA3AF');
     document.rect(x, y, 24, 20).fill('#1F2937');
-    document.fillColor('#ffffff').font('Helvetica-Bold').fontSize(6.8).text(String(index).padStart(2, '0'), x, y + 7, { width: 24, align: 'center' });
-    document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(7.4).text(heading, x + 33, y + 7, { characterSpacing: .62 });
-    document.fillColor('#6B7280').font('Helvetica').fontSize(5.9).text(caption, x + 210, y + 7, { width: width - 220, align: 'right', ellipsis: true });
+    document.fillColor('#ffffff').font('Helvetica-Bold').fontSize(7.5).text(String(index).padStart(2, '0'), x, y + 7, { width: 24, align: 'center' });
+    document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(7.5).text(heading, x + 33, y + 7, { characterSpacing: .62 });
+    document.fillColor('#6B7280').font('Helvetica').fontSize(7.5).text(caption, x + 210, y + 7, { width: width - 220, align: 'right', ellipsis: true });
 }
 
 const EQUITY_REGION_ORDER = ['América', 'Europa', 'Asia'];
@@ -1262,10 +1262,10 @@ function pdfEquityKpiStrip(document, y, series) {
         const color = !leader || leader.performance.day===0 ? '#51657d' : leader.performance.day>0 ? '#187256' : '#a83f50';
         document.rect(cardX, y, cardWidth, height).fillAndStroke('#F9FAFB', '#D1D5DB');
         document.rect(cardX, y, 3, height).fill(color);
-        document.fillColor('#4B5563').font('Helvetica-Bold').fontSize(5.45).text(`${group.region.toUpperCase()} · ${group.items.length} REFERENCIAS`, cardX + 9, y + 8, { width: cardWidth - 16, ellipsis: true });
-        document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(7.2).text(leader?.label || 'Sin referencia', cardX + 9, y + 22, { width: cardWidth - 16, ellipsis: true });
+        document.fillColor('#4B5563').font('Helvetica-Bold').fontSize(7.5).text(`${group.region.toUpperCase()} · ${group.items.length} REFERENCIAS`, cardX + 9, y + 8, { width: cardWidth - 16, ellipsis: true });
+        document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(7.5).text(leader?.label || 'Sin referencia', cardX + 9, y + 22, { width: cardWidth - 16, ellipsis: true });
         document.fillColor(color).font('Helvetica-Bold').fontSize(7.5).text(leader ? `${equityPercent(leader.performance.day)} en su ultima sesion` : 'Sin variacion comparable', cardX + 9, y + 37, { width: cardWidth - 16, ellipsis: true });
-        document.fillColor('#6B7280').font('Helvetica').fontSize(4.9).text(leader ? `Cierre: ${leader.points.at(-1)?.date || 'Sin fecha'}` : 'Sin lider verificable', cardX + 9, y + 49, { width: cardWidth - 16, ellipsis: true });
+        document.fillColor('#6B7280').font('Helvetica').fontSize(7.5).text(leader ? `Cierre: ${leader.points.at(-1)?.date || 'Sin fecha'}` : 'Sin lider verificable', cardX + 9, y + 49, { width: cardWidth - 16, ellipsis: true });
     });
     return height;
 }
@@ -1285,13 +1285,13 @@ function pdfEquityMiniChart(document, item, projection, x, y, width, height, tit
     const cardTitle = title || item.label;
     document.rect(x, y, width, height).fillAndStroke('#ffffff', '#9CA3AF');
     document.rect(x, y, width, 21).fill('#F3F4F6');
-    document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(6.3).text(cardTitle, x + 8, y + 7, { width: width - 75, ellipsis: true });
-    document.fillColor('#4B5563').font('Helvetica').fontSize(5.4).text(`Cierre ${equityNumber(item.value)}`, x + width - 67, y + 7, { width: 59, align: 'right', ellipsis: true });
+    document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(7.5).text(cardTitle, x + 8, y + 7, { width: width - 75, ellipsis: true });
+    document.fillColor('#4B5563').font('Helvetica').fontSize(7.5).text(`Cierre ${equityNumber(item.value)}`, x + width - 67, y + 7, { width: 59, align: 'right', ellipsis: true });
     const plotX = x + 34; const plotY = y + 33; const plotWidth = width - 43; const plotHeight = height - 57;
     [0, .5, 1].forEach(position => {
         const lineY = plotY + position * plotHeight; const value = max - position * (max - min);
         document.strokeColor('#E5E7EB').lineWidth(.45).moveTo(plotX, lineY).lineTo(plotX + plotWidth, lineY).stroke();
-        document.fillColor('#6B7280').font('Helvetica').fontSize(4.8).text(equityNumber(value, 0), x + 2, lineY - 2, { width: 28, align: 'right' });
+        document.fillColor('#6B7280').font('Helvetica').fontSize(7.5).text(equityNumber(value, 0), x + 2, lineY - 2, { width: 28, align: 'right' });
     });
     const total = historical.length + forecast.length;
     const pointX = index => plotX + (index / Math.max(total - 1, 1)) * plotWidth;
@@ -1328,9 +1328,9 @@ function pdfEquityMiniChart(document, item, projection, x, y, width, height, tit
     }
     document.undash();
     const firstDate = historical[0]?.date; const lastDate = forecast.at(-1)?.date || historical.at(-1)?.date;
-    document.fillColor('#6B7280').font('Helvetica').fontSize(6.4).text(equityShortDate(firstDate), plotX, y + height - 13, { width: 46 });
-    document.fillColor('#6B7280').font('Helvetica').fontSize(6.4).text(equityShortDate(lastDate), x + width - 54, y + height - 13, { width: 46, align: 'right' });
-    if (forecast.length) document.fillColor('#4B5563').font('Helvetica-Bold').fontSize(6.2).text('Negro: cierre real · grafito: escenario OLS · gris: rango 80%', x + 8, y + height - 13, { width: width - 60, align: 'center' });
+    document.fillColor('#6B7280').font('Helvetica').fontSize(7.5).text(equityShortDate(firstDate), plotX, y + height - 13, { width: 46 });
+    document.fillColor('#6B7280').font('Helvetica').fontSize(7.5).text(equityShortDate(lastDate), x + width - 54, y + height - 13, { width: 46, align: 'right' });
+    if (forecast.length) document.fillColor('#4B5563').font('Helvetica-Bold').fontSize(7.5).text('Negro: cierre real · grafito: escenario OLS · gris: rango 80%', x + 8, y + height - 13, { width: width - 60, align: 'center' });
 }
 
 function pdfEquityPerformanceTable(document, y, series) {
@@ -1343,7 +1343,7 @@ function pdfEquityPerformanceTable(document, y, series) {
     let cursor = x;
     columns.forEach((column, index) => {
         const cellWidth = width * ratios[index];
-        document.fillColor('#effafb').font('Helvetica-Bold').fontSize(7.0).text(column, cursor + 4, y + 7, { width: cellWidth - 7, align: index ? 'right' : 'left', ellipsis: true });
+        document.fillColor('#effafb').font('Helvetica-Bold').fontSize(7.5).text(column, cursor + 4, y + 7, { width: cellWidth - 7, align: index ? 'right' : 'left', ellipsis: true });
         cursor += cellWidth;
     });
     series.forEach((item, rowIndex) => {
@@ -1371,7 +1371,7 @@ function pdfEquityScenarioTable(document, y, series) {
     let cursor = x;
     columns.forEach((column, index) => {
         const cellWidth = width * ratios[index];
-        document.fillColor('#effafb').font('Helvetica-Bold').fontSize(7.0).text(column, cursor + 4, y + 7, { width: cellWidth - 7, align: index ? 'right' : 'left', ellipsis: true });
+        document.fillColor('#effafb').font('Helvetica-Bold').fontSize(7.5).text(column, cursor + 4, y + 7, { width: cellWidth - 7, align: index ? 'right' : 'left', ellipsis: true });
         cursor += cellWidth;
     });
     series.forEach((item, index) => {
@@ -1411,8 +1411,8 @@ function pdfEquityConclusions(document, y, report) {
         const blockX = x + index * (columnWidth + gap);
         document.rect(blockX, y, columnWidth, height).fillAndStroke(index === 1 ? '#fff8f8' : '#F9FAFB', '#D1D5DB');
         document.rect(blockX, y, 3, height).fill(block.accent);
-        document.fillColor(block.accent).font('Helvetica-Bold').fontSize(5.5).text(block.heading, blockX + 10, y + 10, { width: columnWidth - 17, characterSpacing: .3, ellipsis: true });
-        document.fillColor('#4B5563').font('Helvetica').fontSize(6.25).text(block.text, blockX + 10, y + 24, { width: columnWidth - 18, height: 86, lineGap: 1.5, ellipsis: true });
+        document.fillColor(block.accent).font('Helvetica-Bold').fontSize(7.5).text(block.heading, blockX + 10, y + 10, { width: columnWidth - 17, characterSpacing: .3, ellipsis: true });
+        document.fillColor('#4B5563').font('Helvetica').fontSize(7.5).text(block.text, blockX + 10, y + 24, { width: columnWidth - 18, height: 86, lineGap: 1.5, ellipsis: true });
     });
     return height;
 }
@@ -1426,8 +1426,8 @@ function pdfEquityFooter(document, page, report) {
     document.strokeColor('#9CA3AF').lineWidth(.45).moveTo(x, y - 6).lineTo(x + width, y - 6).stroke();
     const personalization = pdfPersonalization(report);
     const owner = personalization.organization || personalization.recipientName || 'VALLNEWS';
-    document.fillColor('#6B7280').font('Helvetica').fontSize(5.35).text(`${personalization.confidentialityLabel.toUpperCase()} · ${owner} · Documento informativo; verifique fecha, unidad y fuente primaria.`, x, y, { width: width - 55, ellipsis: true });
-    document.fillColor('#4B5563').font('Helvetica-Bold').fontSize(5.4).text(`PÁGINA ${page}`, x + width - 48, y, { width: 48, align: 'right' });
+    document.fillColor('#6B7280').font('Helvetica').fontSize(7.5).text(`${personalization.confidentialityLabel.toUpperCase()} · ${owner} · Documento informativo; verifique fecha, unidad y fuente primaria.`, x, y, { width: width - 55, ellipsis: true });
+    document.fillColor('#4B5563').font('Helvetica-Bold').fontSize(7.5).text(`PÁGINA ${page}`, x + width - 48, y, { width: 48, align: 'right' });
 }
 
 function makeEquityWeeklyPdf(title, report) {
@@ -1447,15 +1447,15 @@ function makeEquityWeeklyPdf(title, report) {
         // interrumpir el flujo con cifras tabulares.
         let y = pdfEquityPageHeader(document, 'INFORME SEMANAL - BOLSAS GLOBALES', report.personalization?.customTitle || 'HISTORICOS POR REGION', report.generatedAt, report);
         pdfEquitySectionBar(document, y, 1, 'HISTORICOS DE CIERRE', 'Referencias seleccionadas de América, Europa y Asia'); y += 28;
-        document.fillColor('#4B5563').font('Helvetica').fontSize(6.75).text('Cada gráfica conserva cierres diarios reales. Se seleccionan dos referencias por región para dar una lectura visual comparable; las tablas completas se presentan después de todas las gráficas. Las escalas no se comparan entre gráficos.', x, y, { width, height: 27, lineGap: 1.5, ellipsis: true }); y += 35;
+        document.fillColor('#4B5563').font('Helvetica').fontSize(7.5).text('Cada gráfica conserva cierres diarios reales. Se seleccionan dos referencias por región para dar una lectura visual comparable; las tablas completas se presentan después de todas las gráficas. Las escalas no se comparan entre gráficos.', x, y, { width, height: 27, lineGap: 1.5, ellipsis: true }); y += 35;
         charts.forEach((item, index) => {
             const column = index % 2; const row = Math.floor(index / 2);
             pdfEquityMiniChart(document, item, null, x + column * (cardWidth + cardGap), y + row * (chartHeight + 8), cardWidth, chartHeight, `${equityRegion(item).toUpperCase()} · ${item.label}`);
         });
         y += Math.ceil(charts.length / 2) * (chartHeight + 8) + 2;
         document.rect(x, y, width, 48).fillAndStroke('#F3F4F6', '#D1D5DB');
-        document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(5.9).text('LECTURA DE LOS HISTORICOS', x + 10, y + 9, { characterSpacing: .4 });
-        document.fillColor('#4B5563').font('Helvetica').fontSize(6.35).text('Una dirección parecida entre regiones puede ser una coincidencia de cierre y no evidencia de causalidad. Confirma horarios, moneda y hechos de cada mercado antes de extrapolar el movimiento a una exposición propia.', x + 10, y + 20, { width: width - 20, height: 19, lineGap: 1.4, ellipsis: true });
+        document.fillColor('#1F2937').font('Helvetica-Bold').fontSize(7.5).text('LECTURA DE LOS HISTORICOS', x + 10, y + 9, { characterSpacing: .4 });
+        document.fillColor('#4B5563').font('Helvetica').fontSize(7.5).text('Una dirección parecida entre regiones puede ser una coincidencia de cierre y no evidencia de causalidad. Confirma horarios, moneda y hechos de cada mercado antes de extrapolar el movimiento a una exposición propia.', x + 10, y + 20, { width: width - 20, height: 19, lineGap: 1.4, ellipsis: true });
         pdfEquityFooter(document, 1, report);
 
         document.addPage({ size: 'LEGAL', margin: 34 });

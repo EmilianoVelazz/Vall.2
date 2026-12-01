@@ -303,6 +303,7 @@ if (require.main === module && RUN_BACKGROUND_JOBS) {
     require('./lib/report-schedule').scheduleDailyReport(()=>mexicoReports.refresh(),'mexico-reports');
     require('./lib/report-schedule').scheduleDailyReport(()=>require('./ml/forecast-review-job').runForecastReview(),'orion-forecast-review');
     require('./lib/report-schedule').scheduleDailyReport(()=>require('./ml/protein-ml-closed-loop').runProteinClosedLoopCycle({retrain:true}),'marranas-ml-closed-loop');
+    require('./ml/protein-ml-jobs').startProteinRetrainJobWorker();
     setInterval(()=>require('./ml/protein-nlp-events').fetchAndClassifyProteinNlpEvents().catch(()=>{}), 6 * 60 * 60 * 1000).unref?.();
     const { initSNIIMWarmer } = require('./lib/sniim-service');
     initSNIIMWarmer();

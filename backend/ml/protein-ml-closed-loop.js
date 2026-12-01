@@ -88,47 +88,101 @@ async function evaluateDueProteinPredictions({ supabase = getDokployClient(), no
     let evaluated = 0;
     let skipped = 0;
 
+    // Agrupar pronósticos vencidos por (symbol, interval_code) para evitar N+1 consultas.
+    const groups = new Map();
     for (const pred of due) {
-        const maxDate = new Date(Date.parse(pred.target_at + 'T00:00:00Z') + maxLagDaysForInterval(pred.interval_code) * DAY_MS)
-            .toISOString()
-            .slice(0, 10);
+        const key = `${pred.symbol || ''}\0${pred.interval_code || ''}`;
+        if (!groups.has(key)) groups.set(key, { symbol: pred.symbol, intervalCode: pred.interval_code, items: [] });
+        groups.get(key).items.push(pred);
+    }
 
-        const { data: obsRow, error: obsErr } = await supabase
-            .from('forecast_observations')
-            .select('value, observed_at')
-            .eq('symbol', pred.symbol)
-            .eq('interval_code', pred.interval_code)
-            .gte('observed_at', pred.target_at)
-            .lte('observed_at', maxDate)
-            .lte('observed_at', todayIso)
-            .order('observed_at', { ascending: true })
-            .limit(1)
-            .maybeSingle();
-
-        if (obsErr || !obsRow || !Number.isFinite(Number(obsRow.value)) || Number(obsRow.value) <= 0) {
-            skipped += 1;
+    const recordsToUpsert = [];
+    for (const group of groups.values()) {
+        const lagMs = maxLagDaysForInterval(group.intervalCode) * DAY_MS;
+        let minTargetAt = null;
+        let maxEndDate = null;
+        for (const pred of group.items) {
+            if (!pred.target_at) continue;
+            if (!minTargetAt || pred.target_at < minTargetAt) minTargetAt = pred.target_at;
+            const endIso = new Date(Date.parse(pred.target_at + 'T00:00:00Z') + lagMs).toISOString().slice(0, 10);
+            const cappedEnd = endIso <= todayIso ? endIso : todayIso;
+            if (!maxEndDate || cappedEnd > maxEndDate) maxEndDate = cappedEnd;
+        }
+        if (!minTargetAt || !maxEndDate) {
+            skipped += group.items.length;
             continue;
         }
 
-        const actual = Number(obsRow.value);
-        const predicted = Number(pred.predicted_value);
-        if(!Number.isFinite(predicted)||predicted<=0){skipped++;continue;}
-        const absErr = Math.abs(actual - predicted);
-        const pctErr = actual > 0 ? (absErr / actual) * 100 : null;
-        const lower=pred.lower_bound==null?null:Number(pred.lower_bound),upper=pred.upper_bound==null?null:Number(pred.upper_bound);
-        const covered = Number.isFinite(lower)&&Number.isFinite(upper)&&lower<=upper ? actual>=lower&&actual<=upper : null;
+        const obsQuery = supabase
+            .from('forecast_observations')
+            .select('value, observed_at')
+            .eq('symbol', group.symbol)
+            .eq('interval_code', group.intervalCode)
+            .gte('observed_at', minTargetAt)
+            .lte('observed_at', maxEndDate)
+            .lte('observed_at', todayIso)
+            .order('observed_at', { ascending: true })
+            .limit(2000);
+        let obsRes = await obsQuery;
+        if (obsRes && !Array.isArray(obsRes.data) && !obsRes.error && typeof obsRes.maybeSingle === 'function') {
+            const single = await obsRes.maybeSingle();
+            obsRes = { data: single?.data ? [single.data] : [], error: single?.error || null };
+        }
+        if (obsRes?.error) {
+            skipped += group.items.length;
+            continue;
+        }
+        const observations = (Array.isArray(obsRes?.data) ? obsRes.data : [])
+            .filter(o => o && typeof o.observed_at === 'string' && Number.isFinite(Number(o.value)) && Number(o.value) > 0);
 
-        const { error: insErr } = await supabase.from('forecast_evaluations').upsert({
-            prediction_id: pred.id,
-            actual_value: actual,
-            absolute_error: Number(absErr.toFixed(6)),
-            percentage_error: pctErr != null ? Number(pctErr.toFixed(4)) : null,
-            interval_covered: covered,
-            evaluated_observation_at: obsRow.observed_at,
-        }, { onConflict: 'prediction_id', ignoreDuplicates: true });
+        for (const pred of group.items) {
+            if (!pred.target_at) { skipped += 1; continue; }
+            const endIso = new Date(Date.parse(pred.target_at + 'T00:00:00Z') + lagMs).toISOString().slice(0, 10);
+            const cappedEnd = endIso <= todayIso ? endIso : todayIso;
+            const obsRow = observations.find(o => o.observed_at >= pred.target_at && o.observed_at <= cappedEnd);
+            if (!obsRow) {
+                skipped += 1;
+                continue;
+            }
 
+            const actual = Number(obsRow.value);
+            const predicted = Number(pred.predicted_value);
+            if (!Number.isFinite(predicted) || predicted <= 0) { skipped += 1; continue; }
+            const absErr = Math.abs(actual - predicted);
+            const pctErr = actual > 0 ? (absErr / actual) * 100 : null;
+            const lower = pred.lower_bound == null ? null : Number(pred.lower_bound);
+            const upper = pred.upper_bound == null ? null : Number(pred.upper_bound);
+            const covered = Number.isFinite(lower) && Number.isFinite(upper) && lower <= upper ? actual >= lower && actual <= upper : null;
+
+            recordsToUpsert.push({
+                prediction_id: pred.id,
+                actual_value: actual,
+                absolute_error: Number(absErr.toFixed(6)),
+                percentage_error: pctErr != null ? Number(pctErr.toFixed(4)) : null,
+                interval_covered: covered,
+                evaluated_observation_at: obsRow.observed_at,
+            });
+        }
+    }
+
+    if (recordsToUpsert.length === 1) {
+        const { error: insErr } = await supabase.from('forecast_evaluations').upsert(recordsToUpsert[0], { onConflict: 'prediction_id', ignoreDuplicates: true });
         if (!insErr) evaluated += 1;
         else skipped += 1;
+    } else {
+        for (let i = 0; i < recordsToUpsert.length; i += 100) {
+            const batch = recordsToUpsert.slice(i, i + 100);
+            const { error: batchErr } = await supabase.from('forecast_evaluations').upsert(batch, { onConflict: 'prediction_id', ignoreDuplicates: true });
+            if (!batchErr) {
+                evaluated += batch.length;
+            } else {
+                for (const rec of batch) {
+                    const { error: singleErr } = await supabase.from('forecast_evaluations').upsert(rec, { onConflict: 'prediction_id', ignoreDuplicates: true });
+                    if (!singleErr) evaluated += 1;
+                    else skipped += 1;
+                }
+            }
+        }
     }
 
     return {

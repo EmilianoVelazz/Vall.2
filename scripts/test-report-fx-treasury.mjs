@@ -57,4 +57,11 @@ for(const input of [report,{...report,analysisPeriod:'weekly'},stale]){
  assert(!text.includes('USD/EUR'));assert(!text.includes('USD/GBP'));await task.destroy();
 }
 assert.equal(JSON.stringify(report),before);
+// A denser published cut must continue on readable pages, retaining every block.
+const dense=structuredClone(model);dense.fxExecutive.bullets=Array.from({length:12},(_,i)=>({heading:`FX_CHECK_${i}`,body:'Información de tesorería de prueba para revisar flujos, fechas y referencias. '.repeat(8)}));
+const {makeFxExecutivePdf}=require('../backend/lib/report-fx-executive-pdf'),chartGeometry=await import('../shared/report-chart-geometry.mjs');
+const denseBytes=await makeFxExecutivePdf('Prueba de continuidad',report,{PDFDocument:require('pdfkit'),weekly:dense,pdfPageHeader:()=>{},pdfExecutiveFooter:()=>{},pdfPersonalization:()=>null,chartGeometry});
+const denseTask=getDocument({data:new Uint8Array(denseBytes),useSystemFonts:true,isEvalSupported:false}),densePdf=await denseTask.promise;assert(densePdf.numPages>3);
+let denseText='';for(let page=1;page<=densePdf.numPages;page++){const items=(await(await densePdf.getPage(page)).getTextContent()).items;denseText+=items.map(item=>item.str).join(' ');assert(items.every(item=>item.transform[5]>55),'No content crosses the footer margin');}
+for(let i=0;i<12;i++)assert(denseText.includes(`FX_CHECK_${i}`));assert(denseText.includes('USD/ZAR'));assert(denseText.includes('USD/CHF'));await denseTask.destroy();
 console.log('Tesorería FX: convenciones e inversión exactas, horizontes completos, 29 monedas, nueve paneles y ventanas regionales, RUB/VES separados, forwards teóricos, volatilidad realizada, tasas viejas/futuras, guardado íntegro y PDF diario/semanal de tres páginas.');

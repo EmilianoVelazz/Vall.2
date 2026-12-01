@@ -6,6 +6,11 @@ const {createScheduledReportDelivery}=require('../backend/services/report-schedu
 const {latestReportCutAt,latestMarketReportCutAt}=require('../backend/lib/report-schedule');
 const collections=require('../shared/report-collections.json');
 async function main(){
+ const {failureDiagnostic}=require('../backend/services/report-scheduled-bundles');
+ const privateError=Error('secret@example.invalid private report text');privateError.code='unsafe secret@example.invalid';
+ const diagnostic=failureDiagnostic(privateError,'render_and_deliver');
+ assert.equal(diagnostic.stage,'render_and_deliver');assert(diagnostic.locations.length>0);
+ assert(!JSON.stringify(diagnostic).includes('secret'));assert(!JSON.stringify(diagnostic).includes('private report'));
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'vall-bundle-schedules-'));const results=[];let now;
  const owner='owner@example.invalid',recipient='recipient@example.invalid';
  const input=(area,key,extra={})=>({ownerEmail:owner,recipientEmail:recipient,area,reportKey:key,delivery:{frequency:'daily',time:'09:00'},...extra});

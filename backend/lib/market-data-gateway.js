@@ -11,36 +11,38 @@ const MAX_TOTAL_CACHE_BYTES = 32 * 1024 * 1024;
 const HTML_ALLOWED_PROVIDERS = new Set(['sniim']);
 
 const PROVIDER_RULES = [
-    { id: 'yahoo_finance', test: host => /finance\.yahoo\.com$/i.test(host), ttlMs: url => (/interval=1(?:wk|mo)/i.test(url) ? 5 * 60_000 : 90_000) },
-    { id: 'fred', test: host => /stlouisfed\.org$/i.test(host), ttlMs: () => 10 * 60_000 },
-    { id: 'banxico', test: host => /banxico\.org\.mx$/i.test(host), ttlMs: () => 10 * 60_000 },
-    { id: 'world_bank', test: host => /worldbank\.org$/i.test(host), ttlMs: () => 15 * 60_000 },
-    { id: 'eu_dg_agri', test: host => /agridata\.ec\.europa\.eu$/i.test(host), ttlMs: () => 15 * 60_000 },
-    { id: 'sniim', test: host => /economia-sniim\.gob\.mx$/i.test(host), ttlMs: () => 10 * 60_000 },
+    { id: 'yahoo_finance', test: host => /(?:^|\.)finance\.yahoo\.com$/i.test(host), ttlMs: url => (/interval=1(?:wk|mo)/i.test(url) ? 5 * 60_000 : 90_000) },
+    { id: 'fred', test: host => /(?:^|\.)stlouisfed\.org$/i.test(host), ttlMs: () => 10 * 60_000 },
+    { id: 'banxico', test: host => /(?:^|\.)banxico\.org\.mx$/i.test(host), ttlMs: () => 10 * 60_000 },
+    { id: 'world_bank', test: host => /(?:^|\.)worldbank\.org$/i.test(host), ttlMs: () => 15 * 60_000 },
+    { id: 'eu_dg_agri', test: host => /(?:^|\.)agridata\.ec\.europa\.eu$/i.test(host), ttlMs: () => 15 * 60_000 },
+    { id: 'sniim', test: host => /(?:^|\.)economia-sniim\.gob\.mx$/i.test(host), ttlMs: () => 10 * 60_000 },
 ];
 
 const cache = new Map();
 const inFlight = new Map();
 let cachedBytes = 0;
 
-function readAcceptHeader(headers) {
+function readHeaderValue(headers, targetName) {
     if (!headers || typeof headers !== 'object') return '';
-    if (typeof headers.get === 'function') return String(headers.get('accept') || '').trim().toLowerCase().slice(0, 120);
+    if (typeof headers.get === 'function') return String(headers.get(targetName) || '').trim().toLowerCase();
     for (const [k, v] of Object.entries(headers)) {
-        if (k.toLowerCase() === 'accept') return String(v || '').trim().toLowerCase().slice(0, 120);
+        if (k.toLowerCase() === targetName) return String(Array.isArray(v) ? v[0] : (v || '')).trim().toLowerCase();
     }
     return '';
+}
+
+function readAcceptHeader(headers) {
+    return readHeaderValue(headers, 'accept').slice(0, 120);
 }
 
 function isCacheablePayload(providerId, raw, headers) {
     if (typeof raw !== 'string' || !raw.trim()) return false;
     if (!HTML_ALLOWED_PROVIDERS.has(providerId)) {
-        const contentType = headers && typeof headers.get === 'function'
-            ? String(headers.get('content-type') || '').toLowerCase()
-            : '';
+        const contentType = readHeaderValue(headers, 'content-type');
         if (contentType.includes('text/html')) return false;
-        const head = raw.slice(0, 64).trimStart().toLowerCase();
-        if (head.startsWith('<!doctype html') || head.startsWith('<html')) return false;
+        const head = raw.replace(/^\uFEFF/, '').slice(0, 256).trimStart().toLowerCase();
+        if (head.startsWith('<!doctype html') || head.startsWith('<html') || head.includes('<html')) return false;
     }
     return true;
 }
@@ -148,7 +150,7 @@ async function withMarketDataGateway(url, options = {}, fetcher) {
         stats.coalescedInFlight++;
         pStat.coalesced++;
         const sharedEntry = await inFlight.get(cacheKey);
-        return buildResponseEnvelope(sharedEntry);
+        return { ...buildResponseEnvelope(sharedEntry), fromGatewayCache: Boolean(sharedEntry?.ok) };
     }
 
     stats.cacheMisses++;

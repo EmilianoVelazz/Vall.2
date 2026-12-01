@@ -7,6 +7,7 @@ import {isReportLibrary} from '../lib/reportDataValidation.js';
 import {fetchAnnualReports,REPORT_LIBRARY,reportAnnex} from '../lib/reportLibrary.js';
 import ReportAnnexTable from './ReportAnnexTable.jsx';
 import ReportDownloadMenu from './ReportDownloadMenu.jsx';
+import ReportLoadingState from './ReportLoadingState.jsx';
 import {useReportExport} from '../lib/useReportExport.js';
 import {foldTableText} from '../lib/reportTableView.js';
 import COLLECTIONS from '../../../shared/report-collections.json';
@@ -35,7 +36,7 @@ export default function ReportAnnexes({initialReport,onAnnual,accountEmail}) {
     <header className="reports-section-heading"><div><span className="informes-kicker">{t('Respaldo de la información')}</span><h2>{t('Anexos')}</h2><p>{t('Consulta las fuentes, las tablas completas y cómo se calcularon los resultados de cada informe diario o anual.')}</p></div></header>
     {pinned && active && <div className="reports-message"><p>{t("Anexos de la edición seleccionada")}: {active.generatedAt?.slice(0,10)}</p>{scope==='daily' && <button type="button" onClick={()=>{setPinned(false);setReports([]);setRetry(value=>value+1);}}>{t('Consultar último corte')}</button>}</div>}
     <div className="reports-annex-filters"><label>{t('Edición')}<select aria-label={t('Edición')} value={scope} onChange={event=>chooseScope(event.target.value)}><option value="daily">{t('Diario actual')}</option>{REPORT_LIBRARY.years.map(year=><option value={year} key={year}>{t("Anual")} {year}</option>)}</select></label><label>{t('Familia')}<select aria-label={t('Familia')} value={area} onChange={event=>{setPinned(false);setArea(event.target.value);setReports([]);}}>{Object.entries(REPORT_LIBRARY.reports).map(([id])=><option value={id} key={id}>{t(COLLECTIONS[id].label)}</option>)}</select></label><label>{t('Informe')}<select aria-label={t('Informe')} value={key} disabled={loading || !reports.length} onChange={event=>{setPinned(false);setKey(event.target.value);}}>{reports.map(report=><option value={report.key} key={report.key}>{report.key===active?.key && localized.report ? localized.report.title : t(report.title)}</option>)}</select></label></div>
-    {(loading || localized.pending) && <p className="reports-message" role="status">{t('Cargando respaldo del informe…')}</p>}
+    {(loading || localized.pending) && <ReportLoadingState variant="document" message={t('Cargando respaldo del informe…')} />}
     {exported.error && <p className="reports-message" role="alert">{exported.error}</p>}
     {(error || localized.error) && <div className="reports-message" role="alert"><p>{t("No se pudo cargar el respaldo del informe.")}</p><button type="button" onClick={()=>{setRetry(value=>value+1);localized.retry();}}>{t('Volver a intentar')}</button></div>}
     {!loading && !localized.pending && annex && <><header className="reports-annex-title"><div><h3>{annex.title}</h3><p>{annex.coverage}</p></div><div className="reports-document-actions"><ReportDownloadMenu key={active.key+active.generatedAt} t={t} busy={exported.busy} disabled={!accountEmail || localized.pending || Boolean(localized.error)} onDownload={exported.download} />{active.periodType==='annual' && <button type="button" onClick={()=>onAnnual(active.reportYear)}>{t('Ir a la librería anual')}</button>}</div></header>

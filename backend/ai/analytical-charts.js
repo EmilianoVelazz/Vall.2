@@ -337,11 +337,23 @@ function buildMarranasChart({ message = '' } = {}) {
             }
         }
 
-        const codes=[...new Set(scoped.flatMap(item=>(item.horizons || []).map(h=>h.code)))];
-        const common=scope.horizonCode || codes.sort((a,b)=>new Set(scoped.filter(item=>item.horizons.some(h=>h.code===b)).map(item=>item.species)).size-new Set(scoped.filter(item=>item.horizons.some(h=>h.code===a)).map(item=>item.species)).size)[0];
-        const comparable=scoped.map(item=>({...item,forecast:item.horizons.find(h=>h.code===common)})).filter(item=>item.forecast);
+        const codes = [...new Set(scoped.flatMap(item => (item.horizons || []).map(h => h.code)))];
+        const common = scope.horizonCode || codes.sort((a, b) =>
+            new Set(scoped.filter(item => (item.horizons || []).some(h => h.code === b)).map(item => item.species)).size
+            - new Set(scoped.filter(item => (item.horizons || []).some(h => h.code === a)).map(item => item.species)).size
+        )[0];
+        const comparable = scoped
+            .map(item => ({ ...item, forecast: (item.horizons || []).find(h => h.code === common) }))
+            .filter(item => item.forecast);
         const rows = order
-            .map(([id, label]) => {const items=comparable.filter(item=>item.species===id),up=items.length?items.reduce((sum,item)=>sum+item.forecast.probUpPct,0)/items.length:null;return {id,label,sum:items.length?{avgProbUpPct:up,avgProbDownPct:100-up}:null};})
+            .map(([id, label]) => {
+                const items = comparable.filter(item => item.species === id);
+                if (!items.length) return { id, label, sum: null };
+                const avgUp = Number((items.reduce((sum, item) => sum + item.forecast.probUpPct, 0) / items.length).toFixed(1));
+                const avgDown = Number((100 - avgUp).toFixed(1));
+                const consensusDirection = avgUp >= 58 ? 'ALZA' : avgUp <= 42 ? 'BAJA' : 'LATERAL';
+                return { id, label, sum: { avgProbUpPct: avgUp, avgProbDownPct: avgDown, consensusDirection } };
+            })
             .filter(r => r.sum && Number.isFinite(r.sum.avgProbUpPct));
         if (rows.length < 2) return null;
         return {

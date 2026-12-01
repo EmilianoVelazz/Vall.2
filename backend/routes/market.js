@@ -15,7 +15,7 @@ const {
     usdaNassLivestockSnapshot, eurostatPigmeatSnapshot, ibgeSlaughterSnapshot, statcanHogProductionSnapshot,
     usdaAmsProteinSnapshot, faoFpmaMexicoFeedSnapshot,
 } = require('../ai/protein-training-sources');
-const { verifyToken, sessionClaims } = require('./auth');
+const { verifyToken, isVerifiedAdmin } = require('./auth');
 const { hasBearerSecret } = require('../lib/request-security');
 const executiveReportStore = require('../services/market-report-store');
 const { executiveReportAgent } = require('../ai/executive-report-agent');
@@ -287,8 +287,14 @@ async function serveMarranasNlpEvents(req, res) {
     try {
         const { loadCachedNlpEvents, fetchAndClassifyProteinNlpEvents } = require('../ml/protein-nlp-events');
         let snapshot = loadCachedNlpEvents();
+        const wantsRefresh = req.query.refresh === '1';
+        if (wantsRefresh) {
+            if (!hasBearerSecret(req, process.env.CRON_SECRET) && !await isVerifiedAdmin(req)) {
+                return res.status(401).json({ available: false, error: 'No autorizado para forzar la actualización del radar NLP.' });
+            }
+        }
         const ageMs = snapshot?.generatedAt ? (Date.now() - Date.parse(snapshot.generatedAt)) : Infinity;
-        if (!snapshot || (req.query.refresh === '1' && ageMs > 15 * 60 * 1000) || ageMs > 6 * 60 * 60 * 1000) {
+        if (!snapshot || (wantsRefresh && ageMs > 15 * 60 * 1000) || ageMs > 6 * 60 * 60 * 1000) {
             snapshot = await fetchAndClassifyProteinNlpEvents().catch(() => snapshot);
         }
         if (!snapshot) {
@@ -326,8 +332,7 @@ async function serveMarranasAudit(req, res) {
         const { loadCachedClosedLoopAudit, buildClosedLoopAuditAndFeedback } = require('../ml/protein-ml-closed-loop');
         const refresh = req.query.refresh === '1';
         if (refresh) {
-            const isAdmin = (() => { try { return sessionClaims(req)?.role === 'admin'; } catch { return false; } })();
-            if (!hasBearerSecret(req, process.env.CRON_SECRET) && !isAdmin) {
+            if (!hasBearerSecret(req, process.env.CRON_SECRET) && !await isVerifiedAdmin(req)) {
                 return res.status(401).json({ available: false, error: 'No autorizado para forzar la actualización de la auditoría.' });
             }
         }
@@ -1440,7 +1445,7 @@ function initCommodityWarmer(mode = false) {
             await new Promise(r => setTimeout(r, 5000));
             await _runCommodityWarmer('warmup');
         })();
-        setInterval(() => _runCommodityWarmer('periodic'), AV_COM_TTL);
+        setInterval(() => _runCommodityWarmer('periodic'), AV_COM_TTL).unref?.();
     } else if (isServerless) {
         // Serverless (Vercel): fetch en paralelo (una sola ráfaga al iniciar)
         setImmediate(() => {

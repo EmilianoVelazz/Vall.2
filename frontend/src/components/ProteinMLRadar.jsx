@@ -157,7 +157,7 @@ export default function ProteinMLRadar({ activeSpecies = 'all', onSelectSpecies 
           <h2>VALL-Proteínas · Pronóstico ML de proteínas animales</h2>
           <p>
             Modelo ML especializado de <b>VALL-Proteínas</b>, integrado en ORION y evaluado con <b>{(stats.totalObservationsIngested || 0).toLocaleString('es-MX')}</b> observaciones históricas
-            (México SNIIM 2 años, EE. UU. USDA AMS/Primarios/PPI/CME, Europa DG AGRI 6 años, Latinoamérica y FMI Global), cruzado con
+            (México SNIIM 3 años, EE. UU. USDA AMS/Primarios/PPI/CME, Europa DG AGRI 6 años, Latinoamérica y FMI Global), cruzado con
             <b> paridad de importación MXN/kg</b>, <b>radar NLP sanitario y comercial (H5N1 · PPA · Barrenador · Aranceles)</b>, <b>CFTC Commitments of Traders</b>, spreads Choice/Select y Belly/Carcass, sacrificio <b>IBGE Brasil</b>, ración balanceada, diésel, gas natural y divisas.
           </p>
         </div>
@@ -200,7 +200,7 @@ export default function ProteinMLRadar({ activeSpecies = 'all', onSelectSpecies 
       </p>
 
       <ForecastTrackRecord audit={data.closedLoopAudit} modelVersion={data.version} />
-      {String(data.version || '').includes('-v8.') && <p className="mp-ml-cell-sub">Cada objetivo publicado supera la referencia de último precio y la probabilidad neutral de 50/50 en validación histórica. La recalibración numérica sólo se aplica cuando los resultados anteriores demuestran ventaja; no se fuerza para cambiar una señal.</p>}
+      {(data.validationProtocol === 'purged_prequential_calibrated_v2' || String(data.version || '').includes('-v8.')) && <p className="mp-ml-cell-sub">Cada objetivo publicado supera la referencia de último precio y la probabilidad neutral de 50/50 en validación histórica. La recalibración numérica sólo se aplica cuando los resultados anteriores demuestran ventaja; no se fuerza para cambiar una señal.</p>}
       <div className="mp-ml-species-grid">
         {ESPECIES_ORDEN.map((sp) => {
           const item = bySpecies[sp.id];

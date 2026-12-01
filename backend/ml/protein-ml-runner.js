@@ -5,15 +5,18 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { fork } = require('node:child_process');
+const { Client } = require('pg');
 const { loadCachedProteinML } = require('./protein-ml-engine');
 const { CACHE_DIR } = require('../lib/config');
-const { databaseConfig, connectDatabase } = require('../lib/database-connection');
+const { databaseConfig, databaseTls } = require('../lib/database-connection');
 
 const TRAIN_SCRIPT = path.resolve(__dirname, '../../scripts/train-protein-ml.cjs');
 const LOCK_FILE = path.join(CACHE_DIR, '.protein-ml-train.lock');
 const STALE_LOCK_MS = 20 * 60 * 1000;
 const HEARTBEAT_INTERVAL_MS = 30 * 1000;
 const HEARTBEAT_STALE_MS = 3 * 60 * 1000;
+const CORRUPT_LOCK_GRACE_MS = 10 * 1000;
+const KILL_GRACE_MS = 8 * 1000;
 // Clave determinista de 2 enteros de 32 bits ('VALL', 'PROT') para pg_try_advisory_lock
 const ADVISORY_LOCK_KEY = Object.freeze([0x56414c4c, 0x50524f54]);
 const HOST_ID = os.hostname();
@@ -30,9 +33,22 @@ function isPidAlive(pid) {
     }
 }
 
+function isTransactionPoolerConfig(cfg) {
+    if (!cfg) return false;
+    if (Number(cfg.port) === 6543) return true;
+    if (cfg.connectionString) {
+        try {
+            const parsed = new URL(cfg.connectionString);
+            if (Number(parsed.port) === 6543) return true;
+            if (/pooler\.supabase\.com$/i.test(parsed.hostname) && parsed.port !== '5432') return true;
+        } catch { /* ignore */ }
+    }
+    return false;
+}
+
 function readLock(nowMs = Date.now(), hostId = HOST_ID) {
+    if (!fs.existsSync(LOCK_FILE)) return null;
     try {
-        if (!fs.existsSync(LOCK_FILE)) return null;
         const parsed = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
         const startedAtMs = Number(parsed?.startedAtMs || 0);
         const heartbeatAtMs = Number(parsed?.heartbeatAtMs || startedAtMs || 0);
@@ -47,6 +63,14 @@ function readLock(nowMs = Date.now(), hostId = HOST_ID) {
         }
         return parsed;
     } catch {
+        // Si el lockfile quedó truncado o vacío por un corte abrupto y ya superó
+        // el margen de creación, purgarlo para no dejar el runner bloqueado.
+        try {
+            const stat = fs.statSync(LOCK_FILE);
+            if (nowMs - stat.mtimeMs > CORRUPT_LOCK_GRACE_MS) {
+                fs.unlinkSync(LOCK_FILE);
+            }
+        } catch { /* ignore */ }
         return null;
     }
 }
@@ -67,9 +91,7 @@ function acquireFileLock(owner = 'runner') {
         startedAt: new Date(nowMs).toISOString(),
     };
     try {
-        const fd = fs.openSync(LOCK_FILE, 'wx');
-        fs.writeFileSync(fd, JSON.stringify(payload));
-        fs.closeSync(fd);
+        fs.writeFileSync(LOCK_FILE, JSON.stringify(payload), { flag: 'wx' });
         return payload;
     } catch (err) {
         if (err?.code === 'EEXIST') return null;
@@ -79,15 +101,22 @@ function acquireFileLock(owner = 'runner') {
 
 function refreshFileLockHeartbeat(lockPayload) {
     if (!lockPayload?.token) return;
+    let tmp = null;
     try {
         if (!fs.existsSync(LOCK_FILE)) return;
         const current = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
         if (current?.token !== lockPayload.token) return;
         const updated = { ...current, heartbeatAtMs: Date.now() };
-        const tmp = `${LOCK_FILE}.${process.pid}.${Date.now()}.tmp`;
+        tmp = `${LOCK_FILE}.${process.pid}.${crypto.randomUUID()}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(updated));
         fs.renameSync(tmp, LOCK_FILE);
+        tmp = null;
     } catch { /* no bloquear entrenamiento por fallo de heartbeat */ }
+    finally {
+        if (tmp) {
+            try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+        }
+    }
 }
 
 function releaseFileLock(token = null) {
@@ -103,33 +132,47 @@ function releaseFileLock(token = null) {
 
 async function acquireAdvisoryLock() {
     if (process.env.PROTEIN_ML_LOCAL_ONLY === 'true' || process.env.NODE_ENV === 'test') {
-        return { mode: 'skipped', db: null };
+        return { mode: 'skipped', client: null };
     }
-    if (!databaseConfig()) return { mode: 'skipped', db: null };
-    let db = null;
+    const cfg = databaseConfig();
+    if (!cfg || isTransactionPoolerConfig(cfg)) {
+        // Los advisory locks de sesión no son seguros sobre PgBouncer en modo
+        // transacción (:6543); en ese caso coordina el lockfile con heartbeat.
+        return { mode: 'skipped', client: null };
+    }
+    const client = new Client({
+        ...cfg,
+        ssl: databaseTls(),
+        connectionTimeoutMillis: 4000,
+        query_timeout: 10000,
+        statement_timeout: 10000,
+    });
+    // Evitar uncaught 'error' si la conexión dedicada se corta durante un entrenamiento largo.
+    client.on('error', err => {
+        console.warn('[VALL-Proteínas Runner] Conexión de advisory lock interrumpida:', err.message);
+    });
     try {
-        db = await connectDatabase();
-        if (!db) return { mode: 'skipped', db: null };
-        const res = await db.query('SELECT pg_try_advisory_lock($1, $2) AS acquired', [ADVISORY_LOCK_KEY[0], ADVISORY_LOCK_KEY[1]]);
+        await client.connect();
+        const res = await client.query('SELECT pg_try_advisory_lock($1, $2) AS acquired', [ADVISORY_LOCK_KEY[0], ADVISORY_LOCK_KEY[1]]);
         const acquired = Boolean(res?.rows?.[0]?.acquired);
         if (!acquired) {
-            await db.end().catch(() => {});
-            return { mode: 'busy', db: null };
+            await client.end().catch(() => {});
+            return { mode: 'busy', client: null };
         }
-        return { mode: 'acquired', db };
+        return { mode: 'acquired', client };
     } catch (err) {
-        await db?.end?.().catch(() => {});
+        await client.end().catch(() => {});
         console.warn('[VALL-Proteínas Runner] Advisory lock de PostgreSQL no disponible; se usa lockfile con heartbeat:', err.message);
-        return { mode: 'fallback', db: null };
+        return { mode: 'fallback', client: null };
     }
 }
 
 async function releaseAdvisoryLock(handle) {
-    if (!handle?.db) return;
+    if (!handle?.client) return;
     try {
-        await handle.db.query('SELECT pg_advisory_unlock($1, $2)', [ADVISORY_LOCK_KEY[0], ADVISORY_LOCK_KEY[1]]);
-    } catch { /* ignore */ }
-    await handle.db.end().catch(() => {});
+        await handle.client.query('SELECT pg_advisory_unlock($1, $2)', [ADVISORY_LOCK_KEY[0], ADVISORY_LOCK_KEY[1]]);
+    } catch { /* cerrar la conexión dedicada garantiza liberar el lock en el servidor */ }
+    await handle.client.end().catch(() => {});
 }
 
 function isProteinTrainingRunning() {
@@ -139,8 +182,9 @@ function isProteinTrainingRunning() {
 /**
  * Executes `scripts/train-protein-ml.cjs` in an isolated child process so
  * heavy synchronous ML training never blocks Express's main event loop.
- * Uses PostgreSQL session advisory locks + host-aware heartbeat lockfiles
- * so multi-container Dokploy deployments never run concurrent trainings.
+ * Uses a dedicated PostgreSQL session advisory lock (when not behind :6543
+ * transaction pooling) + host-aware heartbeat lockfile so multi-container
+ * Dokploy deployments never run concurrent trainings.
  */
 function runProteinTrainingIsolated({ seedOutOfTimeAudit = false, now = Date.now(), owner = 'closed-loop' } = {}) {
     if (activeRun) return activeRun;
@@ -165,15 +209,24 @@ function runProteinTrainingIsolated({ seedOutOfTimeAudit = false, now = Date.now
             const args = seedOutOfTimeAudit ? ['--seed-audit'] : [];
             const env = { ...process.env, PROTEIN_ML_NOW_MS: String(Number(now) || Date.now()) };
             const execArgv = process.execArgv.filter(arg => !arg.startsWith('--inspect'));
-            const child = fork(TRAIN_SCRIPT, args, {
-                cwd: path.resolve(__dirname, '../..'),
-                env,
-                execArgv,
-                stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-            });
+            let child;
+            try {
+                child = fork(TRAIN_SCRIPT, args, {
+                    cwd: path.resolve(__dirname, '../..'),
+                    env,
+                    execArgv,
+                    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+                });
+            } catch (forkErr) {
+                releaseFileLock(fileLock.token);
+                Promise.resolve(releaseAdvisoryLock(advisory)).finally(() => reject(forkErr));
+                return;
+            }
 
             let ipcSummary = null;
             let settled = false;
+            let timedOut = false;
+            let killTimer = null;
             const heartbeatTimer = setInterval(() => refreshFileLockHeartbeat(fileLock), HEARTBEAT_INTERVAL_MS);
             heartbeatTimer.unref?.();
 
@@ -181,17 +234,22 @@ function runProteinTrainingIsolated({ seedOutOfTimeAudit = false, now = Date.now
                 if (settled) return;
                 settled = true;
                 clearTimeout(timer);
+                if (killTimer) clearTimeout(killTimer);
                 clearInterval(heartbeatTimer);
                 releaseFileLock(fileLock.token);
                 Promise.resolve(releaseAdvisoryLock(advisory)).finally(() => {
-                    activeRun = null;
                     fn(val);
                 });
             };
 
             const timer = setTimeout(() => {
+                timedOut = true;
                 try { child.kill('SIGTERM'); } catch { /* ignore */ }
-                finish(reject, new Error('Tiempo límite excedido en el entrenamiento aislado de VALL-Proteínas (15 min).'));
+                killTimer = setTimeout(() => {
+                    try { child.kill('SIGKILL'); } catch { /* ignore */ }
+                    finish(reject, new Error('Tiempo límite excedido en el entrenamiento aislado de VALL-Proteínas (15 min).'));
+                }, KILL_GRACE_MS);
+                killTimer.unref?.();
             }, 15 * 60 * 1000);
             timer.unref?.();
 
@@ -200,6 +258,9 @@ function runProteinTrainingIsolated({ seedOutOfTimeAudit = false, now = Date.now
             });
             child.on('error', err => finish(reject, err));
             child.on('exit', (code, signal) => {
+                if (timedOut) {
+                    return finish(reject, new Error('Tiempo límite excedido en el entrenamiento aislado de VALL-Proteínas (15 min).'));
+                }
                 if (code !== 0) {
                     return finish(reject, new Error(`El proceso de entrenamiento VALL-Proteínas terminó con código ${code ?? signal}.`));
                 }
@@ -219,10 +280,11 @@ function runProteinTrainingIsolated({ seedOutOfTimeAudit = false, now = Date.now
         });
     })();
 
-    activeRun = promise.finally(() => {
-        if (activeRun === promise) activeRun = null;
+    const run = promise.finally(() => {
+        if (activeRun === run) activeRun = null;
     });
-    return activeRun;
+    activeRun = run;
+    return run;
 }
 
 module.exports = {

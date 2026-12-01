@@ -4,6 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
+const { createRequire } = require('node:module');
+const httpFile = path.resolve(__dirname, '../backend/lib/http.js');
+const httpRequire = createRequire(httpFile);
 
 function mockClient(mode) {
     const moduleMock = { exports: {} };
@@ -16,6 +19,7 @@ function mockClient(mode) {
             const response = new EventEmitter();
             response.complete = mode === 'success';
             response.statusCode = 200;
+            response.headers = { 'content-type': 'application/json' };
             receive(response);
             if (mode === 'oversized') { response.emit('data', 'x'.repeat(8 * 1024 * 1024 + 1)); return; }
             response.emit('data', '{"value":');
@@ -27,7 +31,7 @@ function mockClient(mode) {
     } };
     const file = path.resolve(__dirname, '../backend/lib/http.js');
     vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
-        require: name => name === 'https' ? https : name === './tls-trust' ? require('../backend/lib/tls-trust') : require(name), module: moduleMock,
+        require: name => name === 'https' ? https : httpRequire(name), module: moduleMock,
         process: { env: { _TLS_STRICT: '0' } }, URL, Buffer, AbortSignal, setTimeout, clearTimeout,
     }, { filename: file });
     return moduleMock.exports;
@@ -43,7 +47,7 @@ function mockClient(mode) {
     let active = 0, peak = 0;
     const mockModule = { exports: {} };
     vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../backend/lib/http.js'), 'utf8'), {
-        require: name => name === './tls-trust' ? require('../backend/lib/tls-trust') : require(name),
+        require: httpRequire,
         module: mockModule, URL, Buffer, AbortSignal, process: { env: {} }, Date, clearTimeout,
         setTimeout: (callback, ms) => setTimeout(callback, Math.min(ms, 1)),
         fetch: async (_url, options) => {

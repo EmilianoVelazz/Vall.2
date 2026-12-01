@@ -170,7 +170,10 @@ async function hydratedInput(body, user) {
     if (user?.sub) {
         let timer;
         try {
-            const profile = await Promise.race([profileStore.findById(user.sub), new Promise(resolve=>{ timer=setTimeout(()=>resolve(null),1500); })]);
+            const profile = await Promise.race([
+                profileStore.findById(user.sub).catch(() => null),
+                new Promise(resolve => { timer = setTimeout(() => resolve(null), 1500); }),
+            ]);
             if (profile) {
                 input._profile = profile;
                 input.businessProfile = profile.preferences?.businessProfile || null;

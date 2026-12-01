@@ -582,7 +582,7 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
         if ((/\bgrains?\b|soya|soja|oleaginosa|alimento/.test(folded)) && sym.includes('zs=f')) return true;
         if ((/\bgrains?\b|trigo|wheat/.test(folded)) && (sym.includes('zw=f') || sym.includes('wheat'))) return true;
         if ((/\bproteins?\b|cerdo|porcino|hog|prote[ií]na|mx_proteins|mercados|overview/.test(folded)) && sym.includes('he=f')) return true;
-        if ((/\bproteins?\b|res|bovino|cattle|ganado|mx_proteins/.test(folded)) && sym.includes('le=f')) return true;
+        if ((/\bproteins?\b|\bres\b|bovino|cattle|ganado|mx_proteins/.test(folded)) && sym.includes('le=f')) return true;
         if ((/\benergy|metals?\b|petr[oó]leo|wti|crudo|energ[ií]a|gas|cobre|aluminio|flete/.test(folded)) && (sym.includes('cl=f') || sym.includes('wti') || sym.includes('natgas') || sym.includes('copper'))) return true;
         if ((/\bequities\b|ipc|bolsa|bmv|mx_bolsa|acci[oó]n|emisora|finanzas/.test(folded)) && (sym.includes('mxx') || sym.includes('grumab'))) return true;
         return /\bloopus\b|\b(?:todos los|inventario de) (?:modelos|pron[oó]sticos)\b/.test(folded);
@@ -621,7 +621,7 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
 
     const lines = [
         '[DEMOSTRACIÓN CUANTITATIVA Y PREDICCIONES ML · PROYECTO LOOPUS]',
-        `Resumen del laboratorio predictivo (corte ${showcase.generatedAt.slice(0, 10)}): ${showcase.summary.eligibleModelsCount}/${showcase.summary.totalModelsEvaluated} horizontes tienen objetivo vigente y validación histórica aprobada. Estos resultados históricos no acreditan desempeño prospectivo.`,
+        `Resumen del laboratorio predictivo (corte ${String(showcase.generatedAt || '').slice(0, 10) || 'sin fecha'}): ${showcase.summary.eligibleModelsCount}/${showcase.summary.totalModelsEvaluated} horizontes tienen objetivo vigente y validación histórica aprobada. Estos resultados históricos no acreditan desempeño prospectivo.`,
     ];
     for (const asset of relevant) {
         const eligibleList = asset.horizons.filter(h => h.eligible);

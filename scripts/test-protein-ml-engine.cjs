@@ -33,7 +33,8 @@ assert.equal(abstentions.bySpecies.cerdo.series, artifact.forecasts.filter(item 
 for (const sp of Object.keys(SPECIES_META)) {
     const sum = artifact.summary.bySpecies[sp];
     assert.equal(sum?.seriesCount || 0, active.filter(item => item.species === sp).length);
-    if (sum) assert(['ALZA', 'BAJA', 'LATERAL'].includes(sum.consensusDirection));
+    if (sum && sum.seriesCount > 0) assert(['ALZA', 'BAJA', 'LATERAL'].includes(sum.consensusDirection));
+    else if (sum) assert.equal(sum.consensusDirection, 'SIN_DATOS');
 }
 for (const reg of Object.keys(REGION_META)) {
     const sum = artifact.summary.byRegion[reg];
@@ -164,7 +165,7 @@ const cDir = buildMarranasChart({ message: 'Pronóstico VALL-Proteínas para pro
 const cPar = buildMarranasChart({ message: 'Paridad de importación hacia México en MXN/kg' });
 const cNlp = buildMarranasChart({ message: 'Riesgo sanitario NLP por H5N1 y gusano barrenador' });
 const coveredSpecies = Object.values(artifact.summary.bySpecies).filter(sum => sum.seriesCount > 0).length;
-assert(coveredSpecies < 2 ? cDir === null : cDir && cDir.datasets.length === 2 && cDir.labels.length<=coveredSpecies && cDir.subtitle.includes('mismo horizonte'), 'Gráfica direccional compara solo cobertura validada de un mismo plazo');
+assert(coveredSpecies < 2 ? cDir === null : cDir && cDir.datasets.length === 2 && cDir.labels.length<=coveredSpecies && cDir.subtitle.includes('mismo horizonte') && !cDir.insight.includes('undefined'), 'Gráfica direccional compara solo cobertura validada de un mismo plazo sin valores undefined');
 assert.equal(buildMarranasChart({message:'Predice el huevo en Puebla para una semana'}),null,'La gráfica tampoco sustituye Puebla por Veracruz ni por otros productos');
 assert(cPar && cPar.unit === 'MXN/kg' && cPar.labels.length === 4, 'Gráfica de paridad MXN/kg MARRANAS válida');
 assert(cNlp && cNlp.labels.length === 4, 'Gráfica de riesgo NLP MARRANAS válida');

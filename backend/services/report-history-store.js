@@ -9,8 +9,9 @@ const collections=require('../../shared/report-collections.json');
 const MAX_EDITION_BYTES=7*1024*1024;
 const historyDateFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Mexico_City',year:'numeric',month:'2-digit',day:'2-digit'});
 function defaultMaxEditionsPerKey(){
-    if(process.env.VALL_REPORT_HISTORY_MAX_PER_KEY!==undefined){
-        const parsed=Math.trunc(Number(process.env.VALL_REPORT_HISTORY_MAX_PER_KEY));
+    const raw=String(process.env.VALL_REPORT_HISTORY_MAX_PER_KEY ?? '').trim();
+    if(raw!==''){
+        const parsed=Math.trunc(Number(raw));
         return Number.isFinite(parsed) && parsed>=0 ? parsed : 90;
     }
     return process.env.NODE_ENV==='test' ? 0 : 90;
@@ -74,8 +75,9 @@ function createReportHistoryStore({directory=process.env.VALL_REPORT_HISTORY_DIR
             if(tooOld || overCap)toRemove.push(item.id);
         }
         for(const id of toRemove){
-            await fs.unlink(path.join(root,id+'.json')).catch(()=>{});
+            // Eliminar primero el índice para evitar entradas fantasma (404) en lecturas concurrentes.
             await fs.unlink(path.join(root,'index',id+'.json')).catch(()=>{});
+            await fs.unlink(path.join(root,id+'.json')).catch(()=>{});
         }
         return {removed:toRemove.length,kept:all.length-toRemove.length};
     }

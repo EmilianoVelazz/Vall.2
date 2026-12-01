@@ -5,6 +5,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Header from '../components/Header.jsx';
 import Footer from '../components/Footer.jsx';
+import ReportLoadingState from '../components/ReportLoadingState.jsx';
 
 const ExecutiveReportsHub = lazy(() => import('../components/ExecutiveReportsHub.jsx'));
 const AnnualReportsLibrary = lazy(() => import('../components/AnnualReportsLibrary.jsx'));
@@ -73,7 +74,7 @@ export default function Informes() {
         </header>
 
         <nav className="reports-page-nav" aria-label={t('Secciones del centro de informes')}>{[['diarios','fa-file-lines','Informes diarios','Últimas sesiones de mercado'],['libreria','fa-book-open','Librería',t('Ediciones anuales')+' '+years[0]+'–'+years.at(-1)],['anexos','fa-paperclip','Anexos','Fuentes, tablas y metodología'],['historial','fa-clock-rotate-left','Historial diario','Ediciones por fecha y corte']].map(([id,icon,label,note])=><button key={id} type="button" aria-current={section===id ? 'page' : undefined} onClick={()=>selectSection(id)}><i className={'fas '+icon} aria-hidden="true" /><span><strong>{t(label)}</strong><small>{t(note)}</small></span></button>)}</nav>
-        <Suspense fallback={<div className="erh-loading" role="status"><i className="fas fa-spinner fa-spin" aria-hidden="true" />{t('Cargando sección de informes…')}</div>}>
+        <Suspense fallback={<ReportLoadingState variant="cards" className="erh-loading" message={t('Cargando sección de informes…')} />}>
           {visited.has('diarios') && <div style={{display:section==='diarios' ? undefined : 'none'}}><ExecutiveReportsHub visible={section==='diarios'} onAnnex={showAnnex} /></div>}
           {visited.has('libreria') && <div style={{display:section==='libreria' ? undefined : 'none'}}><AnnualReportsLibrary accountEmail={accountEmail} requestedYear={libraryYear} onAnnex={showAnnex} /></div>}
           {visited.has('anexos') && <div style={{display:section==='anexos' ? undefined : 'none'}}><ReportAnnexes accountEmail={accountEmail} initialReport={annexOwner===accountEmail ? annexReport : null} onAnnual={year=>{setLibraryYear({year,request:Date.now()});selectSection('libreria');}} /></div>}

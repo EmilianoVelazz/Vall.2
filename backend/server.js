@@ -25,7 +25,7 @@ const {createSiteSeo}=require('./lib/site-seo');
 
 
 // ── 4. Routers ────────────────────────────────────────────────────────────────
-const  { router: authRouter, sessionClaims }         = require('./routes/auth');
+const  { router: authRouter, sessionClaims, isVerifiedAdmin } = require('./routes/auth');
 const finanzasRouter                              = require('./routes/finanzas');
 const { router: marketRouter, initCommodityWarmer, startMarketExecutiveReportsScheduler, refreshMarketExecutiveReports } = require('./routes/market');
 const externalRouter                              = require('./routes/external');
@@ -42,8 +42,9 @@ app.disable('x-powered-by');
 // todos los visitantes compartirían el mismo límite. Indicar cuántos saltos
 // son de confianza; sin la variable no se confía en X-Forwarded-For.
 if (process.env.TRUST_PROXY) {
-    const saltos = Number(process.env.TRUST_PROXY);
-    app.set('trust proxy', Number.isInteger(saltos) ? saltos : process.env.TRUST_PROXY);
+    const rawProxy = String(process.env.TRUST_PROXY).trim();
+    const lowered = rawProxy.toLowerCase();
+    app.set('trust proxy', lowered === 'true' ? true : (lowered === 'false' || lowered === '0') ? false : (Number.isInteger(Number(rawProxy)) && Number(rawProxy) > 0 ? Number(rawProxy) : rawProxy));
 }
 app.use(securityHeaders);
 
@@ -198,13 +199,13 @@ if (SIRVE_SPA) {
 const { buildHealthPayload } = require('./lib/health-check');
 app.get('/api/health', async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    const remoteIp = req.ip || req.socket?.remoteAddress || '';
-    const isLoopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remoteIp);
-    const hasAdminSession = (() => { try { return sessionClaims(req)?.role === 'admin'; } catch { return false; } })();
+    // Usar el socket real (nunca req.ip / X-Forwarded-For) para evitar falsificación de loopback bajo TRUST_PROXY.
+    const socketIp = req.socket?.remoteAddress || '';
+    const isLoopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(socketIp);
     const privileged = process.env.NODE_ENV !== 'production'
         || isLoopback
         || hasBearerSecret(req, process.env.CRON_SECRET)
-        || hasAdminSession;
+        || await isVerifiedAdmin(req);
     const deep = privileged && (req.query.deep === '1' || req.query.deep === 'true');
     const strict = req.query.strict === '1' || req.query.strict === 'true';
     const payload = await buildHealthPayload({ deep });
@@ -334,7 +335,7 @@ if (require.main === module && RUN_BACKGROUND_JOBS) {
 
 // ── Inicio del servidor ───────────────────────────────────────────────────────
 if (require.main === module) {
-    if(process.env.PROTEIN_ML_LOCAL_ONLY==='true'&&process.env.VALL_REPORT_STORAGE_LOCAL_ONLY==='true')require('./ml/local-protein-observer').startLocalProteinObserver();
+    const localObserver = (RUN_BACKGROUND_JOBS || process.env.PROTEIN_ML_LOCAL_OBSERVER === 'true') && process.env.PROTEIN_ML_LOCAL_ONLY === 'true' && process.env.VALL_REPORT_STORAGE_LOCAL_ONLY === 'true' ? require('./ml/local-protein-observer').startLocalProteinObserver() : null;
     const server = app.listen(PORT, () => {
         // These public brand assets are identical for every report. Preparing
         // them once at startup keeps image decoding out of the first preview.
@@ -363,6 +364,7 @@ if (require.main === module) {
     const gracefulShutdown = signal => {
         if (shuttingDown) return;
         shuttingDown = true;
+        localObserver?.stop?.();
         console.log(`\n  [shutdown] Recibida señal ${signal}; cerrando conexiones activas...`);
         server.close(() => {
             console.log('  [shutdown] Servidor HTTP cerrado limpiamente.');

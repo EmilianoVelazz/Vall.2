@@ -5,6 +5,7 @@ import { withReportRequest } from '../lib/reportRequest.js';
 import {useReportText} from '../lib/reportLocale.jsx';
 import {readReportPosition,saveReportPosition} from '../lib/reportReadingMemory.js';
 import ReportControlIcon from './ReportControlIcon.jsx';
+import ReportLoadingState from './ReportLoadingState.jsx';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 const searchText=value=>String(value).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toLocaleLowerCase();
@@ -168,7 +169,7 @@ export default function PdfReportPreview({ url, title,accountEmail='',readingKey
       {matches.length>0 && <nav aria-label={t('Resultados de búsqueda en el PDF')}>{matches.map(number=><button key={number} type="button" aria-current={pageNumber===number ? 'page' : undefined} onClick={()=>setPageNumber(number)}>{t('Página')} {number}</button>)}</nav>}
     </div>}
     <div className="erh-pdf-viewport" ref={viewportRef} tabIndex={0} aria-label={t('Página del PDF; desplázate para revisar el documento')}>
-      {error ? <p className="erh-pdf-notice" role="alert">{error}</p> : rendering && <p className="erh-pdf-notice" role="status">{t('Preparando la página…')}</p>}
+      {error ? <p className="erh-pdf-notice" role="alert">{error}</p> : rendering && <ReportLoadingState variant="pdf" className="erh-pdf-notice" message={t('Preparando la página…')} />}
       <canvas ref={canvasRef} aria-label={`${t('Página')} ${pageNumber} / ${pdf?.numPages || '…'} · PDF`} hidden={Boolean(error)} style={{ visibility: rendering ? 'hidden' : 'visible' }} />
       <p className="erh-pdf-page-text">{pageText}</p>
     </div>

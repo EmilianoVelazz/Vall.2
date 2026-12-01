@@ -218,6 +218,23 @@ async function verifyToken(req, res, next) {
     }
 }
 
+async function isVerifiedAdmin(req) {
+    try {
+        const claims = sessionClaims(req);
+        if (await sessionRevocations.isRevoked(sessionIdentity(claims))) return false;
+        let current = await cachedProfile(claims.sub);
+        if (!current && claims.localRecovery) current = await profileStore.findByEmail(claims.email);
+        const version = Object.hasOwn(claims, 'credentialVersion') ? claims.credentialVersion : 0;
+        if (!Number.isInteger(version) || version < 0 || !current?.active || (current.credentialVersion || 0) !== version
+            || current.email.toLowerCase() !== String(claims.email || '').toLowerCase()) {
+            return false;
+        }
+        return current.role === 'admin';
+    } catch {
+        return false;
+    }
+}
+
 // Migración automática al arrancar (no bloquea el startup). Las credenciales
 // administradas por el hosting no deben escribirse desde el proceso serverless.
 setImmediate(() => {
@@ -364,7 +381,7 @@ router.get('/profile', verifyToken, async (req, res) => {
 const ALLOWED_PREFERENCE_KEYS = new Set(['executiveReports', 'businessProfile', 'reportLearning', 'orionModel', 'language', 'personal', 'theme']);
 const PERSONAL_FIELDS = ['phone', 'organization', 'position', 'country'];
 
-function sanitizeProfilePreferences(rawIncoming) {
+function sanitizeProfilePreferences(rawIncoming, currentPersonal = {}) {
     const clean = {};
     if (!rawIncoming || typeof rawIncoming !== 'object' || Array.isArray(rawIncoming)) return clean;
     for (const key of Object.keys(rawIncoming)) {
@@ -378,8 +395,12 @@ function sanitizeProfilePreferences(rawIncoming) {
             clean.reportLearning = require('../lib/report-interests').normalizeLearning(value);
         } else if (key === 'personal') {
             if (value && typeof value === 'object' && !Array.isArray(value)) {
+                const existing = currentPersonal && typeof currentPersonal === 'object' && !Array.isArray(currentPersonal) ? currentPersonal : {};
                 clean.personal = Object.fromEntries(
-                    PERSONAL_FIELDS.map(field => [field, typeof value[field] === 'string' ? value[field].trim().slice(0, 120) : ''])
+                    PERSONAL_FIELDS.map(field => {
+                        const raw = Object.hasOwn(value, field) ? value[field] : existing[field];
+                        return [field, typeof raw === 'string' ? raw.trim().slice(0, 120) : ''];
+                    })
                 );
             }
         } else if (key === 'language') {
@@ -397,7 +418,7 @@ router.post('/profile', verifyToken, express.json({ limit: '16kb' }), async (req
     try {
         const current = await sessionProfile(req.user);
         if (!current || !current.active) return res.status(404).json({ success: false, error: 'Perfil no encontrado.' });
-        const patch = sanitizeProfilePreferences(req.body?.preferences);
+        const patch = sanitizeProfilePreferences(req.body?.preferences, current.preferences?.personal);
         const preferences = { ...(current.preferences || {}), ...patch };
         const updated = await profileStore.updateProfile(current.id, {
             displayName: typeof req.body?.displayName === 'string' ? req.body.displayName : current.displayName,
@@ -419,7 +440,7 @@ router.post('/change-password', verifyToken, passwordLimiter, async (req, res) =
         const { currentPassword, newPassword } = req.body || {};
         if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword)
             return res.status(400).json({ success: false, error: 'Faltan campos requeridos.' });
-        if (newPassword.length < 8)
+        if (newPassword.trim().length < 8)
             return res.status(400).json({ success: false, error: 'La contraseña debe tener al menos 8 caracteres.' });
         if (Buffer.byteLength(currentPassword, 'utf8') > 72 || Buffer.byteLength(newPassword, 'utf8') > 72)
             return res.status(400).json({ success: false, error: 'La contraseña admite hasta 72 bytes.' });
@@ -465,4 +486,4 @@ router.post('/change-password', verifyToken, passwordLimiter, async (req, res) =
     }
 });
 
-module.exports = { router, verifyToken, requireProfileAdmin, sessionClaims, invalidateProfileCache };
+module.exports = { router, verifyToken, requireProfileAdmin, isVerifiedAdmin, sessionClaims, invalidateProfileCache };

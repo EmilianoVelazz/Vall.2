@@ -5,12 +5,17 @@ const path = require('path');
 const { databaseConfig, connectDatabase, isMariaDbConfigured } = require('./database-connection');
 const {MODEL_VERSION} = require('../ml/protein-forecast-policy');
 
-const CACHE_DIR = path.join(__dirname, '..', 'cache');
+const CACHE_DIR = (() => {
+    try { return require('./config').CACHE_DIR || path.join(__dirname, '..', 'cache'); }
+    catch { return path.join(__dirname, '..', 'cache'); }
+})();
 const REPORT_MAX_AGE_HOURS = 26;
 const DEEP_PROBE_CACHE_MS = 30_000;
+const SHALLOW_HEALTH_CACHE_MS = 10_000;
 const DEEP_PROBE_TIMEOUT_MS = 2500;
 
 let cachedDeepProbe = { at: 0, value: null };
+let cachedShallowHealth = { at: 0, value: null };
 
 function round1(value) {
     return Number.isFinite(value) ? Number(value.toFixed(1)) : null;
@@ -102,6 +107,9 @@ async function probeStorageDeep() {
 }
 
 async function buildHealthPayload({ deep = false } = {}) {
+    if (!deep && process.env.NODE_ENV !== 'test' && cachedShallowHealth.value && (Date.now() - cachedShallowHealth.at) < SHALLOW_HEALTH_CACHE_MS) {
+        return cachedShallowHealth.value;
+    }
     const reports = {
         finance: inspectJsonCache('finance_executive_reports.json', {
             maxAgeHours: REPORT_MAX_AGE_HOURS,
@@ -178,7 +186,7 @@ async function buildHealthPayload({ deep = false } = {}) {
     const status = degradedReasons.length === 0 ? 'ok' : 'degraded';
     const marketDataGateway = require('./market-data-gateway').getMarketDataGatewayStats?.() || null;
 
-    return {
+    const payload = {
         ok: status === 'ok',
         status,
         timestamp: new Date().toISOString(),
@@ -198,6 +206,10 @@ async function buildHealthPayload({ deep = false } = {}) {
             heapTotal: round1(mem.heapTotal / 1_048_576),
         },
     };
+    if (!deep && process.env.NODE_ENV !== 'test') {
+        cachedShallowHealth = { at: Date.now(), value: payload };
+    }
+    return payload;
 }
 
 module.exports = { buildHealthPayload, inspectJsonCache };

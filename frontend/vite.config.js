@@ -29,7 +29,7 @@ export default defineConfig({
           if (normalized.endsWith('/shared/report-languages.json')) return 'report-i18n';
           if (
             normalized.endsWith('/shared/report-mercolleida-markets.json')
-            || normalized.endsWith('/frontend/src/lib/produccion-proteinas.js')
+            || normalized.endsWith('/shared/produccion-proteinas.mjs')
             || normalized.endsWith('/shared/mexico-state-production.json')
             || normalized.endsWith('/shared/mexico-annual-trade.json')
             || normalized.endsWith('/shared/report-bond-countries.json')

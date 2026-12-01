@@ -8,6 +8,9 @@ const artifact = loadCachedProteinML();
 if (!artifact || Date.now() - Date.parse(artifact.generatedAt) > 26 * 3600000) {
     throw Error('Se necesita un artefacto reciente con el protocolo temporal vigente.');
 }
+if (artifact.localOnly && !process.argv.includes('--allow-local')) {
+    throw Error('No se empaqueta un artefacto parcial localOnly como semilla de producción (usa corrida completa o --allow-local).');
+}
 const folder = path.resolve(__dirname, '../backend/ml/models');
 const packed = gzipSync(Buffer.from(JSON.stringify(artifact)));
 const manifest = {version: PROTEIN_ML_VERSION, validationProtocol: artifact.validationProtocol,

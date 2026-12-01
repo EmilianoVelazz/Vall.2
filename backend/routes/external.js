@@ -520,9 +520,7 @@ router.get('/woah/alerts', async (req, res) => {
     try {
         // WAHIS API pública
         const url = 'https://wahis.woah.org/api/v1/pi/event/filtered?pageNumber=1&pageSize=10&eventStatuses=CONFIRMED&diseaseNames=African%20swine%20fever,Highly%20pathogenic%20avian%20influenza';
-        const response = await externalGet(url, { 
-            headers: { 'Accept': 'application/json' }
-        }, 15000);
+        const response = await externalGet(url, { Accept: 'application/json' }, 15000);
         const data = await response.json();
 
         if (data?.content && Array.isArray(data.content)) {
@@ -1229,7 +1227,7 @@ router.get('/gdelt', async (req, res) => {
     }
 
     try {
-        const data = await (_gdeltCola = _gdeltCola.then(async () => {
+        const gdeltTask = _gdeltCola.then(async () => {
             const cacheado = _gdeltCache.get(clave);
             if (cacheado) return cacheado;
 
@@ -1243,7 +1241,9 @@ router.get('/gdelt', async (req, res) => {
             const payload = await gdeltFetch(`https://api.gdeltproject.org/api/v2/doc/doc?${qs}`);
             _gdeltCache.set(clave, payload);
             return payload;
-        }));
+        });
+        _gdeltCola = gdeltTask.catch(() => {});
+        const data = await gdeltTask;
         res.json(data);
     } catch (error) {
         /* «timeout» cuenta como motivo de bloqueo, y no solo el 429. Es un
@@ -1347,7 +1347,7 @@ router.get('/alphavantage-news', avNewsLimiter, async (req, res) => {
     }
 
     try {
-        const payload = await (_avCola = _avCola.then(async () => {
+        const avTask = _avCola.then(async () => {
             const cacheado = _avNewsCache.get(clave);
             if (cacheado) return cacheado;
 
@@ -1366,7 +1366,9 @@ router.get('/alphavantage-news', avNewsLimiter, async (req, res) => {
             if (!Array.isArray(cuerpo?.feed)) throw new Error('Respuesta sin feed');
             _avNewsCache.set(clave, cuerpo);
             return cuerpo;
-        }));
+        });
+        _avCola = avTask.catch(() => {});
+        const payload = await avTask;
         res.json(payload);
     } catch (error) {
         if (_esCuota(error.message)) {

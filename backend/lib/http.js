@@ -90,9 +90,10 @@ function _rawExternalGet(url, extraHeaders = {}, timeoutMs = 9000, { signal } = 
                 res.on('end', () => {
                     const raw = decodeHttpBody(Buffer.concat(chunks), res.headers['content-type']);
                     finish(resolve, {
-                        ok:     res.statusCode >= 200 && res.statusCode < 300,
-                        status: res.statusCode,
-                        json:   () => {
+                        ok:      res.statusCode >= 200 && res.statusCode < 300,
+                        status:  res.statusCode,
+                        headers: res.headers,
+                        json:    () => {
                             try { return Promise.resolve(JSON.parse(raw)); }
                             catch (e) { return Promise.reject(e); }
                         },
@@ -112,7 +113,10 @@ function _rawExternalGet(url, extraHeaders = {}, timeoutMs = 9000, { signal } = 
 }
 
 function externalGet(url, extraHeaders = {}, timeoutMs = 9000, options = {}) {
-    return withMarketDataGateway(url, options, () => _rawExternalGet(url, extraHeaders, timeoutMs, options));
+    const gwOptions = extraHeaders && typeof extraHeaders === 'object'
+        ? { ...options, headers: { ...extraHeaders, ...(options?.headers || {}) } }
+        : options;
+    return withMarketDataGateway(url, gwOptions, () => _rawExternalGet(url, extraHeaders, timeoutMs, options));
 }
 
 /* Alias para GDELT con gestión de rate-limit 429.

@@ -44,7 +44,14 @@ function writeJobFile(state, filePath = JOB_FILE) {
     const tmp = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
     try {
-        fs.renameSync(tmp, filePath);
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                fs.renameSync(tmp, filePath);
+                return;
+            } catch (err) {
+                if (!['EPERM', 'EACCES', 'EBUSY'].includes(err?.code) || attempt === 2) throw err;
+            }
+        }
     } catch (err) {
         try { fs.unlinkSync(tmp); } catch { /* ignore */ }
         throw err;
@@ -137,13 +144,25 @@ async function processQueuedAdminRetrainJob({ filePath = JOB_FILE, runTraining =
         writeJobFile(completed, filePath);
         return { processed: true, status: 'completed', jobStatus: { ...completed, running: false, queued: false } };
     } catch (err) {
+        if (err?.code === 'PROTEIN_ML_BUSY') {
+            // Otro entrenamiento (p. ej. cron diario) ya tiene el lock: conservar
+            // este trabajo en cola para que el worker lo reintente al liberarse.
+            const latest = readJobFile(filePath);
+            if (latest.id === state.id) {
+                try { writeJobFile(state, filePath); } catch { /* ignore */ }
+            }
+            return { processed: false, reason: 'busy' };
+        }
         const failed = {
             ...runningState,
             status: 'failed',
             finishedAt: new Date().toISOString(),
             lastError: err?.message || 'Error durante el re-entrenamiento de VALL-Proteínas.',
         };
-        try { writeJobFile(failed, filePath); } catch { /* ignore */ }
+        const latest = readJobFile(filePath);
+        if (!latest.id || latest.id === state.id) {
+            try { writeJobFile(failed, filePath); } catch { /* ignore */ }
+        }
         return { processed: true, status: 'failed', jobStatus: { ...failed, running: false, queued: false } };
     } finally {
         workerBusy = false;

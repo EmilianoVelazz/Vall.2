@@ -347,9 +347,10 @@ async function fetchUsdaAmsDaily({recentOnly=false}={}) {
             { symbol: 'US-AMS-PORK-BELLY', field: 'pork_belly', label: 'Tocino/Panceta porcina (Belly) · USDA AMS, EE. UU.', basis: 'Corte primario Pork Belly negociado diario USDA AMS 2498' },
             { symbol: 'US-AMS-PORK-HAM', field: 'pork_ham', label: 'Pierna/Jamón porcino (Ham) · USDA AMS, EE. UU.', basis: 'Corte primario Pork Ham negociado diario USDA AMS 2498' },
         ];
+        const minPoints = recentOnly ? 1 : 20;
         for (const def of porkDefs) {
             const points = extractMap(rows, def.field);
-            if (points.length >= 20) {
+            if (points.length >= minPoints) {
                 outSeries.push({
                     symbol: def.symbol, label: def.label, species: 'cerdo', region: 'US', country: 'Estados Unidos', countryCode: 'US',
                     market: 'USDA AMS · EE. UU.', unit: 'USD/100 lb', currency: 'USD', cadence: 'daily', priceBasis: 'carcass',
@@ -366,10 +367,11 @@ async function fetchUsdaAmsDaily({recentOnly=false}={}) {
             if (d && d <= TODAY && c > 0 && b > 0) spMap.set(d, Number(((b / c) * 100).toFixed(4)));
         }
         const spPts = [...spMap.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, value]) => ({ date, value }));
-        if (spPts.length >= 20) derivedSpreads.AMS_PORK_SPREAD = spPts;
+        if (spPts.length >= minPoints) derivedSpreads.AMS_PORK_SPREAD = spPts;
     }
 
     if (beefRes.status === 'fulfilled') {
+        const minPoints = recentOnly ? 1 : 20;
         const rows = beefRes.value?.results || [];
         const beefDefs = [
             { symbol: 'US-AMS-BEEF-CHOICE', field: 'choice_600_900_current', label: 'Vacuno Choice 600-900 lb Cutout · USDA AMS, EE. UU.', basis: 'Valor Cutout diario Choice 600-900 lb de canal bovina USDA AMS 2453' },
@@ -377,7 +379,7 @@ async function fetchUsdaAmsDaily({recentOnly=false}={}) {
         ];
         for (const def of beefDefs) {
             const points = extractMap(rows, def.field);
-            if (points.length >= 20) {
+            if (points.length >= minPoints) {
                 outSeries.push({
                     symbol: def.symbol, label: def.label, species: 'res', region: 'US', country: 'Estados Unidos', countryCode: 'US',
                     market: 'USDA AMS · EE. UU.', unit: 'USD/100 lb', currency: 'USD', cadence: 'daily', priceBasis: 'carcass',

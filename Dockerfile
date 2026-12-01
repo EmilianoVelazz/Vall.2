@@ -36,10 +36,6 @@ COPY --chown=node:node shared ./shared
 COPY --chown=node:node assets ./assets
 COPY --chown=node:node api ./api
 COPY --chown=node:node scripts ./scripts
-# El backend importa módulos ESM de frontend/src/lib; package.json declara
-# "type": "module" para que Node los cargue como tales.
-COPY --chown=node:node frontend/package.json ./frontend/package.json
-COPY --chown=node:node frontend/src/lib ./frontend/src/lib
 # Fuentes de conocimiento que lee el ciclo de entrenamiento de Loopus.
 COPY --chown=node:node docs ./docs
 COPY --chown=node:node boveda_obsidian ./boveda_obsidian

@@ -10,7 +10,7 @@
     },
     "api/index.js": {
       "maxDuration": 300,
-      "includeFiles": "{assets/templates/**,assets/img/brand/logo.png,assets/fonts/noto-jp/**,backend/data/**,shared/**,frontend/src/lib/produccion-proteinas.js,frontend/src/lib/reportCsv.js,frontend/src/lib/reportSources.js,frontend/src/lib/reportVisualData.js}",
+      "includeFiles": "{assets/templates/**,assets/img/brand/logo.png,assets/fonts/noto-jp/**,backend/data/**,shared/**}",
       "excludeFiles": "{output/**,frontend/artifacts/**}"
     }
   },

@@ -222,6 +222,7 @@ app.get('/api/health', async (req, res) => {
 
 // ── Routers ───────────────────────────────────────────────────────────────────
 app.use('/api', authRouter);
+app.use('/api', require('./routes/admin-ml'));
 app.use('/api', finanzasRouter);
 app.use('/api', marketRouter);
 app.use('/api', mercolleidaRouter);

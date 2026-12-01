@@ -93,12 +93,14 @@ mlPersistence.listMarketReviews = async () => ([
 ]);
 
 const { router: authRouter } = require('../backend/routes/auth');
+const adminMlRouter = require('../backend/routes/admin-ml');
 
 async function main() {
     const app = express();
     app.use(express.json());
     app.use(cookieParser());
     app.use('/api', authRouter);
+    app.use('/api', adminMlRouter);
 
     const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     try {

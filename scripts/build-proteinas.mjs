@@ -139,7 +139,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SALIDA = path.join(RAIZ, 'frontend/src/lib/produccion-proteinas.js');
+const SALIDA = path.join(RAIZ, 'shared/produccion-proteinas.mjs');
 
 const ARGS = process.argv.slice(2);
 function opcion(nombre) {

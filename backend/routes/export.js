@@ -1898,7 +1898,7 @@ router.post('/report-export', verifyToken, limiter, boundedJson({ limit: '7mb' }
             buffer=await reportPdfCache.getOrCreate({owner:req.user.email,language,title,report:meetingSummary?{...executive,meetingSummaryVersion:1}:executive,images:executive ? [] : [content,...images]},()=>executive ? makeExecutivePdf(title,executive,localized,meetingSummary?'meeting-summary':'full') : language==='es' ? makePdf(title,content,images) : makeExecutivePdf(title,{title,generatedAt:new Date().toISOString(),summary:'',sections:[{heading:localized.t('Análisis'),text:content}],metrics:[],visuals:[],tables:[],takeaways:[],watchlist:[],sources:[],sourceLinks:[],personalization:{}},localized));
             mime='application/pdf';extension='pdf';
         }
-        else if (format === 'csv') {const {reportCsv}=await import('../../frontend/src/lib/reportCsv.js');buffer=Buffer.from(reportCsv(executive,localized));mime='text/csv; charset=utf-8';extension='csv';}
+        else if (format === 'csv') {const {reportCsv}=await import('../../shared/report-csv.mjs');buffer=Buffer.from(reportCsv(executive,localized));mime='text/csv; charset=utf-8';extension='csv';}
         else if(format==='xlsx'){const {makeReportWorkbook,REPORT_WORKBOOK_MIME}=require('../lib/report-workbook');buffer=await makeReportWorkbook(executive,localized);mime=REPORT_WORKBOOK_MIME;extension='xlsx';}
         else if (format === 'html') { buffer = htmlReport(title, content, images,language); mime = 'text/html; charset=utf-8'; extension = 'html'; }
         else if (format === 'markdown') { buffer = Buffer.from(content, 'utf8'); mime = 'text/markdown; charset=utf-8'; extension = 'md'; }

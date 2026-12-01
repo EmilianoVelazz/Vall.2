@@ -435,7 +435,7 @@ class ReportReaderAgent {
         return { report: { ...found, collection }, sourceType: 'published' };
     }
 
-    async read({ collection, key, historyId, userReportId, ownerEmail, analysisPeriod = 'daily', question = '', signal } = {}) {
+    async read({ collection, key, historyId, userReportId, ownerEmail, analysisPeriod = 'daily', question = '', signal, useAi = true } = {}) {
         const period = ['daily', 'weekly', 'annual'].includes(analysisPeriod) ? analysisPeriod : 'daily';
         const cleanQuestion = clean(question, 1000);
         const { report, sourceType } = await this.resolveReport({ collection, key, historyId, userReportId, ownerEmail });
@@ -450,7 +450,7 @@ class ReportReaderAgent {
         const digest = summarizeReportModel(baseReport, available, { analysisPeriod: period, question: cleanQuestion });
         const fallbackReading = deterministicAnswer(digest, cleanQuestion);
 
-        if (!cleanQuestion || !hasData || !this.provider?.isConfigured()) {
+        if (!useAi || !cleanQuestion || !hasData || !this.provider?.isConfigured()) {
             return { sourceType, hasData, digest, reading: fallbackReading };
         }
 
@@ -529,7 +529,7 @@ class ReportReaderAgent {
         return candidates.slice(0, 3);
     }
 
-    async forQuery({ message = '', signal } = {}) {
+    async forQuery({ message = '', signal, useAi = false } = {}) {
         const targets = ReportReaderAgent.matchTargets(message);
         const analysisPeriod = /\banual(?:es)?\b|\b202[2-5]\b/i.test(message)
             ? 'annual'
@@ -539,7 +539,10 @@ class ReportReaderAgent {
         const warnings = [];
         const loaded = await Promise.all(targets.map(async target => {
             try {
-                const res = await this.read({ ...target, analysisPeriod, question: String(message || '').slice(0, 400), signal });
+                // Cuando ORION solicita evidencia de informes, la extracción
+                // determinista aporta métricas, tablas y citas sin disparar
+                // llamadas ocultas extra al modelo antes de la respuesta final.
+                const res = await this.read({ ...target, analysisPeriod, question: String(message || '').slice(0, 400), signal, useAi });
                 return res?.hasData ? res : null;
             } catch (error) {
                 if (error?.status !== 404) {
@@ -584,6 +587,7 @@ class ReportReaderAgent {
                 digest.metrics.length ? 'Métricas: ' + digest.metrics.slice(0, 8).map(m => `${m.label}: ${m.value}${m.change ? ` (${m.change})` : ''}`).join(' | ') : '',
                 digest.signals.length ? 'Señales: ' + digest.signals.slice(0, 6).map(s => `${s.label}: ${s.value}${s.change ? ` (${s.change})` : ''}`).join(' | ') : '',
                 reading.keyPoints?.length ? 'Puntos clave: ' + reading.keyPoints.join(' · ') : '',
+                digest.takeaways?.length ? 'Claves del corte: ' + digest.takeaways.slice(0, 4).join(' · ') : '',
                 digest.tables.slice(0, 2).map(t => `Tabla ${t.title} [${t.columns.join(', ')}]: ${t.rows.slice(0, 4).map(r => r.join(' · ')).join(' ; ')}`).join('\n'),
                 digest.watchlist.length ? 'Vigilar: ' + digest.watchlist.slice(0, 3).join(' · ') : '',
             ].filter(Boolean);

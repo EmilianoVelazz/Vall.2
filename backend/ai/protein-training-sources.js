@@ -17,7 +17,7 @@ configureSystemTrust();
 // cliente ni se guarda dentro de los snapshots.
 require('dotenv').config({ path: path.resolve(__dirname, '../.env'), quiet: true });
 
-const FAO_DATA_FILE = path.resolve(__dirname, '../../frontend/src/lib/produccion-proteinas.js');
+const FAO_DATA_FILE = path.resolve(__dirname, '../../shared/produccion-proteinas.mjs');
 
 function requestJson(url, { method = 'GET', body, headers = {}, timeout = 20_000 } = {}) {
     return new Promise((resolve, reject) => {

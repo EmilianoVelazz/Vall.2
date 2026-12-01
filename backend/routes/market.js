@@ -15,7 +15,7 @@ const {
     usdaNassLivestockSnapshot, eurostatPigmeatSnapshot, ibgeSlaughterSnapshot, statcanHogProductionSnapshot,
     usdaAmsProteinSnapshot, faoFpmaMexicoFeedSnapshot,
 } = require('../ai/protein-training-sources');
-const { verifyToken } = require('./auth');
+const { verifyToken, sessionClaims } = require('./auth');
 const { hasBearerSecret } = require('../lib/request-security');
 const executiveReportStore = require('../services/market-report-store');
 const { executiveReportAgent } = require('../ai/executive-report-agent');
@@ -174,7 +174,10 @@ function serveProteinMLForecasts(req, res) {
     if (['ALZA', 'BAJA', 'LATERAL'].includes(direction)) {
         forecasts = forecasts.filter(f => f.primaryForecast?.direction === direction);
     }
-    const audit = loadCachedClosedLoopAudit();
+    let audit = loadCachedClosedLoopAudit();
+    if(process.env.PROTEIN_ML_LOCAL_ONLY==='true'){
+        try{audit=require('../ml/local-protein-tracking').updateLocalProteinTracking({artifact});}catch{console.warn('[local-protein-tracking] Se conserva el último seguimiento local disponible.');}
+    }
     res.set('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=1800');
     res.json({
         available: true,
@@ -189,6 +192,8 @@ function serveProteinMLForecasts(req, res) {
         nlpEvents: artifact.nlpEvents || null,
         transmission: artifact.transmission,
         closedLoopAudit: audit ? {
+            localOnly:Boolean(audit.localOnly),
+            origin:audit.origin || 'database_prospective',
             generatedAt: audit.generatedAt,
             summary: audit.summary,
             bySpecies: audit.bySpecies,
@@ -320,8 +325,14 @@ async function serveMarranasAudit(req, res) {
     try {
         const { loadCachedClosedLoopAudit, buildClosedLoopAuditAndFeedback } = require('../ml/protein-ml-closed-loop');
         const refresh = req.query.refresh === '1';
+        if (refresh) {
+            const isAdmin = (() => { try { return sessionClaims(req)?.role === 'admin'; } catch { return false; } })();
+            if (!hasBearerSecret(req, process.env.CRON_SECRET) && !isAdmin) {
+                return res.status(401).json({ available: false, error: 'No autorizado para forzar la actualización de la auditoría.' });
+            }
+        }
         const audit = (!refresh && loadCachedClosedLoopAudit()) || await buildClosedLoopAuditAndFeedback();
-        res.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=900');
+        res.set('Cache-Control', refresh ? 'private, no-store' : 'public, s-maxage=300, stale-while-revalidate=900');
         res.json({ available: Boolean(audit), model: 'VALL-Proteínas', audit });
     } catch (error) {
         console.error('[VALL-Proteínas Auditoría] Error:', error.message);
@@ -1417,17 +1428,20 @@ router.get('/market-executive-reports/refresh', async (req, res) => {
 });
 
 // ── Inicialización del commodity warmer ───────────────────────────────────────
-// Llamar desde server.js con initCommodityWarmer(require.main === module)
+// Llamar desde server.js con initCommodityWarmer({ runBackgroundJobs, isServerless })
 
-function initCommodityWarmer(isDirectRun) {
-    if (isDirectRun) {
+function initCommodityWarmer(mode = false) {
+    const runBackgroundJobs = typeof mode === 'boolean' ? mode : Boolean(mode?.runBackgroundJobs);
+    const isServerless = typeof mode === 'boolean' ? !mode && Boolean(process.env.VERCEL) : Boolean(mode?.isServerless);
+
+    if (runBackgroundJobs) {
         // Servidor de larga duración: warmup secuencial (respeta 5 req/min de AV)
         (async () => {
             await new Promise(r => setTimeout(r, 5000));
             await _runCommodityWarmer('warmup');
         })();
         setInterval(() => _runCommodityWarmer('periodic'), AV_COM_TTL);
-    } else {
+    } else if (isServerless) {
         // Serverless (Vercel): fetch en paralelo (una sola ráfaga al iniciar)
         setImmediate(() => {
             const stale = [...ALLOWED_COMMODITIES].filter(fn => {

@@ -89,7 +89,8 @@ const REPORT_CACHE_FILES = {
 
 const PROTEIN_SNAPSHOTS_FILE = path.resolve(__dirname, '../cache/protein-source-snapshots.json');
 const COMMODITY_CACHE_FILE = path.resolve(__dirname, '../cache/commodity-cache.json');
-const SNIIM_CACHE_FILE = path.resolve(__dirname, '../sniim-cache.json');
+const { resolveSniimCacheReadPath } = require('../lib/config');
+const SNIIM_CACHE_FILE = resolveSniimCacheReadPath();
 
 const SYSTEM_PROMPT = `Eres Proyecto Loopus, el motor de aprendizaje analítico y mejora continua de VALL AI (ORION).
 Tu objetivo es analizar un corpus multi-fuente (cortes reales de informes ejecutivos de VALLNews, series de proteínas/commodities, literatura técnica y dictámenes de integridad) para destilar REGLAS DE RACIOCINIO de alta precisión que vuelvan más inteligente:

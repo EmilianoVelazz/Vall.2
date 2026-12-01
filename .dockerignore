@@ -5,6 +5,8 @@
 .claude
 .cursor
 .planning
+.venv
+.codex-artifacts
 **/.DS_Store
 
 # Dependencias y compilados: se generan dentro de la imagen
@@ -31,6 +33,11 @@ backend/gdelt_cache.json*
 backend/*.log
 tmp
 out
+scratch
+_scratch
+_dev.log
+_dev.err
+scripts/_verify
 
 # Material que no forma parte de la app
 output

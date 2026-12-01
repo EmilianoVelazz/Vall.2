@@ -1,8 +1,8 @@
 const fs = require('fs');
-const path = require('path');
+const { SNIIM_CACHE_FILE, resolveSniimCacheReadPath } = require('./config');
 const { scrapeSNIIM } = require('./sniim-scraper');
 
-const CACHE_FILE = path.join(__dirname, '..', 'sniim-cache.json');
+const CACHE_FILE = SNIIM_CACHE_FILE;
 const CACHE_TTL = 12 * 60 * 60 * 1000; // 12 horas
 
 let inMemoryCache = null;
@@ -23,9 +23,10 @@ async function getSNIIMData() {
     }
 
     // 2. Revisar disco
+    const readFile = resolveSniimCacheReadPath();
     try {
-        if (fs.existsSync(CACHE_FILE)) {
-            const fileData = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
+        if (fs.existsSync(readFile)) {
+            const fileData = JSON.parse(fs.readFileSync(readFile, 'utf8'));
             if (hasUsablePrices(fileData) && (Date.now() - fileData.ts < CACHE_TTL)) {
                 inMemoryCache = fileData;
                 return inMemoryCache;
@@ -45,8 +46,9 @@ async function getSNIIMData() {
     } catch (err) {
         console.error('[SNIIM Service] Error haciendo scraping, intentando usar caché vieja:', err.message);
         if (inMemoryCache) return inMemoryCache;
-        if (fs.existsSync(CACHE_FILE)) {
-            return JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
+        const fallbackFile = resolveSniimCacheReadPath();
+        if (fs.existsSync(fallbackFile)) {
+            return JSON.parse(fs.readFileSync(fallbackFile, 'utf8'));
         }
         throw new Error('No hay datos SNIIM disponibles ni en caché ni en línea.');
     }

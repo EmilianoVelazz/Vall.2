@@ -490,7 +490,7 @@ async function buildPredictiveShowcase({ offlineOnly = false, persistSupabase = 
         .slice(0, 12);
     let sniimSnapshot = {};
     try {
-        const sniimFile = path.resolve(__dirname, '../sniim-cache.json');
+        const sniimFile = require('../lib/config').resolveSniimCacheReadPath();
         if (fs.existsSync(sniimFile)) sniimSnapshot = JSON.parse(fs.readFileSync(sniimFile, 'utf8'));
     } catch { /* opcional */ }
     const unsupervisedDiagnostics = analyzeMarketAnomalies({ sniim: sniimSnapshot, commodities: anomalySeriesInput });

@@ -198,10 +198,25 @@ if (SIRVE_SPA) {
 const { buildHealthPayload } = require('./lib/health-check');
 app.get('/api/health', async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    const deep = req.query.deep === '1' || req.query.deep === 'true';
+    const remoteIp = req.ip || req.socket?.remoteAddress || '';
+    const isLoopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remoteIp);
+    const hasAdminSession = (() => { try { return sessionClaims(req)?.role === 'admin'; } catch { return false; } })();
+    const privileged = process.env.NODE_ENV !== 'production'
+        || isLoopback
+        || hasBearerSecret(req, process.env.CRON_SECRET)
+        || hasAdminSession;
+    const deep = privileged && (req.query.deep === '1' || req.query.deep === 'true');
     const strict = req.query.strict === '1' || req.query.strict === 'true';
     const payload = await buildHealthPayload({ deep });
     const httpStatus = strict && !payload.ok ? 503 : 200;
+    if (!privileged) {
+        return res.status(httpStatus).json({
+            ok: payload.ok,
+            status: payload.status,
+            timestamp: payload.timestamp,
+            uptime: payload.uptime,
+        });
+    }
     res.status(httpStatus).json(payload);
 });
 
@@ -268,7 +283,10 @@ app.use(safeErrorHandler);
 // Pasa true si server.js se ejecuta directamente (no como módulo serverless)
 const RUN_BACKGROUND_JOBS = String(process.env.RUN_BACKGROUND_JOBS || 'true').toLowerCase() !== 'false'; // false en réplicas que solo sirven HTTP
 if (require.main === module) require('./ml/protein-ml-engine').installBundledProteinModel();
-initCommodityWarmer(require.main === module && RUN_BACKGROUND_JOBS);
+initCommodityWarmer({
+    runBackgroundJobs: require.main === module && RUN_BACKGROUND_JOBS,
+    isServerless: Boolean(process.env.VERCEL),
+});
 // ── SNIIM warmer ──────────────────────────────────────────────────────────────
 if (require.main === module && RUN_BACKGROUND_JOBS) {
     // Persistent cuts can predate the newly deployed content schema.

@@ -8,7 +8,14 @@ const collections=require('../../shared/report-collections.json');
 // Keep complete multi-country histories within the export route's 7 MiB budget.
 const MAX_EDITION_BYTES=7*1024*1024;
 const historyDateFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Mexico_City',year:'numeric',month:'2-digit',day:'2-digit'});
-function createReportHistoryStore({directory=process.env.VALL_REPORT_HISTORY_DIR || path.join(CACHE_DIR,'report-history'),mode=process.env.VALL_REPORT_HISTORY_STORE || (process.env.VERCEL && process.env.NODE_ENV!=='test' ? 'database' : 'disk'),database}={}){
+function defaultMaxEditionsPerKey(){
+    if(process.env.VALL_REPORT_HISTORY_MAX_PER_KEY!==undefined){
+        const parsed=Math.trunc(Number(process.env.VALL_REPORT_HISTORY_MAX_PER_KEY));
+        return Number.isFinite(parsed) && parsed>=0 ? parsed : 90;
+    }
+    return process.env.NODE_ENV==='test' ? 0 : 90;
+}
+function createReportHistoryStore({directory=process.env.VALL_REPORT_HISTORY_DIR || path.join(CACHE_DIR,'report-history'),mode=process.env.VALL_REPORT_HISTORY_STORE || (process.env.VERCEL && process.env.NODE_ENV!=='test' ? 'database' : 'disk'),database,maxEditionsPerKey=defaultMaxEditionsPerKey()}={}){
     if(!['disk','database'].includes(mode))throw Error('Almacén histórico no válido.');
     const shared=mode==='database' ? database || require('./report-history-database').createReportHistoryDatabase() : null;
     const root=path.resolve(directory),idPattern=/^[a-f0-9]{64}$/;
@@ -47,6 +54,30 @@ function createReportHistoryStore({directory=process.env.VALL_REPORT_HISTORY_DIR
             try{await fs.writeFile(temporary,edition,{flag:'wx',mode:0o600});try{await fs.link(temporary,target);}catch(error){if(error.code!=='EEXIST')throw error;}}finally{await fs.unlink(temporary).catch(()=>{});}
             await index({id,collection:area,key:report.key,title:report.title,generatedAt:report.generatedAt});
         }
+        if(!shared && maxEditionsPerKey>0)await prune({maxPerKey:maxEditionsPerKey}).catch(()=>{});
+    }
+    async function prune({maxPerKey=maxEditionsPerKey,maxAgeDays=0}={}){
+        if(shared)return {removed:0,kept:0};
+        const limit=Math.max(0,Math.trunc(Number(maxPerKey)||0));
+        const ageLimitMs=Math.max(0,Number(maxAgeDays)||0)*24*60*60*1000;
+        if(!limit && !ageLimitMs)return {removed:0,kept:0};
+        const all=await entries();
+        const cutoff=ageLimitMs ? Date.now()-ageLimitMs : null;
+        const counts=new Map();
+        const toRemove=[];
+        for(const item of all){
+            const bucket=`${item.collection}\0${item.key}`;
+            const seen=(counts.get(bucket)||0)+1;
+            counts.set(bucket,seen);
+            const tooOld=cutoff!==null && Date.parse(item.generatedAt)<cutoff;
+            const overCap=limit>0 && seen>limit;
+            if(tooOld || overCap)toRemove.push(item.id);
+        }
+        for(const id of toRemove){
+            await fs.unlink(path.join(root,id+'.json')).catch(()=>{});
+            await fs.unlink(path.join(root,'index',id+'.json')).catch(()=>{});
+        }
+        return {removed:toRemove.length,kept:all.length-toRemove.length};
     }
     async function get(id){
         if(!idPattern.test(id || ''))throw Object.assign(Error('Edición no válida.'),{status:400});
@@ -96,7 +127,7 @@ function createReportHistoryStore({directory=process.env.VALL_REPORT_HISTORY_DIR
         const all=shared ? await shared.list({area,key,date,position,limit:count+1}) : await entries({area,key,date}),remaining=shared || !position ? all : all.filter(item=>Date.parse(item.generatedAt)<Date.parse(position.generatedAt) || Date.parse(item.generatedAt)===Date.parse(position.generatedAt) && item.id>position.id),data=remaining.slice(0,count),last=data.at(-1);
         return {data,nextCursor:remaining.length>count ? Buffer.from(JSON.stringify({filters,id:last.id,generatedAt:last.generatedAt})).toString('base64url') : null};
     }
-    return {archive,get,list,listPage,storage:shared ? 'database' : 'disk'};
+    return {archive,get,list,listPage,prune,storage:shared ? 'database' : 'disk'};
 }
 const reportHistory=createReportHistoryStore();
 reportHistory.seedCurrent=async()=>{for(const [area,file] of [['finance','finance_executive_reports.json'],['markets','market_executive_reports.json'],['mexico','mexico-executive-reports.json']]){

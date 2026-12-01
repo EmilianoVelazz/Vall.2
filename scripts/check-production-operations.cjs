@@ -10,8 +10,10 @@ async function checkOperations(baseUrl = process.env.VALLNEWS_MONITOR_URL || 'ht
     }
     const result = {checkedAt: new Date().toISOString(), ok: false, issues: []};
     try {
+        const headers = {Accept: 'application/json'};
+        if (process.env.CRON_SECRET) headers.Authorization = `Bearer ${process.env.CRON_SECRET}`;
         const response = await fetchImpl(new URL('/api/health?deep=1', base), {
-            signal: AbortSignal.timeout(12000), redirect: 'error', headers: {Accept: 'application/json'},
+            signal: AbortSignal.timeout(12000), redirect: 'error', headers,
         });
         if (!response.ok) result.issues.push('application:http_failure');
         else {

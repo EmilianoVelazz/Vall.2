@@ -120,6 +120,8 @@ export default [
             'tusitio-design/**',
             'api_Gemini/**',
             '.agents/**',
+            '.codex-artifacts/**',
+            'scratch/**',
         ],
     },
 

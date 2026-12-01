@@ -6,11 +6,11 @@ const fs = require('fs');
 const path = require('path');
 const { GeminiProvider } = require('./providers/gemini-provider');
 const { persistMarketReview } = require('./ml-persistence');
-const { CACHE_DIR } = require('../lib/config');
+const { CACHE_DIR, resolveSniimCacheReadPath } = require('../lib/config');
 const { analyzeMarketAnomalies } = require('../ml/anomaly-detector');
 
 const COMMODITY_CACHE_FILE = path.join(CACHE_DIR, 'commodity-cache.json');
-const SNIIM_CACHE_FILE = path.join(__dirname, '../sniim-cache.json');
+const SNIIM_CACHE_FILE = resolveSniimCacheReadPath();
 const REVIEW_FILE = path.join(__dirname, '../cache/market-review.json');
 const CATEGORIES = ['cerdo', 'res', 'pollo', 'huevo'];
 const REGIONS = ['norte', 'centro', 'sur'];

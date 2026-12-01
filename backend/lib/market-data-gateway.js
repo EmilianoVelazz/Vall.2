@@ -7,6 +7,8 @@
 
 const MAX_CACHE_ENTRIES = 256;
 const MAX_CACHEABLE_BYTES = 1_500_000;
+const MAX_TOTAL_CACHE_BYTES = 32 * 1024 * 1024;
+const HTML_ALLOWED_PROVIDERS = new Set(['sniim']);
 
 const PROVIDER_RULES = [
     { id: 'yahoo_finance', test: host => /finance\.yahoo\.com$/i.test(host), ttlMs: url => (/interval=1(?:wk|mo)/i.test(url) ? 5 * 60_000 : 90_000) },
@@ -19,6 +21,47 @@ const PROVIDER_RULES = [
 
 const cache = new Map();
 const inFlight = new Map();
+let cachedBytes = 0;
+
+function readAcceptHeader(headers) {
+    if (!headers || typeof headers !== 'object') return '';
+    if (typeof headers.get === 'function') return String(headers.get('accept') || '').trim().toLowerCase().slice(0, 120);
+    for (const [k, v] of Object.entries(headers)) {
+        if (k.toLowerCase() === 'accept') return String(v || '').trim().toLowerCase().slice(0, 120);
+    }
+    return '';
+}
+
+function isCacheablePayload(providerId, raw, headers) {
+    if (typeof raw !== 'string' || !raw.trim()) return false;
+    if (!HTML_ALLOWED_PROVIDERS.has(providerId)) {
+        const contentType = headers && typeof headers.get === 'function'
+            ? String(headers.get('content-type') || '').toLowerCase()
+            : '';
+        if (contentType.includes('text/html')) return false;
+        const head = raw.slice(0, 64).trimStart().toLowerCase();
+        if (head.startsWith('<!doctype html') || head.startsWith('<html')) return false;
+    }
+    return true;
+}
+
+function deleteCacheEntry(key) {
+    const existing = cache.get(key);
+    if (!existing) return;
+    cachedBytes = Math.max(0, cachedBytes - (existing.bytes || 0));
+    cache.delete(key);
+}
+
+function setCacheEntry(key, entry) {
+    deleteCacheEntry(key);
+    while (cache.size >= MAX_CACHE_ENTRIES || (cachedBytes + entry.bytes > MAX_TOTAL_CACHE_BYTES && cache.size > 0)) {
+        const oldestKey = cache.keys().next().value;
+        if (!oldestKey) break;
+        deleteCacheEntry(oldestKey);
+    }
+    cache.set(key, entry);
+    cachedBytes += entry.bytes;
+}
 
 const stats = {
     totalRequests: 0,
@@ -85,24 +128,26 @@ async function withMarketDataGateway(url, options = {}, fetcher) {
     pStat.requests++;
 
     const now = Date.now();
-    const hit = cache.get(providerInfo.key);
+    const accept = readAcceptHeader(options?.headers);
+    const cacheKey = accept ? `${providerInfo.key}|accept=${accept}` : providerInfo.key;
+    const hit = cache.get(cacheKey);
     if (hit && now - hit.savedAt <= hit.ttlMs) {
         stats.cacheHits++;
         pStat.hits++;
         // Refresca orden LRU
-        cache.delete(providerInfo.key);
-        cache.set(providerInfo.key, hit);
+        cache.delete(cacheKey);
+        cache.set(cacheKey, hit);
         return buildResponseEnvelope(hit);
     }
-    if (hit) cache.delete(providerInfo.key);
+    if (hit) deleteCacheEntry(cacheKey);
 
     // Si el llamador pasa un AbortSignal específico ya abortado o activo, no
     // compartimos la promesa en vuelo para no cancelar a otros consumidores.
     const canCoalesce = !options?.signal;
-    if (canCoalesce && inFlight.has(providerInfo.key)) {
+    if (canCoalesce && inFlight.has(cacheKey)) {
         stats.coalescedInFlight++;
         pStat.coalesced++;
-        const sharedEntry = await inFlight.get(providerInfo.key);
+        const sharedEntry = await inFlight.get(cacheKey);
         return buildResponseEnvelope(sharedEntry);
     }
 
@@ -112,27 +157,25 @@ async function withMarketDataGateway(url, options = {}, fetcher) {
     const task = (async () => {
         const res = await fetcher();
         const raw = typeof res?.text === 'function' ? await res.text() : '';
+        const bytes = Buffer.byteLength(raw, 'utf8');
         const entry = {
             ok: Boolean(res?.ok),
             status: res?.status ?? 200,
             headers: res?.headers,
             raw,
+            bytes,
             savedAt: Date.now(),
             ttlMs: providerInfo.ttlMs,
             provider: providerInfo.id,
         };
-        if (entry.ok && Buffer.byteLength(raw, 'utf8') <= MAX_CACHEABLE_BYTES) {
-            if (cache.size >= MAX_CACHE_ENTRIES) {
-                const oldestKey = cache.keys().next().value;
-                if (oldestKey) cache.delete(oldestKey);
-            }
-            cache.set(providerInfo.key, entry);
+        if (entry.ok && bytes <= MAX_CACHEABLE_BYTES && isCacheablePayload(providerInfo.id, raw, res?.headers)) {
+            setCacheEntry(cacheKey, entry);
             pStat.lastSuccessAt = new Date(entry.savedAt).toISOString();
         }
         return entry;
     })();
 
-    if (canCoalesce) inFlight.set(providerInfo.key, task);
+    if (canCoalesce) inFlight.set(cacheKey, task);
 
     try {
         const entry = await task;
@@ -146,12 +189,13 @@ async function withMarketDataGateway(url, options = {}, fetcher) {
         pStat.lastErrorAt = new Date().toISOString();
         throw err;
     } finally {
-        if (canCoalesce) inFlight.delete(providerInfo.key);
+        if (canCoalesce) inFlight.delete(cacheKey);
     }
 }
 
 function clearMarketDataGatewayCache() {
     cache.clear();
+    cachedBytes = 0;
 }
 
 function getMarketDataGatewayStats() {
@@ -164,6 +208,8 @@ function getMarketDataGatewayStats() {
         activeInFlight: inFlight.size,
         cacheEntries: cache.size,
         maxCacheEntries: MAX_CACHE_ENTRIES,
+        cachedBytes,
+        maxTotalCacheBytes: MAX_TOTAL_CACHE_BYTES,
         byProvider: JSON.parse(JSON.stringify(stats.byProvider)),
     };
 }

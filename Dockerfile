@@ -17,6 +17,9 @@ RUN npm ci --omit=dev --no-audit --no-fund
 
 # ── Compilación de la SPA ─────────────────────────────────────────────────────
 FROM deps AS build
+# Las auditorías de compilación usan espree/parse5 (devDependencies de raíz).
+# Solo se instalan en build; runtime conserva las dependencias de deps.
+RUN npm ci --include=dev --no-audit --no-fund
 COPY frontend/package.json frontend/package-lock.json frontend/
 RUN npm ci --prefix frontend --include=dev --no-audit --no-fund
 COPY . .

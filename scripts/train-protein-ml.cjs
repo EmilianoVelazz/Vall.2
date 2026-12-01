@@ -43,6 +43,7 @@ function refreshToday(now = Date.now()) {
 const MARKET_REPORTS_FILE = path.resolve(__dirname, '../backend/cache/market_executive_reports.json');
 
 function getDokployClient() {
+    if(process.env.PROTEIN_ML_LOCAL_ONLY==='true')return null;
     const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (!url || !key) return null;
@@ -71,10 +72,11 @@ async function fetchText(url, { timeoutMs = 15000, encoding = 'utf8', headers = 
 }
 
 async function fetchJson(url, { timeoutMs = 15000 } = {}) {
-    const res = await withMarketDataGateway(url, {}, () => fetch(url, {
+    const request=() => fetch(url, {
         headers: { 'User-Agent': 'VALLNews-ProteinML/1.0', Accept: 'application/json' },
         signal: AbortSignal.timeout(timeoutMs),
-    }));
+    });
+    const res = process.env.PROTEIN_ML_LOCAL_ONLY==='true'?await request():await withMarketDataGateway(url, {},request);
     if (!res.ok) throw new Error(`HTTP ${res.status} en ${url}`);
     return res.json();
 }
@@ -107,9 +109,9 @@ function parseEuroPrice(str) {
     return Number.isFinite(v) && v > 0 ? v : null;
 }
 
-async function fetchDgAgriMultiYear() {
+async function fetchDgAgriMultiYear({recentOnly=false}={}) {
     const endDmy = TODAY.split('-').reverse().join('/');
-    const windows = [
+    const windows = recentOnly?[{beginDate:new Date(Date.parse(TODAY)-60*86400000).toISOString().slice(0,10).split('-').reverse().join('/'),endDate:endDmy}]:[
         { beginDate: '01/01/2021', endDate: '31/12/2022' },
         { beginDate: '01/01/2023', endDate: '31/12/2024' },
         { beginDate: '01/01/2025', endDate: endDmy },
@@ -163,7 +165,7 @@ async function fetchDgAgriMultiYear() {
         const byCountry = new Map();
         const winResults = await Promise.allSettled(windows.map(win => {
             const url = `https://api.tech.ec.europa.eu/agrifood/api/${cfg.endpoint}?${new URLSearchParams({ ...cfg.params, ...win })}`;
-            return fetchJson(url, { timeoutMs: 22000 });
+            return fetchJson(url, { timeoutMs: 22000 }).catch(error=>recentOnly?fetchJson(url,{timeoutMs:22000}):Promise.reject(error));
         }));
         for (const wr of winResults) {
             if (wr.status !== 'fulfilled' || !Array.isArray(wr.value)) continue;
@@ -181,7 +183,7 @@ async function fetchDgAgriMultiYear() {
         const baseUrl = `https://api.tech.ec.europa.eu/agrifood/api/${cfg.endpoint}?${new URLSearchParams(cfg.params)}`;
         for (const [cc, dateMap] of byCountry.entries()) {
             const points = [...dateMap.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, value]) => ({ date, value }));
-            if (points.length < 15) continue;
+            if (points.length < (recentOnly?1:15)) continue;
             built.push({
                 symbol: `${cfg.prefix}-${cc}`,
                 label: `${cfg.labelBase} · ${countryNames[cc] || cc}`,
@@ -313,9 +315,10 @@ function parseUsDate(str) {
     return m ? `${m[3]}-${m[1]}-${m[2]}` : '';
 }
 
-async function fetchUsdaAmsDaily() {
+async function fetchUsdaAmsDaily({recentOnly=false}={}) {
     const endUs = `${TODAY.slice(5, 7)}/${TODAY.slice(8, 10)}/${TODAY.slice(0, 4)}`;
-    const startUs = '01/01/2025';
+    const startDate=new Date(Date.parse(TODAY)-60*86400000).toISOString().slice(0,10);
+    const startUs = recentOnly?`${startDate.slice(5,7)}/${startDate.slice(8,10)}/${startDate.slice(0,4)}`:'01/01/2025';
     const porkUrl = `https://mpr.datamart.ams.usda.gov/services/v1.1/reports/2498/Cutout%20and%20Primal%20Values?q=${encodeURIComponent(`report_date=${startUs}:${endUs}`)}`;
     const beefUrl = `https://mpr.datamart.ams.usda.gov/services/v1.1/reports/2453/Current%20Cutout%20Values?q=${encodeURIComponent(`report_date=${startUs}:${endUs}`)}`;
 
@@ -323,8 +326,8 @@ async function fetchUsdaAmsDaily() {
     const derivedSpreads = {};
 
     const [porkRes, beefRes] = await Promise.allSettled([
-        fetchJson(porkUrl, { timeoutMs: 22000 }),
-        fetchJson(beefUrl, { timeoutMs: 22000 }),
+        fetchJson(porkUrl, { timeoutMs: 22000 }).catch(error=>recentOnly?fetchJson(porkUrl,{timeoutMs:22000}):Promise.reject(error)),
+        fetchJson(beefUrl, { timeoutMs: 22000 }).catch(error=>recentOnly?fetchJson(beefUrl,{timeoutMs:22000}):Promise.reject(error)),
     ]);
 
     const extractMap = (results, field) => {
@@ -455,7 +458,7 @@ function parseSniimAllRows(html, id) {
     return out;
 }
 
-async function fetchMexicoSniimHistory({ monthsBack = 12 } = {}) {
+async function fetchMexicoSniimHistory({ monthsBack = 36, maxPlazasPerSpecies=24, minObservations=20,requestText=fetchText } = {}) {
     const BASE = 'https://www.economia-sniim.gob.mx/SNIIM-Pecuarios-Nacionales/';
     const specs = [
         { id: 'pork', species: 'cerdo', endpoint: 'e_Can.asp', params: { Var: 'Por' }, cadence: 'daily', priceBasis: 'carcass', topPlazas: 6 },
@@ -497,15 +500,16 @@ async function fetchMexicoSniimHistory({ monthsBack = 12 } = {}) {
                     origen: '0',
                 });
                 const url = `${BASE}${sp.endpoint}?${qs}`;
-                const html = await fetchText(url, { timeoutMs: 14000, encoding: 'latin1' });
+                const html = await requestText(url, { timeoutMs: 14000, encoding: 'latin1' });
                 return parseSniimAllRows(html, sp.id);
             }));
             for (const res of settled) {
                 if (res.status !== 'fulfilled') continue;
                 for (const row of res.value) {
                     const key = `${row.market}|||${row.category}`;
-                    if (!byMarketCat.has(key)) byMarketCat.set(key, { market: row.market, category: row.category, map: new Map() });
-                    byMarketCat.get(key).map.set(row.date, row.value);
+                    if (!byMarketCat.has(key)) byMarketCat.set(key, { market: row.market, category: row.category, map: new Map(),conflicts:new Set() });
+                    const entry=byMarketCat.get(key);if(entry.map.has(row.date)&&entry.map.get(row.date)!==row.value)entry.conflicts.add(row.date);
+                    entry.map.set(row.date, row.value);
                 }
             }
         }
@@ -514,24 +518,28 @@ async function fetchMexicoSniimHistory({ monthsBack = 12 } = {}) {
         const candidates = [...byMarketCat.values()]
             .map(entry => {
                 const points = [...entry.map.entries()]
+                    .filter(([date])=>!entry.conflicts.has(date))
                     .sort(([a], [b]) => a.localeCompare(b))
                     .map(([date, value]) => ({ date, value }));
                 return { ...entry, points, lastDate: points.at(-1)?.date || '' };
             })
-            .filter(c => c.points.length >= 20 && c.lastDate >= '2026-06-01')
+            .filter(c => c.points.length >= minObservations && c.lastDate >= new Date(Date.parse(TODAY)-120*86400000).toISOString().slice(0,10))
             .sort((a, b) => b.points.length - a.points.length || b.lastDate.localeCompare(a.lastDate));
 
+        // Give distinct entities a first pass, then retain other exact presentations.
+        const coveredStates=new Set(),balanced=[],remaining=[];
+        for(const candidate of candidates){const code=stateFromMarket(candidate.market)?.code;if(code&&!coveredStates.has(code)){coveredStates.add(code);balanced.push(candidate);}else remaining.push(candidate);}
         const pickedMarkets = new Set();
         let rank = 0;
-        for (const cand of candidates) {
-            const marketSlug = cand.market.slice(0, 26).toLowerCase();
+        for (const cand of [...balanced,...remaining]) {
+            const marketSlug = cand.market+'|'+cand.category;
             if (pickedMarkets.has(marketSlug)) continue;
             pickedMarkets.add(marketSlug);
             rank += 1;
             const st = stateFromMarket(cand.market);
-            const code = st?.code || `P${rank}`;
+            const code = st?.code || 'UNK';
             builtSeries.push({
-                symbol: `MX-SNIIM-${sp.species.toUpperCase()}-${code}-${rank}`,
+                symbol: `MX-SNIIM-${sp.species.toUpperCase()}-${code}-${crypto.createHash('sha256').update(marketSlug).digest('hex').slice(0,8)}`,
                 label: `${cand.category} · ${cand.market}`,
                 species: sp.species,
                 region: 'MX',
@@ -549,7 +557,7 @@ async function fetchMexicoSniimHistory({ monthsBack = 12 } = {}) {
                 url: `${BASE}${sp.endpoint}`,
                 points: cand.points,
             });
-            if (rank >= sp.topPlazas) break;
+            if (rank >= maxPlazasPerSpecies) break;
         }
         console.log(`[SNIIM MX] ${sp.species}: ${rank} plazas principales extraídas (total candidatas: ${candidates.length})`);
     }
@@ -821,7 +829,7 @@ async function runProteinTrainingPipeline({ closedLoopFeedback = null, seedOutOf
     // ── B) Descarga Masiva de Proteínas por Región ──────────────────────────
     console.log('[2/5] Descargando históricos oficiales: México SNIIM, EE. UU. (USDA/FRED/CME), Europa (DG AGRI), Global (IMF)...');
     const [mxSniim, euDgAgri, usAmsBundle, fredResults] = await Promise.all([
-        fetchMexicoSniimHistory({ monthsBack: 24 }),
+        fetchMexicoSniimHistory({ monthsBack: 36 }),
         fetchDgAgriMultiYear(),
         fetchUsdaAmsDaily(),
         Promise.allSettled([
@@ -1046,4 +1054,4 @@ if (require.main === module) {
         });
 }
 
-module.exports = { runProteinTrainingPipeline };
+module.exports = { runProteinTrainingPipeline,fetchMexicoSniimHistory,parseSniimAllRows,refreshToday,fetchDgAgriMultiYear,fetchUsdaAmsDaily };

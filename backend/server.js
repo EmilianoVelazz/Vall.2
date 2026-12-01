@@ -334,6 +334,7 @@ if (require.main === module && RUN_BACKGROUND_JOBS) {
 
 // ── Inicio del servidor ───────────────────────────────────────────────────────
 if (require.main === module) {
+    if(process.env.PROTEIN_ML_LOCAL_ONLY==='true'&&process.env.VALL_REPORT_STORAGE_LOCAL_ONLY==='true')require('./ml/local-protein-observer').startLocalProteinObserver();
     const server = app.listen(PORT, () => {
         // These public brand assets are identical for every report. Preparing
         // them once at startup keeps image decoding out of the first preview.

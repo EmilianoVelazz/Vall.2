@@ -59,6 +59,7 @@ function requestedMexicoStates(message, mexicoContext = false) {
 function stateFromMarket(market) {
     const text = normalizeForIntent(market);
     const prefix = text.split(':')[0].replace(/\./g,'').trim();
+    if(/^edo\s*mex$/.test(prefix))return STATES.find(state=>state.code==='MEX');
     const abbreviation = text.match(/^([a-z.]{2,8})(?=\s|:)/)?.[1].replace(/\./g,'');
     return [...STATES].sort((a,b)=>b.normalized.length-a.normalized.length).find(state=>state.normalized===prefix
         || text.startsWith(state.normalized+' ') || new RegExp('^(?:'+state.prefix+')$').test(prefix)

@@ -17,6 +17,7 @@ const manifest = {version: PROTEIN_ML_VERSION, validationProtocol: artifact.vali
     abstainedSeries: artifact.stats.abstainedSeries,
     notice: 'Validación histórica interna; no equivale a resultados prospectivos ni garantiza rendimientos.'};
 fs.mkdirSync(folder, {recursive: true});
-fs.writeFileSync(path.join(folder, 'protein-v7.seed.json.gz'), packed);
-fs.writeFileSync(path.join(folder, 'protein-v7.seed.json'), JSON.stringify(manifest, null, 2) + '\n');
+const seedName='protein-v'+PROTEIN_ML_VERSION.match(/-v(\d+)/)[1]+'.seed.json';
+fs.writeFileSync(path.join(folder, seedName+'.gz'), packed);
+fs.writeFileSync(path.join(folder, seedName), JSON.stringify(manifest, null, 2) + '\n');
 console.log(JSON.stringify(manifest));

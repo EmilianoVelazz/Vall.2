@@ -282,6 +282,7 @@ function buildMarranasChart({ message = '' } = {}) {
         const artifact = loadCachedProteinML();
         if (!artifact?.available && !artifact?.summary?.bySpecies) return null;
         const norm = normalizeForIntent(message);
+        const {scope,forecasts:scoped,species:requestedSpecies}=require('../ml/protein-context-scope').scopedProteinForecasts(artifact,message);
         const order = [
             ['cerdo', 'Cerdo'],
             ['res', 'Res'],
@@ -290,16 +291,18 @@ function buildMarranasChart({ message = '' } = {}) {
         ];
 
         if (/\b(?:paridad|importaci|arbitraje|frontera|landed|puesta)\b/i.test(norm) && artifact.importParity?.bySpecies) {
+            if(scope.profile.mexicoStates.length||scope.profile.mexicoCities.length||scope.profile.priceBasis)return null;
             const rows = order
+                .filter(([id])=>!requestedSpecies.length||requestedSpecies.includes(id))
                 .map(([id, label]) => ({ id, label, entry: artifact.importParity.bySpecies[id] }))
                 .filter(r => r.entry?.mexicoBenchmark?.priceMxnKg > 0 && r.entry?.primaryParity?.landedMxnKg > 0);
             if (rows.length >= 2) {
                 return {
                     type: 'bar',
                     view: 'bar',
-                    title: 'ORION ML · Paridad de Importación hacia México (MXN/kg)',
-                    subtitle: `Mediana SNIIM México vs paridad puesta en frontera (USD/MXN=${artifact.importParity.fxRates?.usdMxn ?? '—'})`,
-                    insight: rows.map(r => `${r.label}: ${r.entry.primaryParity.spreadPct > 0 ? '+' : ''}${r.entry.primaryParity.spreadPct}% (${r.entry.primaryParity.signal})`).join(' · '),
+                    title: 'ORION ML · Escenario ilustrativo de paridad hacia México (MXN/kg)',
+                    subtitle: `Incluye flete supuesto; presentaciones y fechas requieren homologación. USD/MXN=${artifact.importParity.fxRates?.usdMxn ?? '—'}`,
+                    insight: 'No es una oferta en firme ni acredita un arbitraje: faltan costos, permisos, aranceles y presentación contractual del usuario.',
                     unit: 'MXN/kg',
                     source: 'ORION ML · SNIIM MX + USDA AMS / CEPEA / DG AGRI / FMI',
                     labels: rows.map(r => r.label),
@@ -312,7 +315,9 @@ function buildMarranasChart({ message = '' } = {}) {
         }
 
         if (/\b(?:nlp|sanidad|sanitari|h5n1|influenza|gripe aviar|peste porcina|barrenador|screwworm|brote)\b/i.test(norm) && artifact.nlpEvents?.bySpecies) {
+            if(scope.profile.countries.length||scope.profile.mexicoStates.length)return null;
             const rows = order
+                .filter(([id])=>!requestedSpecies.length||requestedSpecies.includes(id))
                 .map(([id, label]) => ({ id, label, ev: artifact.nlpEvents.bySpecies[id] }))
                 .filter(r => r.ev && Number.isFinite(r.ev.riskScore));
             if (rows.length >= 2) {
@@ -332,15 +337,18 @@ function buildMarranasChart({ message = '' } = {}) {
             }
         }
 
+        const codes=[...new Set(scoped.flatMap(item=>(item.horizons || []).map(h=>h.code)))];
+        const common=scope.horizonCode || codes.sort((a,b)=>new Set(scoped.filter(item=>item.horizons.some(h=>h.code===b)).map(item=>item.species)).size-new Set(scoped.filter(item=>item.horizons.some(h=>h.code===a)).map(item=>item.species)).size)[0];
+        const comparable=scoped.map(item=>({...item,forecast:item.horizons.find(h=>h.code===common)})).filter(item=>item.forecast);
         const rows = order
-            .map(([id, label]) => ({ id, label, sum: artifact.summary?.bySpecies?.[id] }))
+            .map(([id, label]) => {const items=comparable.filter(item=>item.species===id),up=items.length?items.reduce((sum,item)=>sum+item.forecast.probUpPct,0)/items.length:null;return {id,label,sum:items.length?{avgProbUpPct:up,avgProbDownPct:100-up}:null};})
             .filter(r => r.sum && Number.isFinite(r.sum.avgProbUpPct));
         if (rows.length < 2) return null;
         return {
             type: 'bar',
             view: 'bar',
             title: 'ORION ML · Probabilidad Direccional por Especie (%)',
-            subtitle: `${artifact.stats?.activeModels || 0} modelos activos · Exactitud WF ${artifact.stats?.avgWalkForwardDirectionalAccuracyPct ?? '—'}% · Corte ${String(artifact.generatedAt || '').slice(0, 10)}`,
+            subtitle: `${comparable.length} series del mismo horizonte (${common}) · Validación histórica, no resultados prospectivos · Corte ${String(artifact.generatedAt || '').slice(0, 10)}`,
             insight: rows.map(r => `${r.label}: ${r.sum.consensusDirection} (Subida ${r.sum.avgProbUpPct}%)`).join(' · '),
             unit: '%',
             source: `ORION ML (${artifact.version}) · Validación histórica temporal · Factores asociados`,

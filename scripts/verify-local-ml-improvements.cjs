@@ -1,0 +1,15 @@
+'use strict';
+const fs=require('node:fs'),assert=require('node:assert/strict'),path=require('node:path');
+async function main(){
+ const folder=path.resolve('output/ml-improvements-20261201'),read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
+ const old=read(path.join(folder,'protein-ml-forecasts.json.before')),before=read(path.join(folder,'protein-ml-training-corpus.json.before'));
+ const artifact=require('../backend/ml/protein-ml-engine').loadCachedProteinML(),corpus=read('backend/cache/protein-ml-training-corpus.json'),observer=read('backend/cache/protein-local-observer.json');
+ assert(artifact?.version.includes('v8.'));const currentMx=corpus.seriesCatalog.filter(s=>s.region==='MX'),previousMx=before.seriesCatalog.filter(s=>s.region==='MX');
+ assert(currentMx.length>previousMx.length);
+ const horizons=artifact.forecasts.filter(s=>s.available).flatMap(s=>s.horizons);assert(horizons.length>0);assert(horizons.every(h=>h.validation.brierScore<.25&&h.validation.brierSkillPct>0));
+ const response=await fetch('http://127.0.0.1:5273/api/marranas',{signal:AbortSignal.timeout(15000)}),data=await response.json();assert.equal(response.status,200);assert.equal(data.version,artifact.version);assert.equal(data.closedLoopAudit.localOnly,true);assert.equal(data.closedLoopAudit.origin,'local_prospective_journal');assert.equal(data.closedLoopAudit.summary.modelVersion,artifact.version);assert(observer.localOnly&&Date.now()-Date.parse(observer.checkedAt)<6*3600000);
+ const history=await fetch('http://127.0.0.1:5273/api/report-history?area=finance&key=equities',{signal:AbortSignal.timeout(10000)});assert.equal(history.status,401);
+ const result={checkedAt:new Date().toISOString(),localOnly:true,version:artifact.version,before:{totalSeries:old.stats.totalSeriesEvaluated,published:old.stats.activeModels,mexicanHistorySeries:previousMx.length,mexicanObservations:previousMx.reduce((sum,s)=>sum+s.points.length,0),publishedMexican:old.forecasts.filter(s=>s.available&&s.region==='MX').length},after:{totalSeries:artifact.forecasts.length,published:artifact.stats.activeModels,publishedHorizons:horizons.length,mexicanHistorySeries:currentMx.length,mexicanObservations:currentMx.reduce((sum,s)=>sum+s.points.length,0),mexicanEntities:new Set(currentMx.filter(s=>s.stateCode).map(s=>s.stateCode)).size,publishedMexican:artifact.forecasts.filter(s=>s.available&&s.region==='MX').length,publishedAgainstNeutralPassed:true,recalibrationAdopted:horizons.filter(h=>h.validation.probabilityCalibration?.adopted).length},tracking:data.closedLoopAudit.summary,observer,security:{historyWithoutSession:history.status},limits:['Historical validation is not prospective accuracy.','Numerical recalibration remains inactive on published horizons without prior demonstrated improvement.','Local observation worker runs while the local backend is running.']};
+ fs.writeFileSync(path.join(folder,'verification.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+}
+main().catch(error=>{console.error(error.message);process.exitCode=1;});

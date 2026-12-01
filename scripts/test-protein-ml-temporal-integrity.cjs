@@ -42,17 +42,39 @@ const mapped = engine.extractPointForecast({forecast: {value: 100, conformal80: 
 assert.equal(mapped.improvementPct, 25); assert.equal(mapped.calibration80CoveragePct, 80);
 assert.equal(mapped.conformal80CoveragePct, null, 'La cobertura de calibración no se presenta como cobertura validada');
 
+const abstentionDiagnostics = engine.buildAbstentionDiagnostics([
+    {symbol: 'ACTIVE', species: 'cerdo', region: 'MX', available: true, horizons: [{eligible: true}],
+        rejectedHorizons: [{reasons: ['price_baseline_not_beaten', 'invalid_prediction_interval']}]},
+    {symbol: 'STALE', species: 'pollo', region: 'EU', available: false, publicationReasons: ['stale_observations']},
+    {symbol: 'NO-EDGE', species: 'cerdo', region: 'MX', available: false,
+        rejectedHorizons: [{reasons: ['price_baseline_not_beaten', 'insufficient_price_validation']}]},
+]);
+assert.equal(abstentionDiagnostics.series, 3);
+assert.equal(abstentionDiagnostics.publishedSeries, 1);
+assert.equal(abstentionDiagnostics.abstainedSeries, 2);
+assert.equal(abstentionDiagnostics.rejectedHorizons, 2);
+assert.deepEqual(abstentionDiagnostics.reasons.price_baseline_not_beaten,
+    {series: 2, fullyAbstainedSeries: 1, rejectedHorizons: 2});
+assert.equal(abstentionDiagnostics.reasons.stale_observations.fullyAbstainedSeries, 1);
+assert.equal(abstentionDiagnostics.bySpecies.cerdo.abstainedSeries, 1);
+assert.equal(abstentionDiagnostics.byRegion.MX.publishedSeries, 1);
+
 const valid = {point: {improvementPct: 15, evaluationPoints: 20}, directional: {available: true, validationProtocol: policy.VALIDATION_PROTOCOL,
-    evalWindows: 20, directionalAccuracyPct: 65, baselineAccuracyPct: 55, brierSkillPct: 10},
+    evalWindows: 20, directionalAccuracyPct: 65, baselineAccuracyPct: 55, brierSkillPct: 10,brierScore:.2},
     freshness: {fresh: true}, target: '2026-12-01', now: Date.parse('2026-11-26')};
 assert.deepEqual(policy.publicationReasons(valid), []);
+assert(policy.publicationReasons({...valid,directional:{...valid.directional,brierScore:.25}}).includes('neutral_probability_not_beaten'));
 for (const [field, value] of [['evalWindows', 4], ['directionalAccuracyPct', 50], ['brierSkillPct', -2]]) {
     assert(policy.publicationReasons({...valid, directional: {...valid.directional, [field]: value}}).length);
 }
 assert(policy.publicationReasons({...valid, point: null}).includes('price_baseline_not_beaten'));
 assert(policy.publicationReasons({...valid, target: '2026-11-25'}).includes('target_not_in_future'));
-const short = engine.forecastProteinSeries({...definition, points: points.slice(-18)}, {}, {now});
+const short = engine.forecastProteinSeries({...definition, points: points.slice(-8)}, {}, {now});
 assert.equal(short.available, false); assert.equal(short.primaryForecast, null);
+assert.deepEqual(short.publicationReasons, ['insufficient_observations']);
+const noHorizon = engine.forecastProteinSeries({...definition, points: points.slice(-12)}, {}, {now});
+assert.equal(noHorizon.available, false);
+assert.deepEqual(noHorizon.publicationReasons, ['insufficient_horizon_windows']);
 const stale = engine.forecastProteinSeries(definition, {}, {now: now + 50 * 86400000});
 assert.equal(stale.available, false); assert(stale.publicationReasons.includes('stale_observations'));
 assert.equal(policy.targetDate('2026-11-20', 5, 'daily'), '2026-11-27');

@@ -22,6 +22,12 @@ assert.match(artifact.dataFingerprint, /^[a-f0-9]{64}$/);
 const active = artifact.forecasts.filter(item => item.available);
 assert.equal(artifact.stats.activeModels, active.length);
 assert.equal(artifact.stats.abstainedSeries, artifact.forecasts.length - active.length);
+const abstentions = artifact.stats.abstentionDiagnostics;
+assert.equal(abstentions.series, artifact.forecasts.length);
+assert.equal(abstentions.publishedSeries, active.length);
+assert.equal(abstentions.abstainedSeries, artifact.stats.abstainedSeries);
+assert(Object.keys(abstentions.reasons).length > 0, 'El artefacto debe explicar las causas de abstención');
+assert.equal(abstentions.bySpecies.cerdo.series, artifact.forecasts.filter(item => item.species === 'cerdo').length);
 
 // La cobertura refleja solo modelos que superaron la validación, sin cuotas artificiales.
 for (const sp of Object.keys(SPECIES_META)) {
@@ -51,6 +57,7 @@ for (const item of artifact.forecasts.filter(f => f.available)) {
         assert(h.validation.evalWindows >= MIN_VALIDATION_WINDOWS);
         assert(h.validation.walkForwardDirectionalAccuracyPct > h.validation.baselineAccuracyPct + 1);
         assert(h.validation.brierSkillPct > 0 && h.validation.maeImprovementPct > 0);
+        assert(h.validation.brierScore<.25,'Toda probabilidad publicada supera la referencia neutral 50/50');
         assert(!/heuristic|fallback|baseline/.test(h.modelUsed));
         if (h.validation.intervalCoverageScope === 'calibration_only') assert.equal(h.validation.conformal80CoveragePct, null);
     }
@@ -157,7 +164,8 @@ const cDir = buildMarranasChart({ message: 'Pronóstico VALL-Proteínas para pro
 const cPar = buildMarranasChart({ message: 'Paridad de importación hacia México en MXN/kg' });
 const cNlp = buildMarranasChart({ message: 'Riesgo sanitario NLP por H5N1 y gusano barrenador' });
 const coveredSpecies = Object.values(artifact.summary.bySpecies).filter(sum => sum.seriesCount > 0).length;
-assert(coveredSpecies < 2 ? cDir === null : cDir && cDir.datasets.length === 2 && cDir.labels.length === coveredSpecies, 'Gráfica direccional refleja cobertura validada');
+assert(coveredSpecies < 2 ? cDir === null : cDir && cDir.datasets.length === 2 && cDir.labels.length<=coveredSpecies && cDir.subtitle.includes('mismo horizonte'), 'Gráfica direccional compara solo cobertura validada de un mismo plazo');
+assert.equal(buildMarranasChart({message:'Predice el huevo en Puebla para una semana'}),null,'La gráfica tampoco sustituye Puebla por Veracruz ni por otros productos');
 assert(cPar && cPar.unit === 'MXN/kg' && cPar.labels.length === 4, 'Gráfica de paridad MXN/kg MARRANAS válida');
 assert(cNlp && cNlp.labels.length === 4, 'Gráfica de riesgo NLP MARRANAS válida');
 

@@ -1,0 +1,11 @@
+{
+  "version": "orion-protein-ml-v8.0-calibrated",
+  "validationProtocol": "purged_prequential_calibrated_v2",
+  "generatedAt": "2026-12-01T16:03:28.315Z",
+  "dataFingerprint": "cc5726f7c5f8e0ab7f395b03a6c54d676ba13914d286e7ebf35265308c3abc70",
+  "sha256": "bd915713361949b56ac5139827595968125e9611a1d8ac5114e6e91c68ba6a9f",
+  "totalSeries": 145,
+  "publishedSeries": 10,
+  "abstainedSeries": 135,
+  "notice": "Validación histórica interna; no equivale a resultados prospectivos ni garantiza rendimientos."
+}

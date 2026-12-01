@@ -18,8 +18,9 @@ const seed = {version: MODEL_VERSION, validationProtocol: VALIDATION_PROTOCOL, g
         primaryForecast: eligible, horizons: [eligible, {...eligible, code: 'expired', targetDate: today}]}]};
 function pack(value, hashOverride) {
     const packed = gzipSync(Buffer.from(JSON.stringify(value)));
-    fs.writeFileSync(path.join(folder, 'protein-v7.seed.json.gz'), packed);
-    fs.writeFileSync(path.join(folder, 'protein-v7.seed.json'), JSON.stringify({
+    const name='protein-v'+MODEL_VERSION.match(/-v(\d+)/)[1]+'.seed.json';
+    fs.writeFileSync(path.join(folder, name+'.gz'), packed);
+    fs.writeFileSync(path.join(folder, name), JSON.stringify({
         sha256: hashOverride || crypto.createHash('sha256').update(packed).digest('hex')}));
 }
 try {

@@ -1,0 +1,53 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {fitCalibration,calibrateMetaResult}=require('../backend/ml/probability-calibration');
+const {reviewLocalProteinForecasts}=require('../backend/ml/local-protein-tracking');
+{
+ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{acquireLocalProteinLock}=require('../backend/ml/local-protein-lock');
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'vall-local-ml-lock-')),file=path.join(directory,'test.lock');
+ try{const release=acquireLocalProteinLock(file);try{assert.throws(()=>acquireLocalProteinLock(file),error=>error.code==='ML_LOCAL_BUSY');}finally{release();}const next=acquireLocalProteinLock(file);next();}finally{fs.rmdirSync(directory);}
+}
+assert.equal(require('../backend/services/mexico-price-scope').stateFromMarket('Edo. Méx. : Tlalnepantla').code,'MEX');
+const date=index=>new Date(Date.UTC(2026,0,index+1)).toISOString().slice(0,10);
+const rows=Array.from({length:60},(_,i)=>({cutoff:date(i*2),targetDate:date(i*2+1),probabilityUp:.95,baselineProbabilityUp:.5,actualUp:i%2}));
+const calibrated=calibrateMetaResult({available:true,probUp:.95,evaluationWindows:rows},date(130),.5);
+assert(calibrated.calibration.calibratedBrierScore<calibrated.calibration.rawBrierScore);
+assert(calibrated.probUp<.95&&calibrated.probUp>=.5);
+for(const row of calibrated.evaluationWindows)assert(!row.calibrationTrainedThrough||row.calibrationTrainedThrough<=row.cutoff);
+const cutoff=rows[20].cutoff,changed=rows.map(row=>row.targetDate>cutoff?{...row,actualUp:1-row.actualUp}:row);
+const mutation=calibrateMetaResult({available:true,probUp:.95,evaluationWindows:changed},date(130),.5);
+assert.equal(mutation.evaluationWindows[20].probabilityUp,calibrated.evaluationWindows[20].probabilityUp,'Los resultados futuros no alteran la calibración pasada');
+assert.equal(fitCalibration(rows.slice(0,5),date(50)).weight,1,'Una muestra corta conserva el modelo original');
+const series={symbol:'SYNTHETIC-MX',species:'huevo',region:'MX',countryCode:'MX',market:'Plaza sintética Puebla',category:'Huevo blanco mayoreo',priceBasis:'wholesale',unit:'MXN/kg',cadence:'weekly',source:'Fuente de prueba',points:[{date:'2026-01-01',value:100}]};
+const artifact={version:'SYNTHETIC-V8',generatedAt:'2026-01-02T12:00:00Z',forecasts:[{...series,lastValue:100,horizons:[{code:'1w',targetDate:'2026-01-09',eligible:true,projectedValue:105,probUpPct:60,low80:95,high80:115}]}]};
+const initial=reviewLocalProteinForecasts({artifact,seriesCatalog:[series],now:Date.parse('2026-01-02T13:00:00Z')});
+assert.equal(initial.audit.summary.trackedPredictions,1);assert.equal(initial.audit.summary.futureTargets,1);assert.equal(initial.audit.summary.directionalHitRatePct,null);
+const due=reviewLocalProteinForecasts({journal:initial.journal,artifact,seriesCatalog:[series],now:Date.parse('2026-01-10')});assert.equal(due.audit.summary.awaitingObservation,1);assert.equal(due.audit.summary.totalEvaluated,0);
+const observed={...series,points:[...series.points,{date:'2026-01-09',value:110},{date:'2026-01-15',value:999}]};
+const evaluated=reviewLocalProteinForecasts({journal:due.journal,artifact,seriesCatalog:[observed],now:Date.parse('2026-01-10')});assert.equal(evaluated.audit.summary.totalEvaluated,1);assert.equal(evaluated.audit.recentEvaluations[0].actualValue,110);
+assert.equal(evaluated.audit.summary.baselineImprovementPct,50);
+const unitMismatch=reviewLocalProteinForecasts({journal:initial.journal,artifact,seriesCatalog:[{...observed,unit:'USD/kg'}],now:Date.parse('2026-01-10')});assert.equal(unitMismatch.audit.summary.totalEvaluated,0);
+const wrongWeek=reviewLocalProteinForecasts({journal:initial.journal,artifact,seriesCatalog:[{...observed,points:[{date:'2026-01-16',value:110}]}],now:Date.parse('2026-01-17')});assert.equal(wrongWeek.audit.summary.totalEvaluated,0,'El precio de otra semana no valida el objetivo que falta');
+const late=reviewLocalProteinForecasts({artifact,seriesCatalog:[observed],now:Date.parse('2026-01-10')});assert.equal(late.journal.predictions.length,0,'No reconstruir un pronóstico vencido como si fuera prospectivo');
+const revision=reviewLocalProteinForecasts({journal:evaluated.journal,artifact,seriesCatalog:[{...observed,points:[{date:'2026-01-09',value:120}]}],now:Date.parse('2026-01-11')});
+assert.equal(revision.audit.summary.totalEvaluated,0);assert.equal(revision.audit.summary.revisedObservations,1);assert.equal(revision.journal.evaluations[0].actualValue,110,'La evaluación original se conserva inmutable');
+const again=reviewLocalProteinForecasts({journal:evaluated.journal,artifact,seriesCatalog:[observed],now:Date.parse('2026-01-10')});assert.equal(again.journal.evaluations.length,1);
+const secondArtifact={...artifact,generatedAt:'2026-01-03T12:00:00Z'};
+const second=reviewLocalProteinForecasts({journal:initial.journal,artifact:secondArtifact,seriesCatalog:[series],now:Date.parse('2026-01-03T13:00:00Z')});
+const double=reviewLocalProteinForecasts({journal:second.journal,artifact:secondArtifact,seriesCatalog:[observed],now:Date.parse('2026-01-10')});assert.equal(double.audit.summary.totalEvaluated,1,'Un objetivo se cuenta una vez aunque se emita en dos cortes');
+process.env.PROTEIN_ML_LOCAL_ONLY='true';
+require('../backend/ml/protein-ml-closed-loop').evaluateDueProteinPredictions().then(result=>assert.equal(result.status,'disabled','El ciclo local no abre la base compartida')).catch(error=>{console.error(error);process.exitCode=1;});
+console.log('Calibración causal, comparación 50/50, seguimiento local, identidad/unidades, ausencia de anticipación, revisiones e idempotencia: OK.');
+(async()=>{
+ const {fetchMexicoSniimHistory,refreshToday}=require('./train-protein-ml.cjs');refreshToday(Date.parse('2026-12-01'));
+ const markets=['AGS: Rastro A','AGS: Rastro B','Edo. Méx. : Atizapán'];
+ const html=places=>'<table>'+places.map(m=>'<tr><td>'+m+'</td></tr>'+Array.from({length:23},(_,i)=>'<tr><td>'+String(i+1).padStart(2,'0')+'/11/2026</td><td>Supremo</td><td>65</td><td>70</td><td>80</td><td>-</td><td>-</td></tr>').join('')).join('')+'</table>';
+ const request=places=>async url=>url.includes('Var=Por')?html(places):'<table></table>';
+ const all=await fetchMexicoSniimHistory({monthsBack:1,maxPlazasPerSpecies:24,requestText:request(markets)}),reverse=await fetchMexicoSniimHistory({monthsBack:1,maxPlazasPerSpecies:24,requestText:request([...markets].reverse())});
+ assert.equal(all.length,3);for(const source of all)assert.equal(reverse.find(item=>item.market===source.market).symbol,source.symbol,'Reordenar plazas no cambia la identidad histórica');
+ const balanced=await fetchMexicoSniimHistory({monthsBack:1,maxPlazasPerSpecies:2,requestText:request(markets)});assert.deepEqual(balanced.map(s=>s.stateCode).sort(),['AGS','MEX']);
+ assert(all.every(s=>s.category==='Canal de cerdo · Supremo'&&s.unit==='MXN/kg'&&s.points.length===23));
+ const weekly=await fetchMexicoSniimHistory({monthsBack:1,maxPlazasPerSpecies:24,minObservations:1,requestText:async url=>url.includes('e_Hue.asp')?'<table><tr><td>PUE: Central de Puebla</td></tr><tr><td>25/11/2026</td><td>Huevo blanco</td><td>Mayoreo</td><td>35</td><td>36</td><td>35.5</td></tr></table>':'<table></table>'});
+ assert.equal(weekly.length,1);assert.equal(weekly[0].points.length,1,'El observador acepta una publicación nueva sin exigir historia para reentrenar');assert.equal(weekly[0].stateCode,'PUE');
+ console.log('Históricos: identidad estable, presentación exacta y selección de entidades independientes: OK.');
+})().catch(error=>{console.error(error);process.exitCode=1;});

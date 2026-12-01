@@ -1,8 +1,8 @@
 'use strict';
 const DAY = 86_400_000;
-const VALIDATION_PROTOCOL = 'purged_prequential_v1';
+const VALIDATION_PROTOCOL = 'purged_prequential_calibrated_v2';
 const MIN_VALIDATION_WINDOWS = 12;
-const MODEL_VERSION = 'orion-protein-ml-v7.0-purged';
+const MODEL_VERSION = 'orion-protein-ml-v8.0-calibrated';
 
 function targetDate(lastDate, steps, cadence) {
     const date = new Date(lastDate + 'T00:00:00Z');
@@ -39,6 +39,7 @@ function publicationReasons({point, directional, freshness, target, now}) {
     if (!(Number.isFinite(directional?.directionalAccuracyPct) && Number.isFinite(directional?.baselineAccuracyPct)
         && directional.directionalAccuracyPct > directional.baselineAccuracyPct + 1)) reasons.push('directional_baseline_not_beaten');
     if (!(Number.isFinite(directional?.brierSkillPct) && directional.brierSkillPct > 0)) reasons.push('probabilities_not_improved');
+    if (!(Number.isFinite(directional?.brierScore) && directional.brierScore < .25)) reasons.push('neutral_probability_not_beaten');
     return reasons;
 }
 

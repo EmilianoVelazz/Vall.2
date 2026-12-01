@@ -9,6 +9,7 @@ const { assessMultivariateForecast, estimateCrossAssetElasticities } = require('
 const { analyzeMarketAnomalies } = require('./anomaly-detector');
 const { getProteinMLContextForQuery } = require('./protein-ml-engine');
 const { CACHE_DIR } = require('../lib/config');
+const {publishableShowcase}=require('./showcase-publication');
 
 const SHOWCASE_CACHE_FILE = path.resolve(__dirname, '../cache/ml-predictions-showcase.json');
 const REPO_COMMODITY_CACHE_FILE = path.resolve(__dirname, '../cache/commodity-cache.json');
@@ -559,11 +560,11 @@ function loadCachedPredictiveShowcase() {
         if (!fs.existsSync(SHOWCASE_CACHE_FILE)) return null;
         const stat = fs.statSync(SHOWCASE_CACHE_FILE);
         if (_showcaseMemCache.data && _showcaseMemCache.mtimeMs === stat.mtimeMs) {
-            return _showcaseMemCache.data;
+            return publishableShowcase(_showcaseMemCache.data);
         }
         const parsed = JSON.parse(fs.readFileSync(SHOWCASE_CACHE_FILE, 'utf8'));
         _showcaseMemCache = { mtimeMs: stat.mtimeMs, data: parsed };
-        return parsed;
+        return publishableShowcase(parsed);
     } catch { /* recalcular */ }
     return null;
 }
@@ -574,6 +575,7 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
     const folded = String(queryText || '').toLowerCase();
     const relevant = showcase.assets.filter(asset => {
         const sym = asset.symbol.toLowerCase();
+        if(/^(?:he|le)=f$/.test(sym)&&!/\bfuturos?\b|\bcme\b|lean hogs|live cattle/.test(folded))return false;
         if (folded.includes(sym)) return true;
         if ((/\bfx\b|d[oó]lar|usd|mxn|eur|cambio|divisa|tesorer[ií]a|finanzas|mexico|overview/.test(folded)) && (sym.includes('usdmxn') || sym.includes('eurusd'))) return true;
         if ((/\bgrains?\b|ma[ií]z|corn|grano|alimento|forraje|mercados|overview/.test(folded)) && (sym.includes('zc=f') || sym.includes('corn'))) return true;
@@ -583,7 +585,7 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
         if ((/\bproteins?\b|res|bovino|cattle|ganado|mx_proteins/.test(folded)) && sym.includes('le=f')) return true;
         if ((/\benergy|metals?\b|petr[oó]leo|wti|crudo|energ[ií]a|gas|cobre|aluminio|flete/.test(folded)) && (sym.includes('cl=f') || sym.includes('wti') || sym.includes('natgas') || sym.includes('copper'))) return true;
         if ((/\bequities\b|ipc|bolsa|bmv|mx_bolsa|acci[oó]n|emisora|finanzas/.test(folded)) && (sym.includes('mxx') || sym.includes('grumab'))) return true;
-        return /pron[oó]stic|predicci|proyecci|escenario|futuro|tendencia/.test(folded);
+        return /\bloopus\b|\b(?:todos los|inventario de) (?:modelos|pron[oó]sticos)\b/.test(folded);
     }).slice(0, stripNumbers ? 6 : 4);
 
     const proteinContext = includeProtein ? getProteinMLContextForQuery(queryText, { stripNumbers, limit: stripNumbers ? 6 : 8 }) : '';
@@ -608,8 +610,8 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
         return [
             'METODOLOGÍA PREDICTIVA WALK-FORWARD Y MULTIVARIABLE (Proyecto Loopus ML · sólo guía analítica cualitativa, sin introducir cifras nuevas):',
             ...relevant.map(a => {
-                const best = a.horizons.find(h => h.eligible) || a.horizons[0];
-                return `- [${a.label}]: Régimen ${a.regime?.regimeLabel || 'normal'} (${a.regime?.trendLabel || 'estable'}). Motor validado: ${best?.selectedStrategy || 'ensamble adaptativo'} con evaluación fuera de muestra y banda empírica de incertidumbre.`;
+                const best = a.horizons.find(h => h.eligible);
+                return best?`- [${a.label}]: Régimen histórico ${a.regime?.regimeLabel || 'sin determinar'} (${a.regime?.trendLabel || 'sin determinar'}). Estrategia ${best.selectedStrategy || 'adaptativa'} con validación histórica; no acredita resultados prospectivos.`:`- [${a.label}]: no hay un objetivo vigente y aprobado para esta serie. No se presenta un modelo rechazado o vencido como pronóstico validado.`;
             }),
             ...mvNotes,
             regimeShiftNote,
@@ -619,7 +621,7 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
 
     const lines = [
         '[DEMOSTRACIÓN CUANTITATIVA Y PREDICCIONES ML · PROYECTO LOOPUS]',
-        `Resumen del laboratorio predictivo (corte ${showcase.generatedAt.slice(0, 10)}): ${showcase.summary.eligibleModelsCount}/${showcase.summary.totalModelsEvaluated} horizontes superan al baseline fuera de muestra (mejora media MAE: +${showcase.summary.avgImprovementPct}%, precisión direccional media: ${showcase.summary.avgDirectionAccuracyPct}%).`,
+        `Resumen del laboratorio predictivo (corte ${showcase.generatedAt.slice(0, 10)}): ${showcase.summary.eligibleModelsCount}/${showcase.summary.totalModelsEvaluated} horizontes tienen objetivo vigente y validación histórica aprobada. Estos resultados históricos no acreditan desempeño prospectivo.`,
     ];
     for (const asset of relevant) {
         const eligibleList = asset.horizons.filter(h => h.eligible);
@@ -628,13 +630,11 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
         if (top.eligible && top.forecast) {
             lines.push(`- ${asset.label} (${asset.symbol}, ${asset.interval}, corte ${asset.cutoff}): último=${asset.lastValue} ${asset.unit} -> pronóstico h=${top.horizon}: ${top.forecast.value} ${asset.unit} (${top.forecast.changePct >= 0 ? '+' : ''}${top.forecast.changePct}%, banda fuera de muestra: [${top.forecast.lowerBound}, ${top.forecast.upperBound}] ${asset.unit}). Motor: ${top.selectedStrategy} (MAE ${top.evaluation.modelMae} vs baseline ${top.evaluation.baselineMae}, mejora +${top.evaluation.improvementPct}%, dir. ${top.evaluation.directionAccuracyPct}%). Régimen: ${asset.regime?.regimeLabel}, ${asset.regime?.trendLabel}.`);
         } else {
-            lines.push(`- ${asset.label} (${asset.symbol}, ${asset.interval}, corte ${asset.cutoff}): último=${asset.lastValue} ${asset.unit}. Régimen: ${asset.regime?.regimeLabel}, ${asset.regime?.trendLabel}. Abstención prudente en h=${top.horizon} (MAE ${top.evaluation.modelMae} vs baseline ${top.evaluation.baselineMae}).`);
+            lines.push(`- ${asset.label} (${asset.symbol}, ${asset.interval}, corte ${asset.cutoff}): sin objetivo vigente aprobado. No extrapolar una predicción vencida ni tratarla como precio actual.`);
         }
     }
     if (showcase.crossAssetDemo && /ma[ií]z|soya|cerdo|pollo|prote[ií]na|alimento|margen| raci[oó]n|costo/.test(folded)) {
-        const d = showcase.crossAssetDemo;
-        const hogText = d.inputs?.hogsParityMxnKg?.predicted != null ? `; paridad porcina CME=${d.inputs.hogsParityMxnKg.predicted} MXN/kg.` : '.';
-        lines.push(`- Transmisión multivariable (Maíz + Soya + USD/MXN): costo estimado de ración balanceada=${d.outputs.feedCostMxnTonPredicted} MXN/ton (spot=${d.outputs.feedCostMxnTonSpot} MXN/ton, banda estrés P90=${d.outputs.feedCostMxnTonStressBand} MXN/ton)${hogText}`);
+        lines.push('El ejemplo de transmisión de costos es ilustrativo. No permite calcular la ración, el costo ni el margen del usuario sin sus ingredientes, precios físicos, fórmula, conversión y demás costos.');
     }
     try {
         const { getUnsupervisedAnomalyContext } = require('../ai/ml-unsupervised');
@@ -655,6 +655,7 @@ function resolveShowcaseForecastForSymbol(rawSymbol) {
         symbol: asset.symbol,
         interval_code: asset.interval,
         generated_at: showcase.generatedAt,
+        target_at:best.targetDate,
         horizon_code: `${best.horizon}-step`,
         predicted_value: best.forecast.value,
         predicted_change_pct: best.forecast.changePct,

@@ -8,7 +8,10 @@ async function main(){
  const read=async file=>JSON.parse(await fs.readFile('backend/cache/'+file+'.json','utf8'));
  const collections={finance:(await read('finance_executive_reports')).reports,markets:(await read('market_executive_reports')).reports,mexico:(await read('mexico-executive-reports')).reports};
  const firstSale=(await read('sniim-first-sale')).data,artifact=await read('protein-ml-forecasts');
- const fixture={available:true,...artifact,closedLoopAudit:{summary:{totalEvaluated:0,modelVersion:artifact.version,evaluationScope:'prospective_current_model_only'}}};
+ // Keep the historical-label case deterministic as live public caches become fresher.
+ // This change exists only inside this isolated UI fixture.
+ if(firstSale.prices.chicken.states[0])Object.assign(firstSale.prices.chicken.states[0],{date:'2025-03-01',cadence:'monthly'});
+ const fixture={available:true,...artifact,closedLoopAudit:{localOnly:true,summary:{totalEvaluated:0,trackedPredictions:11,futureTargets:11,awaitingObservation:0,modelVersion:artifact.version,evaluationScope:'prospective_current_model_only'}}};
  const report=collections.finance.find(item=>item.key==='equities'),previous=JSON.parse(JSON.stringify(report));
  previous.generatedAt=new Date(Date.parse(report.generatedAt)-86400000).toISOString();
  const mutate=value=>{if(!value||typeof value!=='object')return;for(const key of Object.keys(value)){if(['value','close','price'].includes(key)&&Number.isFinite(value[key]))value[key]*=.99;else mutate(value[key]);}};mutate(previous);
@@ -68,7 +71,7 @@ async function main(){
   assert.equal(await page.evaluate(()=>sessionStorage.getItem('vn_orion_report_handoff_v1')),null,'ORION consume el contexto de una sola vez');
   assert.equal(await page.locator('#vaiMessages').locator('.vai-message.user').count(),0,'El contexto queda listo para revisar; no se envía al chat automáticamente');
   await page.setViewportSize({width:1440,height:1050});await page.goto(origin+'/mercado-proteinas');
-  const track=page.locator('section[aria-labelledby="forecast-track-title"]');await track.waitFor();assert((await track.innerText()).includes('Todavía no hay resultados prospectivos'));
+  const track=page.locator('section[aria-labelledby="forecast-track-title"]');await track.waitFor();assert((await track.innerText()).includes('Todavía no hay resultados prospectivos'));assert((await track.innerText()).includes('11 objetivos registrados'));
   evaluated=true;await page.reload();await track.getByText('Resultados evaluados',{exact:false}).waitFor();
   assert((await track.innerText()).includes('50%'));await track.getByText('Ver las últimas comparaciones publicadas').click();await track.getByText('SYNTHETIC-UI-ONLY',{exact:false}).waitFor();
   await track.screenshot({path:path.join(folder,'forecast-track-synthetic-ui.png')});

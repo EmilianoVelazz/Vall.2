@@ -125,18 +125,7 @@ function foldText(text) {
 }
 
 function sanitizeSeries(points, now = Date.now()) {
-    const todayIso = new Date(now).toISOString().slice(0, 10);
-    const byDate = new Map();
-    for (const row of Array.isArray(points) ? points : []) {
-        const date = String(row?.date || '').slice(0, 10);
-        const value = Number(row?.value);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))) continue;
-        if (date > todayIso || !Number.isFinite(value) || value <= 0) continue;
-        byDate.set(date, value);
-    }
-    return [...byDate.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([date, value]) => ({ date, value }));
+    return require('./validated-series').validatedPriceSeries(points,now);
 }
 
 function horizonsForCadence(cadence) {
@@ -800,7 +789,7 @@ function buildCausalExplanation({ featureContribs = [], baseLogOdds = 0, probUpP
 }
 
 // ── Meta-Stacking Direccional v5.0 con Poda Causal Brier (6 candidatos + Paridad)
-function runWalkForwardMetaStack(aligned, { horizonSteps, feedLag, cadence, fxDriver, fxInvert, upstreamKey, cotKey = null, spreadKey = null, parityKey = null, panelPrior = null }) {
+function rawWalkForwardMetaStack(aligned, { horizonSteps, feedLag, cadence, fxDriver, fxInvert, upstreamKey, cotKey = null, spreadKey = null, parityKey = null, panelPrior = null }) {
     const n = aligned.length;
     const startIdx = 6;
     const allX = [];
@@ -855,7 +844,7 @@ function runWalkForwardMetaStack(aligned, { horizonSteps, feedLag, cadence, fxDr
             if (allY[i] === 1) upCount += 1;
             baselineHits += Number(Number(causalBase >= 0.5) === allY[i]);
             baselineBrier += (causalBase - allY[i]) ** 2;
-            evaluationWindows.push({cutoff: allCutoffs[i], targetDate: allTargets[i], panelTrainedThrough: prior.trainedThrough});
+            evaluationWindows.push({cutoff: allCutoffs[i], targetDate: allTargets[i], panelTrainedThrough: prior.trainedThrough,probabilityUp:p,baselineProbabilityUp:causalBase,actualUp:allY[i]});
             evalN += 1;
         }
         const finalLocalBase = (allY.reduce((a, b) => a + b, 0) + 1.5) / (allY.length + 3);
@@ -989,7 +978,7 @@ function runWalkForwardMetaStack(aligned, { horizonSteps, feedLag, cadence, fxDr
         baselineHits += Number(Number(localRate >= 0.5) === y);
         baselineBrierSum += (localRate - y) ** 2;
         evaluationWindows.push({cutoff: allCutoffs[i], targetDate: allTargets[i],
-            probabilityUp: pStack, baselineProbabilityUp: localRate,
+            probabilityUp: pStack, baselineProbabilityUp: localRate,actualUp:y,
             latestTrainingTarget: allTargets[knownIndices.at(-1)],
             latestWeightTarget: knownEvaluations.at(-1)?.targetDate || null,
             panelTrainedThrough: prior?.trainedThrough || null,
@@ -1113,6 +1102,13 @@ function runWalkForwardMetaStack(aligned, { horizonSteps, feedLag, cadence, fxDr
     };
 }
 
+function runWalkForwardMetaStack(aligned,options){
+    const raw=rawWalkForwardMetaStack(aligned,options),steps=options.horizonSteps;
+    const labels=aligned.slice(6,-steps).map((row,index)=>Number(aligned[index+6+steps].value>row.value));
+    const prior=(labels.reduce((sum,value)=>sum+value,0)+1.5)/(labels.length+3);
+    return require('./probability-calibration').calibrateMetaResult(raw,aligned.at(-1)?.date,prior);
+}
+
 function computeSeriesRegime(points) {
     if (!points.length) return null;
     const values = points.map(p => p.value);
@@ -1207,6 +1203,62 @@ function extractPointForecast(res, isArx = false) {
     };
 }
 
+function buildAbstentionDiagnostics(forecasts = []) {
+    const createBucket = () => ({
+        series: 0,
+        publishedSeries: 0,
+        abstainedSeries: 0,
+        publishedHorizons: 0,
+        rejectedHorizons: 0,
+        reasons: {},
+    });
+    const overall = createBucket();
+    const bySpecies = {};
+    const byRegion = {};
+
+    const addToBucket = (bucket, forecast) => {
+        bucket.series += 1;
+        if (forecast.available) bucket.publishedSeries += 1;
+        else bucket.abstainedSeries += 1;
+
+        const rejectedHorizons = Array.isArray(forecast.rejectedHorizons) ? forecast.rejectedHorizons : [];
+        const seriesReasons = new Set(Array.isArray(forecast.publicationReasons) ? forecast.publicationReasons : []);
+        const horizonCounts = new Map();
+        for (const horizon of rejectedHorizons) {
+            const reasons = new Set(Array.isArray(horizon.reasons) ? horizon.reasons : []);
+            if (reasons.size) bucket.rejectedHorizons += 1;
+            for (const reason of reasons) {
+                seriesReasons.add(reason);
+                horizonCounts.set(reason, (horizonCounts.get(reason) || 0) + 1);
+            }
+        }
+        bucket.publishedHorizons += Array.isArray(forecast.horizons)
+            ? forecast.horizons.filter(horizon => horizon.eligible).length
+            : 0;
+        if (!forecast.available && !seriesReasons.size) seriesReasons.add('unclassified_abstention');
+
+        for (const reason of seriesReasons) {
+            const stats = bucket.reasons[reason] || { series: 0, fullyAbstainedSeries: 0, rejectedHorizons: 0 };
+            stats.series += 1;
+            if (!forecast.available) stats.fullyAbstainedSeries += 1;
+            stats.rejectedHorizons += horizonCounts.get(reason) || 0;
+            bucket.reasons[reason] = stats;
+        }
+    };
+
+    for (const forecast of forecasts) {
+        addToBucket(overall, forecast);
+        const species = forecast.species || 'unknown';
+        const region = forecast.region || 'unknown';
+        bySpecies[species] ||= createBucket();
+        byRegion[region] ||= createBucket();
+        addToBucket(bySpecies[species], forecast);
+        addToBucket(byRegion[region], forecast);
+    }
+
+    return { ...overall, bySpecies, byRegion };
+}
+
 function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(), panelPrior = null, feedback = null } = {}) {
     const points = sanitizeSeries(seriesDef.points, now);
     if (points.length < 10) {
@@ -1222,6 +1274,10 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
             observations: points.length,
             available: false,
             reason: `Serie insuficiente (${points.length} observaciones; mínimo 10).`,
+            publicationReasons: ['insufficient_observations'],
+            primaryForecast: null,
+            horizons: [],
+            rejectedHorizons: [],
         };
     }
 
@@ -1377,6 +1433,8 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
                 baselineAccuracyPct: meta.available ? meta.baselineAccuracyPct : null,
                 brierScore: meta.available ? meta.brierScore : null,
                 brierSkillPct: brierSkill,
+                neutralBrierSkillPct:meta.neutralBrierSkillPct ?? null,
+                probabilityCalibration:meta.calibration || null,
                 maeImprovementPct,
                 conformal80CoveragePct,
                 calibration80CoveragePct: point?.calibration80CoveragePct ?? null,
@@ -1429,6 +1487,10 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
         validationProtocol: VALIDATION_PROTOCOL,
         freshness,
         reason: primary ? null : 'El modelo se abstiene: faltan datos recientes o ventaja validada frente a la referencia.',
+        publicationReasons: [...new Set([
+            ...horizonForecasts.filter(h => !h.eligible).flatMap(h => h.publicationReasons),
+            ...(!primary && !horizonForecasts.length ? ['insufficient_horizon_windows'] : []),
+        ])],
         baselineReference: {method: 'last_observed_value', value: last.value, observedAt: last.date},
         rejectedHorizons: horizonForecasts.filter(h => !h.eligible).map(h => ({code: h.code, targetDate: h.targetDate, reasons: h.publicationReasons, validation: h.validation})),
         observations: points.length,
@@ -1802,6 +1864,7 @@ function buildProteinMLReport({ seriesCatalog = [], exogenousPools = {}, ingesti
     const maeImps = valid.map(r => r.primaryForecast?.validation?.maeImprovementPct).filter(Number.isFinite);
     const conformalModels = valid.filter(r => String(r.primaryForecast?.modelUsed || '').includes('conformal') || String(r.primaryForecast?.modelUsed || '').includes('adaptive')).length;
     const totalObservations = seriesCatalog.reduce((sum, s) => sum + (s.points?.length || 0), 0);
+    const abstentionDiagnostics = buildAbstentionDiagnostics(results);
 
     return {
         model: PROTEIN_ML_BRAND,
@@ -1817,6 +1880,7 @@ function buildProteinMLReport({ seriesCatalog = [], exogenousPools = {}, ingesti
             totalSeriesEvaluated: seriesCatalog.length,
             activeModels: valid.length,
             abstainedSeries: results.length - valid.length,
+            abstentionDiagnostics,
             conformalAndAdaptiveModels: conformalModels,
             totalObservationsIngested: totalObservations,
             exogenousDriverSeries: Object.keys(enrichedExog).length,
@@ -1855,8 +1919,9 @@ function saveProteinMLArtifact(artifact, filePath = PROTEIN_ML_CACHE_FILE) {
 function installBundledProteinModel({cacheFile = PROTEIN_ML_CACHE_FILE,
     seedDirectory = path.join(__dirname, 'models'), now = Date.now()} = {}) {
     try {
-        const manifest = JSON.parse(fs.readFileSync(path.join(seedDirectory, 'protein-v7.seed.json'), 'utf8'));
-        const packed = fs.readFileSync(path.join(seedDirectory, 'protein-v7.seed.json.gz'));
+        const seedName='protein-v'+PROTEIN_ML_VERSION.match(/-v(\d+)/)[1]+'.seed.json';
+        const manifest = JSON.parse(fs.readFileSync(path.join(seedDirectory, seedName), 'utf8'));
+        const packed = fs.readFileSync(path.join(seedDirectory, seedName+'.gz'));
         if (require('node:crypto').createHash('sha256').update(packed).digest('hex') !== manifest.sha256) return false;
         const seed = JSON.parse(require('node:zlib').gunzipSync(packed, {maxOutputLength: 8 * 1024 * 1024}).toString('utf8'));
         const generatedAt = Date.parse(seed.generatedAt);
@@ -1894,13 +1959,19 @@ function loadCachedProteinML(filePath = PROTEIN_ML_CACHE_FILE) {
             const horizons = freshness.fresh ? (item.horizons || []).filter(h => h.eligible && h.targetDate > today
                 && h.validation?.protocol === VALIDATION_PROTOCOL) : [];
             const primaryForecast = horizons.find(h => h.code === item.primaryForecast?.code) || horizons[0] || null;
-            return {...item, freshness, horizons, primaryForecast, available: Boolean(primaryForecast)};
+            const publicationReasons = [...new Set([
+                ...(item.publicationReasons || []),
+                ...(!freshness.fresh ? ['stale_observations'] : []),
+                ...(!primaryForecast && freshness.fresh && (item.horizons || []).some(h => h.eligible) ? ['target_not_in_future'] : []),
+            ])];
+            return {...item, freshness, horizons, primaryForecast, available: Boolean(primaryForecast), publicationReasons};
         });
         const activeModels = forecasts.filter(item => item.available).length;
         return {...cachedArtifact, model: PROTEIN_ML_BRAND,
             displayName: 'VALL-Proteínas · Modelo ML de predicción de proteínas',
             forecasts, summary: buildSpeciesRegionSummary(forecasts),
-            stats: {...cachedArtifact.stats, activeModels, abstainedSeries: forecasts.length - activeModels}};
+            stats: {...cachedArtifact.stats, activeModels, abstainedSeries: forecasts.length - activeModels,
+                abstentionDiagnostics: buildAbstentionDiagnostics(forecasts)}};
     } catch {
         return null;
     }
@@ -1910,8 +1981,9 @@ function getProteinMLContextForQuery(queryText = '', { stripNumbers = false, lim
     const artifact = loadCachedProteinML();
     if (!artifact || !Array.isArray(artifact.forecasts) || !artifact.forecasts.length) return '';
 
-    const q = foldText(queryText);
-    const isProteinQuery = /vall[- ]?prote[ií]nas?|marrana|paridad|importaci|arbitraje|h5n1|influenza aviar|gripe aviar|peste porcina|barrenador|screwworm|sanidad|brote|senasica|protein|cerdo|porcin|pork|hog|res|bovin|vacun|beef|cattle|pollo|avicol|chicken|broiler|huevo|egg|carne|pecuar|rastro|sniim|mercolleida|cepea|dg agri|usda|canal|granja/.test(q);
+    const scope=require('./protein-context-scope').proteinContextScope(queryText);
+    const q = foldText(scope.query);
+    const isProteinQuery = /vall[- ]?prote[ií]nas?|marrana|paridad|importaci|arbitraje|h5n1|influenza aviar|gripe aviar|peste porcina|barrenador|screwworm|sanidad|brote|senasica|protein|cerdo|porcin|pork|hog|\bres\b|bovin|vacun|beef|cattle|pollo|avicol|chicken|broiler|huevo|egg|carne|pecuar|rastro|sniim|mercolleida|cepea|dg agri|usda|canal|granja/.test(q);
     if (!isProteinQuery) return '';
 
     const wantedSpecies = [];
@@ -1934,6 +2006,11 @@ function getProteinMLContextForQuery(queryText = '', { stripNumbers = false, lim
         /paises bajos|holanda/, /espana|mercolleida/, /polonia/, /italia/, /dinamarca/];
     const requestedCountries = countryPatterns.filter(pattern => pattern.test(q));
     if (requestedCountries.length) pool = pool.filter(item => requestedCountries.some(pattern => pattern.test(String(item.country || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase())));
+    pool=pool.filter(scope.matches).map(item=>{
+        if(!scope.horizonCode)return item;
+        const forecast=item.horizons.find(h=>h.code===scope.horizonCode);
+        return forecast?{...item,primaryForecast:forecast}:null;
+    }).filter(Boolean);
 
     const scoreItem = item => {
         let s = Math.min(40, (item.observations || 0) / 6);
@@ -1955,7 +2032,7 @@ function getProteinMLContextForQuery(queryText = '', { stripNumbers = false, lim
         picked.push(item);
         if (picked.length >= limit) break;
     }
-    const coverageNotice = !picked.length ? 'No hay pronósticos validados para la especie y región solicitadas. Las referencias internacionales y las noticias siguientes son contexto; no sustituyen un pronóstico local.' : '';
+    const coverageNotice = !picked.length ? `No hay pronósticos validados para la especie, ubicación, presentación y plazo solicitados${scope.label?' en '+scope.label:''}. Las referencias internacionales y las noticias siguientes son contexto; no sustituyen ese pronóstico.` : '';
     const selectedSummary = buildSpeciesRegionSummary(picked);
     if (stripNumbers) {
         const cleanQual = txt => String(txt || '')
@@ -2012,6 +2089,7 @@ function getProteinMLContextForQuery(queryText = '', { stripNumbers = false, lim
     const lines = [
         `[VALL-PROTEÍNAS · MODELO ML EXCLUSIVO DE PREDICCIÓN DE PROTEÍNAS · ${artifact.version} · Corte ${artifact.generatedAt.slice(0, 10)} · ${artifact.stats.activeModels} mercados con pronóstico activo (${artifact.stats.conformalAndAdaptiveModels} Ridge-ARX/Conformal) · ${artifact.stats.totalObservationsIngested} observaciones · Exactitud WF ${artifact.stats.avgWalkForwardDirectionalAccuracyPct}% · Brier ${artifact.stats.avgBrierScore}]:`,
         'Las probabilidades son señales estadísticas con validación histórica temporal; todavía no equivalen a resultados prospectivos. El contexto de noticias y paridad no modifica las probabilidades validadas. Los factores explicativos muestran asociaciones, sin demostrar causalidad.',
+        'Cada horizonte se cuenta desde la última observación de su serie. La fecha objetivo publicada no se desplaza al día de consulta: indica el corte y la fecha explícitos, y no prometas que equivalen a una semana o un mes a partir de hoy.',
         coverageNotice,
     ];
 
@@ -2021,32 +2099,18 @@ function getProteinMLContextForQuery(queryText = '', { stripNumbers = false, lim
         lines.push(`* Consenso ${sum.label}: ${sum.consensusDirection} (Prob. Subida ${sum.avgProbUpPct}% / Baja ${sum.avgProbDownPct}%, cambio medio ${sum.avgExpectedChangePct > 0 ? '+' : ''}${sum.avgExpectedChangePct}% en ${sum.seriesCount} mercados, Exactitud WF ${sum.avgDirectionalAccuracyPct}%; Alza: ${sum.counts.alza}, Baja: ${sum.counts.baja}, Lateral: ${sum.counts.lateral}).`);
     }
 
-    if (artifact.importParity?.bySpecies && /paridad|importaci|arbitraje|mexico|mx|ee\.\s*uu|brasil|europa|frontera/.test(q)) {
+    if (artifact.importParity?.bySpecies && /paridad|importaci|arbitraje/.test(q) && !scope.profile.mexicoStates.length && !scope.profile.priceBasis) {
+        lines.push('La paridad siguiente es un escenario con flete de referencia, no una oferta en firme ni un arbitraje ejecutable. Verificar presentación, fecha, aranceles, permisos y costos del usuario antes de comparar.');
         lines.push(`* Paridad de Importación → México (USD/MXN=${artifact.importParity.fxRates?.usdMxn}, EUR/MXN=${artifact.importParity.fxRates?.eurMxn}, BRL/MXN=${artifact.importParity.fxRates?.brlMxn}):`);
         for (const sp of (wantedSpecies.length ? wantedSpecies : Object.keys(SPECIES_META))) {
             const pSp = artifact.importParity.bySpecies[sp];
             if (!pSp?.primaryParity) continue;
             const c = pSp.primaryParity;
-            lines.push(`  - ${pSp.speciesLabel}: México SNIIM=${pSp.mexicoBenchmark.priceMxnKg} MXN/kg vs Paridad puesta ${c.originCountry}=${c.landedMxnKg} MXN/kg (diferencial ${c.spreadPct > 0 ? '+' : ''}${c.spreadPct}%, señal ${c.signal}).`);
+            lines.push(`  - ${pSp.speciesLabel}: referencia México SNIIM=${pSp.mexicoBenchmark.priceMxnKg} MXN/kg; escenario ${c.originCountry}=${c.landedMxnKg} MXN/kg, flete supuesto=${c.freightRefMxnKg} MXN/kg; referencia original ${c.rawPrice} ${c.rawUnit} (${c.observedAt}). No equivale al costo contratado por la empresa.`);
         }
     }
 
-    if (/margen|raci[oó]n|alimento|compr|cobertura|conviene|percentil|barato|caro|paridad|importaci|arbitraje|m[eé]xico|mx/.test(q)) {
-        try {
-            const { buildLivestockMarginReport } = require('../services/livestock-margin-engine');
-            const margins = buildLivestockMarginReport({ proteinArtifact: artifact });
-            if (margins?.available) {
-                lines.push(`* Motor de Margen Ganadero y Playbook de Compra México (Maíz=$${margins.inputs.cornUsdTon}/t, Soya=$${margins.inputs.soyUsdTon}/t, USD/MXN=${margins.inputs.usdMxn}):`);
-                for (const sp of (wantedSpecies.length ? wantedSpecies : Object.keys(SPECIES_META))) {
-                    const m = margins.bySpecies[sp];
-                    if (!m) continue;
-                    lines.push(`  - ${m.label}: SNIIM=$${m.mexicoPriceMxnKg}/kg | Alimento/kg=$${m.feedCostPerKgMeatMxn} (${m.feedFormula}) | Margen s/alimento=$${m.grossMarginOverFeedMxnKg}/kg (${m.marginOverFeedPct}%, ratio ${m.feedToMeatRatio}x) | Percentil ${m.range52w.percentile52w} (${m.range52w.zone}, rango $${m.range52w.min52w}-$${m.range52w.max52w}) | Postura: ${m.playbook.label}.`);
-                }
-            }
-        } catch {
-            // Degradación silenciosa si faltan insumos
-        }
-    }
+    if (/margen|racion|alimento|costo/.test(q)) lines.push('El margen y el costo de ración requieren fórmula, conversión, cotización física de ingredientes, tipo de cambio y costos del usuario. No son salidas aprendidas del modelo ni se calculan con una receta fija, con soya en grano como sustituto de pasta o con precios de otras plazas.');
 
     const activeNlp = artifact.nlpEvents;
     if (activeNlp?.bySpecies) {
@@ -2059,21 +2123,22 @@ function getProteinMLContextForQuery(queryText = '', { stripNumbers = false, lim
             nlpLines.push(`  - ${SPECIES_META[sp]?.label || sp}: Riesgo NLP ${ev.riskScore}/100 (${ev.riskLevel}), sesgo ${ev.bias} (${ev.dominantType || 'eventos activos'}, ${ev.eventCount} noticias)${headTxt}`);
         }
         if (nlpLines.length) {
-            lines.push(`* Radar NLP de Eventos Sanitarios y Comerciales (corte ${activeNlp.generatedAt?.slice(0, 10)}):`);
+            lines.push(`* Radar NLP de Eventos Sanitarios y Comerciales (contexto internacional, corte ${activeNlp.generatedAt?.slice(0, 10)}; no demuestra que haya un brote en la plaza solicitada):`);
             lines.push(...nlpLines);
         }
     }
 
     for (const item of picked) {
         const p = item.primaryForecast;
-        const accTxt = p.validation?.walkForwardDirectionalAccuracyPct != null ? ` | WF: ${p.validation.walkForwardDirectionalAccuracyPct}% (Brier ${p.validation.brierScore ?? '—'})` : '';
+        const accTxt = p.validation?.walkForwardDirectionalAccuracyPct != null ? ` | WF: ${p.validation.walkForwardDirectionalAccuracyPct}% (${p.validation.evalWindows ?? 'sin confirmar'} ventanas; Brier ${p.validation.brierScore ?? '—'})` : '';
         const maeTxt = p.validation?.maeImprovementPct != null ? ` | MAE vs baseline: ${p.validation.maeImprovementPct > 0 ? '+' : ''}${p.validation.maeImprovementPct}%` : '';
         const marginTxt = p.feedMarginState ? ` | ${p.feedMarginState}` : '';
         const shockTxt = item.anomaly?.isAnomaly ? ` | ALERTA CHOQUE ACTIVO (z-MAD=${item.anomaly.madZScore ?? '—'})` : '';
         const shapTxt = p.explainability?.narrative ? ` | Factores asociados: ${p.explainability.narrative}` : '';
         const intervalNote = p.validation?.intervalCoverageScope === 'calibration_only' ? ' | Banda P80 calibrada; cobertura fuera de muestra no acreditada' : '';
+        const calibrationNote=p.validation?.probabilityCalibration?` | Calibración causal: ${p.validation.probabilityCalibration.adopted?'aplicada tras superar el control previo':'no aplicada; se conserva la probabilidad original al no acreditarse ventaja previa'}`:'';
         lines.push(
-            `- ${item.label} [${item.regionLabel} · ${item.species}]: último=${item.lastValue} ${item.unit} (${item.lastDate}) -> ${p.horizonLabel} (objetivo ${p.targetDate}): ${p.direction} (Subida ${p.probUpPct}% vs Baja ${p.probDownPct}%, objetivo ${p.projectedValue} ${item.unit}, ${p.expectedChangePct > 0 ? '+' : ''}${p.expectedChangePct}%, P80 [${p.low80}, ${p.high80}])${accTxt}${maeTxt}${intervalNote}${marginTxt}${shockTxt}${shapTxt}`
+            `- ${item.label} [${item.regionLabel} · ${item.species}]: último=${item.lastValue} ${item.unit} (${item.lastDate}) -> ${p.horizonLabel} (objetivo ${p.targetDate}): ${p.direction} (Subida ${p.probUpPct}% vs Baja ${p.probDownPct}%, objetivo ${p.projectedValue} ${item.unit}, ${p.expectedChangePct > 0 ? '+' : ''}${p.expectedChangePct}%, P80 [${p.low80}, ${p.high80}])${accTxt}${maeTxt}${intervalNote}${marginTxt}${shockTxt}${shapTxt}${calibrationNote}`
         );
     }
 
@@ -2081,6 +2146,9 @@ function getProteinMLContextForQuery(queryText = '', { stripNumbers = false, lim
     const pickedSymbols = new Set(picked.map(item => item.symbol));
     const extraShocks = (artifact.forecasts || [])
         .filter(item => item?.anomaly?.isAnomaly && !pickedSymbols.has(item.symbol)
+            && item.freshness?.fresh
+            && scope.matches(item) && (!wantedRegions.length || wantedRegions.includes(item.region))
+            && (!requestedCountries.length || requestedCountries.some(pattern=>pattern.test(foldText(item.country || ''))))
             && (!wantedSpecies.length || wantedSpecies.includes(item.species)))
         .slice(0, 4);
     if (extraShocks.length) {
@@ -2095,6 +2163,7 @@ function getProteinMLContextForQuery(queryText = '', { stripNumbers = false, lim
     if (topElast.length && /transmisi|elasticidad|driver|insumo|ma[ií]z|soya|grano|fx|d[oó]lar|energ|margen|costo|impacto|prote[ií]na|cerdo|res|pollo|huevo/.test(q)) {
         const cleanElast = topElast
             .filter(e => Number.isFinite(e?.elasticity) && Math.abs(e.elasticity) <= 5)
+            .filter(e=>pickedSymbols.has(e.target))
             .slice(0, 4);
         if (cleanElast.length) {
             lines.push('* Transmisión rezagada VAR(1) (asociaciones históricas por dirección económica; no demuestran causalidad directa):');
@@ -2294,6 +2363,7 @@ module.exports = {
     buildSpeciesPanelPriors,
     forecastProteinSeries,
     buildProteinMLReport,
+    buildAbstentionDiagnostics,
     saveProteinMLArtifact,
     installBundledProteinModel,
     loadCachedProteinML,

@@ -32,6 +32,7 @@ let cachedClient = null;
 let runningCycle = null;
 
 function getDokployClient() {
+    if(process.env.PROTEIN_ML_LOCAL_ONLY==='true')return null;
     if (cachedClient) return cachedClient;
     const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;

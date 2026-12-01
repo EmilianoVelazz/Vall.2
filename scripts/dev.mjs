@@ -105,6 +105,7 @@ lanzar('backend', [path.join(ROOT, 'backend', 'server.js')], ROOT, {
     // cuando se quiera probar esos trabajos expresamente.
     RUN_BACKGROUND_JOBS: process.env.RUN_BACKGROUND_JOBS || 'false',
     VALL_REPORT_STORAGE_LOCAL_ONLY: process.env.VALL_REPORT_STORAGE_LOCAL_ONLY || 'true',
+    PROTEIN_ML_LOCAL_ONLY: process.env.PROTEIN_ML_LOCAL_ONLY || 'true',
 });
 lanzar('react', [VITE, '--host', HOST_WEB, '--port', String(PUERTO_WEB)], path.join(ROOT, 'frontend'), {
     VN_WEB_PORT: String(PUERTO_WEB),

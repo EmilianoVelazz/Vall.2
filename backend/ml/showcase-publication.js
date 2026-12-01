@@ -1,0 +1,26 @@
+'use strict';
+const {targetDate,seriesFreshness}=require('./protein-forecast-policy');
+const cadenceFor=interval=>({'1d':'daily','1wk':'weekly','1mo':'monthly'})[interval];
+function publishableShowcase(snapshot,now=Date.now()){
+ if(!snapshot||!Array.isArray(snapshot.assets))return null;
+ const generated=Date.parse(snapshot.generatedAt),today=new Date(now).toISOString().slice(0,10);
+ const assets=snapshot.assets.map(asset=>{
+  const cadence=cadenceFor(asset.interval),freshness=seriesFreshness(asset.cutoff,cadence,now);
+  const horizons=(asset.horizons || []).map(h=>{
+   const target=cadence&&Number.isInteger(h.horizon)&&h.horizon>0&&h.horizon<=252&&/^\d{4}-\d{2}-\d{2}$/.test(asset.cutoff || '')?targetDate(asset.cutoff,h.horizon,cadence):null;
+   const reasons=[];
+   if(!Number.isFinite(generated)||generated>now||Date.parse(asset.cutoff)>generated)reasons.push('invalid_generation_date');
+   if(!Number.isFinite(Date.parse(asset.cutoff))||new Date(asset.cutoff).toISOString().slice(0,10)!==asset.cutoff)reasons.push('invalid_observation_date');
+   if(!cadence||!freshness.fresh)reasons.push('stale_or_unknown_frequency');
+   if(!target||target<=today)reasons.push('target_not_in_future');
+   if(h.eligible!==true)reasons.push('historical_validation_rejected');
+   const f=h.forecast;
+   if(!f||![f.value,f.lowerBound,f.upperBound].every(v=>Number.isFinite(v)&&v>0)||f.lowerBound>f.upperBound)reasons.push('invalid_forecast');
+   return {...h,targetDate:target,historicallyEligible:h.eligible===true,eligible:reasons.length===0,publicationReasons:reasons,forecast:reasons.length?null:{...f,targetDate:target}};
+  });
+  return {...asset,freshness,horizons};
+ });
+ const all=assets.flatMap(a=>a.horizons),eligible=all.filter(h=>h.eligible),average=key=>{const values=eligible.map(h=>h.evaluation?.[key]).filter(Number.isFinite);return values.length?Number((values.reduce((a,b)=>a+b,0)/values.length).toFixed(2)):null;};
+ return {...snapshot,assets,summary:{...snapshot.summary,totalModelsEvaluated:all.length,eligibleModelsCount:eligible.length,abstainedModelsCount:all.length-eligible.length,avgImprovementPct:average('improvementPct'),avgDirectionAccuracyPct:average('directionAccuracyPct'),evaluationScope:'historical_validation_of_current_forecasts'}};
+}
+module.exports={publishableShowcase};

@@ -15,18 +15,7 @@ const stdDev = (values, avg = mean(values)) => {
 const round = (value, digits = 4) => (Number.isFinite(value) ? Number(value.toFixed(digits)) : null);
 
 function sanitizePoints(points, now = Date.now()) {
-    const todayIso = new Date(now).toISOString().slice(0, 10);
-    const byDate = new Map();
-    for (const row of Array.isArray(points) ? points : []) {
-        const date = String(row?.date || '').slice(0, 10);
-        const value = Number(row?.value);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))) continue;
-        if (date > todayIso || !Number.isFinite(value) || value <= 0) continue;
-        byDate.set(date, value);
-    }
-    return [...byDate.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([date, value]) => ({ date, value }));
+    return require('./validated-series').validatedPriceSeries(points,now);
 }
 
 function solveLinearSystem(matrix, vector) {

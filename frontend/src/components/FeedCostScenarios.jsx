@@ -46,7 +46,7 @@ const fmtMoney = (value) =>
     maximumFractionDigits: 2,
   });
 
-export default function FeedCostScenarios({ onOpenInOrion }) {
+export default function FeedCostScenarios({ onOpenInOrion, liveInputs = null }) {
   const navigate = useNavigate();
   const { user } = useAuth() || {};
   const sectionRef = useRef(null);
@@ -77,27 +77,56 @@ export default function FeedCostScenarios({ onOpenInOrion }) {
     return () => window.removeEventListener('vall:feed-scenario-prefill', onPrefill);
   }, []);
 
-  const loadLiveUsdMxn = async () => {
+  const loadLiveCut = async () => {
     setLoadingFx(true);
     setPrefillNotice('');
     try {
-      const payload = await reportJsonRequest('/api/finance-executive-reports');
-      const fx = payload.data?.find((item) => item.key === 'fx');
-      const fxList = fx?.sourceSnapshot?.fx || fx?.sourceSnapshot?.pairs || [];
-      const pair = fxList.find((item) => /USD\s*\/\s*MXN/i.test(item.label || item.symbol || ''))
-        || (fx?.sourceSnapshot?.fxHistory?.value ? fx.sourceSnapshot.fxHistory : null);
-      const refPoint = fx?.dailyReferences?.find((d) => /USD\s*\/\s*MXN/i.test(d.label || ''))?.points?.at(-1);
-      const rate = Number(pair?.value ?? refPoint?.value);
-      const stamp = pair?.observedAt || pair?.updatedAt || refPoint?.date || fx?.generatedAt?.slice(0, 10) || 'corte actual';
-      if (Number.isFinite(rate) && rate > 0) {
+      let ref = liveInputs && (liveInputs.usdMxn || liveInputs.cornUsdTon || liveInputs.soyUsdTon) ? liveInputs : null;
+      if (!ref) {
+        try {
+          const resp = await fetch('/api/marranas');
+          if (resp.ok) {
+            const json = await resp.json();
+            ref = json?.livestockMargins?.inputs || null;
+          }
+        } catch { /* fallback a Finanzas FX */ }
+      }
+      let rate = Number(ref?.usdMxn);
+      const corn = Number(ref?.cornUsdTon);
+      const soy = Number(ref?.soyUsdTon);
+      let stamp = 'corte vigente';
+      if (!(Number.isFinite(rate) && rate > 0)) {
+        const payload = await reportJsonRequest('/api/finance-executive-reports');
+        const fx = payload.data?.find((item) => item.key === 'fx');
+        const fxList = fx?.sourceSnapshot?.fx || fx?.sourceSnapshot?.pairs || [];
+        const pair = fxList.find((item) => /USD\s*\/\s*MXN/i.test(item.label || item.symbol || ''))
+          || (fx?.sourceSnapshot?.fxHistory?.value ? fx.sourceSnapshot.fxHistory : null);
+        const refPoint = fx?.dailyReferences?.find((d) => /USD\s*\/\s*MXN/i.test(d.label || ''))?.points?.at(-1);
+        rate = Number(pair?.value ?? refPoint?.value);
+        stamp = String(pair?.observedAt || pair?.updatedAt || refPoint?.date || fx?.generatedAt?.slice(0, 10) || 'corte actual').slice(0, 10);
+      }
+      const hasRate = Number.isFinite(rate) && rate > 0;
+      const hasCorn = Number.isFinite(corn) && corn > 0;
+      const hasSoy = Number.isFinite(soy) && soy > 0;
+      if (hasRate || hasCorn || hasSoy) {
         setIllustrative(false);
-        setInput((prev) => ({ ...prev, usdMxn: rate.toFixed(4) }));
-        setPrefillNotice(`Tipo de cambio vigente cargado: ${rate.toFixed(4)} MXN/USD (${String(stamp).slice(0, 10)}).`);
+        setInput((prev) => ({
+          ...prev,
+          ...(hasRate ? { usdMxn: rate.toFixed(4) } : {}),
+          ...(hasCorn ? { cornUnit: 'USD/t', cornUsdTon: corn.toFixed(2) } : {}),
+          ...(hasSoy ? { soyUnit: 'USD/t', soymealUsdTon: soy.toFixed(2) } : {}),
+        }));
+        const loaded = [
+          hasRate ? `USD/MXN ${rate.toFixed(2)}` : null,
+          hasCorn ? `Maíz $${corn.toFixed(2)} USD/t` : null,
+          hasSoy ? `Soya $${soy.toFixed(2)} USD/t` : null,
+        ].filter(Boolean).join(' · ');
+        setPrefillNotice(`Referencias precargadas (${stamp}): ${loaded}. Ajusta tu mezcla, FCR y costos operativos.`);
       } else {
-        setPrefillNotice('No se encontró USD/MXN vigente en el último corte de Finanzas; captúralo manualmente.');
+        setPrefillNotice('No se encontraron referencias vigentes en el último corte; captúralas manualmente.');
       }
     } catch {
-      setPrefillNotice('No se pudo consultar el tipo de cambio vigente; captúralo manualmente.');
+      setPrefillNotice('No se pudo consultar el corte vigente; captura tus referencias manualmente.');
     } finally {
       setLoadingFx(false);
     }
@@ -164,8 +193,8 @@ export default function FeedCostScenarios({ onOpenInOrion }) {
           </p>
         </div>
         <div className="vn-tool-actions">
-          <button type="button" disabled={loadingFx} onClick={loadLiveUsdMxn}>
-            {loadingFx ? 'Consultando USD/MXN…' : 'Cargar USD/MXN vigente'}
+          <button type="button" disabled={loadingFx} onClick={loadLiveCut}>
+            {loadingFx ? 'Consultando corte…' : 'Precargar corte actual'}
           </button>
           <button
             type="button"

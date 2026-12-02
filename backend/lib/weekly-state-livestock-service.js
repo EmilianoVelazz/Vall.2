@@ -18,15 +18,22 @@ const CACHE_FILE = path.join(CACHE_DIR, 'weekly-state-livestock-prices.json');
 const CACHE_SCHEMA = 2;
 const TIME_ZONE = 'America/Mexico_City';
 const TARGET_STATES = Object.freeze({
-    SON: { state: 'Sonora', aliases: ['Hermosillo', 'Ciudad Obregón', 'Sonora'] },
-    NLE: { state: 'Nuevo León', aliases: ['Monterrey', 'Nuevo León'] },
-    JAL: { state: 'Jalisco', aliases: ['Guadalajara', 'Tlaquepaque', 'Jalisco'] },
+    AGU: { state: 'Aguascalientes', aliases: ['Aguascalientes'] },
+    CHH: { state: 'Chihuahua', aliases: ['Chihuahua', 'Ciudad Juárez'] },
+    COA: { state: 'Coahuila', aliases: ['Torreón', 'Saltillo', 'Laguna', 'Coahuila'] },
+    DIF: { state: 'Ciudad de México', aliases: ['Ciudad de México', 'Iztapalapa', 'CDMX', 'D.F.'] },
+    DUR: { state: 'Durango', aliases: ['Durango', 'Gómez Palacio'] },
     GUA: { state: 'Guanajuato', aliases: ['León', 'Irapuato', 'Celaya', 'Guanajuato'] },
-    QUE: { state: 'Querétaro', aliases: ['Querétaro'] },
+    JAL: { state: 'Jalisco', aliases: ['Guadalajara', 'Tlaquepaque', 'Zapopan', 'Jalisco'] },
+    MEX: { state: 'Estado de México', aliases: ['Toluca', 'Ecatepec', 'Atizapán', 'Tlalnepantla', 'Estado de México'] },
     MIC: { state: 'Michoacán', aliases: ['Morelia', 'Michoacán'] },
+    NLE: { state: 'Nuevo León', aliases: ['Monterrey', 'Nuevo León'] },
     PUE: { state: 'Puebla', aliases: ['Puebla'] },
-    YUC: { state: 'Yucatán', aliases: ['Mérida', 'Yucatán'] },
+    QUE: { state: 'Querétaro', aliases: ['Querétaro'] },
+    SIN: { state: 'Sinaloa', aliases: ['Culiacán', 'Mazatlán', 'Sinaloa'] },
+    SON: { state: 'Sonora', aliases: ['Hermosillo', 'Ciudad Obregón', 'Sonora'] },
     VER: { state: 'Veracruz', aliases: ['Veracruz', 'Xalapa'] },
+    YUC: { state: 'Yucatán', aliases: ['Mérida', 'Yucatán'] },
 });
 const PRODUCTS = Object.freeze({
     beef: { label: 'Bovino vivo', min: 20, max: 130, url: 'https://abasteros.com/productos/91', basis: 'Ganado bovino en pie · mercado mayorista' },

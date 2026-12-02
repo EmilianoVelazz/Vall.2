@@ -74,10 +74,16 @@ async function parseWorldGrains(buffer,cutoff,previous=[]){
 async function parseWorldBankGrains(buffer,cutoff,url,previous=[]){
     const rows=await publicXlsxSheet(buffer,'Monthly Prices',{maxRows:2000,maxColumns:95});
     if(rows[0]?.[0]!=='World Bank Commodity Price Data (The Pink Sheet)' || !/^Updated on /.test(rows[3]?.[0]) || !Number.isFinite(Date.parse(rows[3][0].slice(11))) || Date.parse(rows[3][0].slice(11))>Date.parse(cutoff))throw Error('Edición Pink Sheet no válida.');
-    const specs=[['Rice, Thai 5% ','Arroz blanco 5 % quebrado FOB · Bangkok · Tailandia','Tailandia','Bangkok'],['Rice, Viet Namese 5%','Arroz blanco 5 % quebrado FOB · Hanói · Vietnam','Vietnam','Hanói']];
-    return specs.map(([match,label,market,place])=>{
+    const specs=[
+        ['Rice, Thai 5% ','Arroz blanco 5 % quebrado FOB · Bangkok · Tailandia','Tailandia','Bangkok','Asia','arroz blanco con 5 % de quebrado','WB-GRAIN-Tailandia'],
+        ['Rice, Viet Namese 5%','Arroz blanco 5 % quebrado FOB · Hanói · Vietnam','Vietnam','Hanói','Asia','arroz blanco con 5 % de quebrado','WB-GRAIN-Vietnam'],
+        ['Maize','Maíz amarillo n.º 2 FOB Golfo · EE. UU.','Estados Unidos','Golfo de EE. UU.','América del Norte','maíz amarillo n.º 2 de referencia para importación a México','WB-GRAIN-US-MAIZE'],
+        ['Sorghum','Sorgo amarillo n.º 2 FOB Golfo · EE. UU.','Estados Unidos','Golfo de EE. UU.','América del Norte','sorgo forrajero n.º 2 para ración pecuaria','WB-GRAIN-US-SORGHUM'],
+        ['Soybean meal','Pasta de soya física · referencia internacional','Estados Unidos','referencia internacional','América del Norte','pasta/harina de soya física para alimentación animal','WB-GRAIN-SOYMEAL'],
+    ];
+    return specs.map(([match,label,market,place,region,desc,ticker])=>{
         const column=rows[4]?.indexOf(match);if(column<1 || rows[5]?.[column]!=='($/mt)')return null;
-        const item={ticker:'WB-GRAIN-'+market,provider:'worldbank-grains',bucket:'grains',label,market,unit:'USD/t',currency:'USD',region:'Asia',cadence:'monthly',exchange:'Mercado físico · FOB',source:'Banco Mundial · Pink Sheet · precios mensuales',url,basis:'Precio físico indicativo de exportación FOB '+place+'; arroz blanco con 5 % de quebrado; promedio mensual. La fecha identifica el final del mes observado, no una sesión diaria.'};
+        const item={ticker,provider:'worldbank-grains',bucket:'grains',label,market,unit:'USD/t',currency:'USD',region,cadence:'monthly',exchange:'Mercado físico · FOB',source:'Banco Mundial · Pink Sheet · precios mensuales',url,basis:'Precio físico indicativo de exportación FOB '+place+'; '+desc+'; promedio mensual. La fecha identifica el final del mes observado, no una sesión diaria.'};
         return quote(item,rows.slice(6).flatMap(row=>{const m=String(row[0]).match(/^(20\d{2})M(0[1-9]|1[0-2])$/);return m && typeof row[column]==='number' ? [{date:new Date(Date.UTC(Number(m[1]),Number(m[2]),0)).toISOString().slice(0,10),value:row[column]}] : [];}),cutoff,previous);
     }).filter(Boolean);
 }

@@ -24,6 +24,8 @@ const DEFAULT_RULES = Object.freeze({
     enabled: false,
     usdMxnAbove: 19.8,
     usdMxnBelow: 18.2,
+    cornUsdTonAbove: 215,
+    soyUsdTonAbove: 390,
     nlpRiskMinScore: 65,
     paritySpreadPct: 20,
     species: ['cerdo', 'res', 'pollo', 'huevo'],
@@ -52,6 +54,12 @@ function sanitizeRules(input = {}, existing = null) {
         usdMxnBelow: input.usdMxnBelow === '' || input.usdMxnBelow === null
             ? null
             : clampNum(input.usdMxnBelow ?? base.usdMxnBelow, 10, 40, DEFAULT_RULES.usdMxnBelow),
+        cornUsdTonAbove: input.cornUsdTonAbove === '' || input.cornUsdTonAbove === null
+            ? null
+            : clampNum(input.cornUsdTonAbove ?? base.cornUsdTonAbove, 80, 600, DEFAULT_RULES.cornUsdTonAbove),
+        soyUsdTonAbove: input.soyUsdTonAbove === '' || input.soyUsdTonAbove === null
+            ? null
+            : clampNum(input.soyUsdTonAbove ?? base.soyUsdTonAbove, 150, 900, DEFAULT_RULES.soyUsdTonAbove),
         nlpRiskMinScore: clampNum(input.nlpRiskMinScore ?? base.nlpRiskMinScore, 25, 95, DEFAULT_RULES.nlpRiskMinScore),
         paritySpreadPct: clampNum(input.paritySpreadPct ?? base.paritySpreadPct, 5, 150, DEFAULT_RULES.paritySpreadPct),
         species: species.length ? species : [...VALID_SPECIES],
@@ -140,6 +148,28 @@ function evaluateRulesAgainstLiveMarket(rules, { nowMs = Date.now() } = {}) {
                 detail: `Tipo de cambio en ${usdMxn} MXN/USD. Ventana favorable para coberturas cambiarias y compra de granos/proteína en dólares.`,
             });
         }
+    }
+
+    const cornUsdTon = margins?.inputs?.cornUsdTon ?? null;
+    if (cornUsdTon != null && rules.cornUsdTonAbove != null && cornUsdTon >= rules.cornUsdTonAbove) {
+        triggered.push({
+            key: `feed:corn:${rules.cornUsdTonAbove}`,
+            severity: 'ALTA',
+            category: 'RACIÓN / GRANOS',
+            title: `Maíz superó tu techo ($${cornUsdTon} >= $${rules.cornUsdTonAbove} USD/t)`,
+            detail: `Referencia de maíz en $${cornUsdTon} USD/t. Presiona el costo de alimento balanceado para cerdo, pollo, res y huevo.`,
+        });
+    }
+
+    const soyUsdTon = margins?.inputs?.soyUsdTon ?? null;
+    if (soyUsdTon != null && rules.soyUsdTonAbove != null && soyUsdTon >= rules.soyUsdTonAbove) {
+        triggered.push({
+            key: `feed:soy:${rules.soyUsdTonAbove}`,
+            severity: 'ALTA',
+            category: 'RACIÓN / GRANOS',
+            title: `Pasta de soya superó tu techo ($${soyUsdTon} >= $${rules.soyUsdTonAbove} USD/t)`,
+            detail: `Referencia de soya en $${soyUsdTon} USD/t. Evalúa coberturas o ajuste de escenarios en Escenarios de Ración.`,
+        });
     }
 
     for (const sp of rules.species || VALID_SPECIES) {

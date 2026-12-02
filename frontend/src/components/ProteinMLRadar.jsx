@@ -665,6 +665,7 @@ export default function ProteinMLRadar({ activeSpecies = 'all', onSelectSpecies 
 
       <FeedCostScenarios
         key={'protein-feed-scenarios-' + (userEmail || 'guest')}
+        liveInputs={data.livestockMargins?.inputs || null}
         onOpenInOrion={openInOrion}
       />
 

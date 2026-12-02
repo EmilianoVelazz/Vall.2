@@ -319,6 +319,36 @@ function parseBeef(html) {
     return { price: weightedAverage(quotes), observations: quotes.length, states: aggregateMarkets(marketRows) };
 }
 
+function parsePork(html) {
+    const quotes = [];
+    const marketRows = [];
+    let section = null;
+    tableRows(html).forEach((cells) => {
+        section = sectionFromRow(cells, section);
+        if (cells.length < 6 || !cells[0] || /^(?:origen|total)$/i.test(cells[0])) return;
+        const heads = number(cells[1]) || 1;
+        const minPrice = number(cells[4]);
+        const maxPrice = number(cells[5]);
+        const validPrices = [minPrice, maxPrice].filter((v) => v != null && v >= 15 && v <= 120);
+        if (!validPrices.length) return;
+        const price = mean(validPrices);
+        quotes.push({ value: price, weight: heads });
+        const location = section || stateFromText(cells[0]);
+        if (location) {
+            marketRows.push({
+                ...location,
+                price,
+                market: section?.market || cells[0],
+                source: 'SNIIM · rastro porcino',
+                sourceUrl: 'https://www.economia-sniim.gob.mx/nuevo/',
+                unit: 'MXN/kg vivo',
+                level: 'Cerdo en pie LAB rastro · SNIIM',
+            });
+        }
+    });
+    return { price: weightedAverage(quotes), observations: quotes.length, states: aggregateMarkets(marketRows) };
+}
+
 function parseChicken(html) {
     const prices = [];
     const marketRows = [];
@@ -352,26 +382,51 @@ function parseEgg(html) {
     return { price: mean(states.map((state) => state.price)), observations: prices.length, states, date: states.map((state) => state.date).filter(Boolean).sort().at(-1) || null };
 }
 
-async function forLatestDay(loader, parser, maxDays = 7) {
+async function collectRecentDays(loader, parser, maxDays = 7) {
     const start = new Date();
     start.setHours(12, 0, 0, 0);
-    for (let offset = 0; offset < maxDays; offset += 1) {
+    const offsets = Array.from({ length: maxDays }, (_, idx) => idx);
+    const results = await Promise.all(offsets.map(async (offset) => {
         const date = new Date(start);
         date.setDate(start.getDate() - offset);
         const params = dayParams(date);
+        const dateValue = `${params.year}-${params.month}-${params.day}`;
         try {
             const value = parser(await loader(params));
-            if (value.price != null) {
-                const dateValue = value.date || `${params.year}-${params.month}-${params.day}`;
-                return {
-                    ...value,
-                    date: dateValue,
-                    states: (value.states || []).map((state) => ({ ...state, date: state.date || dateValue, cadence: state.cadence || 'daily' })),
-                };
+            if (value.price == null && !(value.states || []).length) return null;
+            return {
+                ...value,
+                date: value.date || dateValue,
+                states: (value.states || []).map((state) => ({
+                    ...state,
+                    date: state.date || dateValue,
+                    cadence: state.cadence || 'daily',
+                })),
+            };
+        } catch {
+            return null;
+        }
+    }));
+    const valid = results.filter(Boolean);
+    if (!valid.length) return { price: null, observations: 0, date: null, states: [] };
+    const latest = valid[0];
+    const byState = new Map();
+    // Iterate oldest -> newest so the latest available date per state wins.
+    [...valid].reverse().forEach((day) => {
+        (day.states || []).forEach((state) => {
+            const existing = byState.get(state.stateCode);
+            if (!existing || String(state.date || '') >= String(existing.date || '')) {
+                byState.set(state.stateCode, state);
             }
-        } catch { /* se intenta el día hábil anterior */ }
-    }
-    return { price: null, observations: 0, date: null };
+        });
+    });
+    const states = [...byState.values()].sort((a, b) => a.state.localeCompare(b.state, 'es'));
+    return {
+        ...latest,
+        price: latest.price ?? mean(states.map((s) => s.price)),
+        observations: valid.reduce((sum, item) => sum + (item.observations || 0), 0),
+        states,
+    };
 }
 
 async function fetchFirstSalePricesFresh() {
@@ -381,10 +436,11 @@ async function fetchFirstSalePricesFresh() {
     const previousMonthDate = new Date(year, now.getMonth() - 1, 15);
     const previousYear = previousMonthDate.getFullYear();
     const previousMonth = String(previousMonthDate.getMonth() + 1).padStart(2, '0');
-    const [porkResult, beefDaily, chickenDaily, eggCurrent, eggPrevious, beefToroMonthly, beefCowMonthly, chickenMonthly, chickenPreviousYear] = await Promise.all([
+    const [porkResult, sniimPorkDaily, beefDaily, chickenDaily, eggCurrent, eggPrevious, beefToroMonthly, beefCowMonthly, chickenMonthly, chickenPreviousYear] = await Promise.all([
         fetchPorciculturaPork().catch((error) => ({ ...PORK_UNAVAILABLE, states: [], error: error.message })),
-        forLatestDay(({ day, month, year }) => request(`e_Pie.asp?RegPag=1000&Var=Bov&al=${day}&anio=${year}&del=${day}&destino=0&mes=${month}&origen=0`), parseBeef),
-        forLatestDay(({ day, month, year }) => request(`e_Ent.asp?RegPag=1000&al=${day}&anio=${year}&del=${day}&destino=0&mes=${month}&origen=0&pag=1&prod=0`), parseChicken),
+        collectRecentDays(({ day, month, year }) => request(`e_Pie.asp?RegPag=1000&Var=Por&al=${day}&anio=${year}&del=${day}&destino=0&mes=${month}&origen=0`), parsePork, 7),
+        collectRecentDays(({ day, month, year }) => request(`e_Pie.asp?RegPag=1000&Var=Bov&al=${day}&anio=${year}&del=${day}&destino=0&mes=${month}&origen=0`), parseBeef, 7),
+        collectRecentDays(({ day, month, year }) => request(`e_Ent.asp?RegPag=1000&al=${day}&anio=${year}&del=${day}&destino=0&mes=${month}&origen=0&pag=1&prod=0`), parseChicken, 7),
         request(`e_Hue.asp?RegPag=1000&anio=${year}&destino=0&mes=${month}&prod=0&sem=0`).then(parseEgg).catch(() => ({ states: [] })),
         request(`e_Hue.asp?RegPag=1000&anio=${previousYear}&destino=0&mes=${previousMonth}&prod=0&sem=0`).then(parseEgg).catch(() => ({ states: [] })),
         requestAnnual('BOVPIETOR', year).then((html) => parseAnnualMonthly(html, year)).catch(() => ({ states: [] })),
@@ -393,6 +449,7 @@ async function fetchFirstSalePricesFresh() {
         requestAnnual('AVEPOLENT', year - 1).then((html) => parseAnnualMonthly(html, year - 1)).catch(() => ({ states: [] })),
     ]);
 
+    const completedPork = mergeStateCoverage(porkResult, sniimPorkDaily);
     const beefMonthly = { states: aggregateMarkets([...beefToroMonthly.states || [], ...beefCowMonthly.states || []].map((state) => ({ ...state, market: state.markets?.join(', ') || state.state }))) };
     const beef = mergeStateCoverage(beefDaily, beefMonthly);
     const chicken = mergeStateCoverage(chickenDaily, chickenPreviousYear, chickenMonthly);
@@ -406,11 +463,15 @@ async function fetchFirstSalePricesFresh() {
     const completedChicken = mergeStateCoverage(chicken, supplementalFor('chicken'));
 
     const data = {
-        available: [porkResult, beef, chicken, egg].some((item) => item.price != null),
+        available: [completedPork, beef, chicken, egg].some((item) => item.price != null),
         source: 'SNIIM · mercado nacional + Porcicultura.com',
         retrievedAt: new Date().toISOString(),
         prices: {
-            pork: porkResult,
+            pork: {
+                ...completedPork,
+                price: completedPork.price ?? sniimPorkDaily.price ?? mean((completedPork.states || []).map((s) => s.price)),
+                date: completedPork.date || sniimPorkDaily.date || null,
+            },
             beef: { ...completedBeef, source:'SNIIM', sourceUrl:'https://www.economia-sniim.gob.mx/nuevo/', label: 'Bovino vivo · rastro', unit: 'MXN/kg vivo', level: 'Ganado en pie; mezcla de tipos publicados' },
             chicken: { ...completedChicken, source:'SNIIM', sourceUrl:'https://www.economia-sniim.gob.mx/nuevo/', label: 'Pollo · mayoreo', unit: 'MXN/kg', level: 'Pollo físico de mayoreo; no equivale a ave viva en rastro' },
             egg: { ...egg, source:'SNIIM', sourceUrl:'https://www.economia-sniim.gob.mx/nuevo/', label: 'Huevo blanco · mayoreo', unit: 'MXN/kg', level: 'El huevo no se comercializa en rastro' },

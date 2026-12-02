@@ -18,6 +18,8 @@ export default function ExecutiveAlertsPanel() {
     enabled: false,
     usdMxnAbove: 19.8,
     usdMxnBelow: 18.2,
+    cornUsdTonAbove: 215,
+    soyUsdTonAbove: 390,
     nlpRiskMinScore: 65,
     paritySpreadPct: 20,
     species: ['cerdo', 'res', 'pollo', 'huevo'],
@@ -157,6 +159,32 @@ export default function ExecutiveAlertsPanel() {
               onChange={(e) => setRules((prev) => ({ ...prev, usdMxnBelow: e.target.value === '' ? '' : Number(e.target.value) }))}
             />
             <small>Cobertura cambiaria / granos</small>
+          </label>
+
+          <label className="ac-alerts-field">
+            <span>Techo Maíz USD/t (avisa si ≥)</span>
+            <input
+              type="number"
+              step="1"
+              min="80"
+              max="600"
+              value={rules.cornUsdTonAbove ?? ''}
+              onChange={(e) => setRules((prev) => ({ ...prev, cornUsdTonAbove: e.target.value === '' ? '' : Number(e.target.value) }))}
+            />
+            <small>Actual: {snap.cornUsdTon != null ? `$${snap.cornUsdTon} USD/t` : '—'}</small>
+          </label>
+
+          <label className="ac-alerts-field">
+            <span>Techo Pasta de Soya USD/t (avisa si ≥)</span>
+            <input
+              type="number"
+              step="1"
+              min="150"
+              max="900"
+              value={rules.soyUsdTonAbove ?? ''}
+              onChange={(e) => setRules((prev) => ({ ...prev, soyUsdTonAbove: e.target.value === '' ? '' : Number(e.target.value) }))}
+            />
+            <small>Actual: {snap.soyUsdTon != null ? `$${snap.soyUsdTon} USD/t` : '—'}</small>
           </label>
 
           <label className="ac-alerts-field">

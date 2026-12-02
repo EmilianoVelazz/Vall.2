@@ -348,7 +348,7 @@ function describeToolPlan(plan, retrievalQuery = '') {
     const hasMarket = Boolean(plan?.needsIssuerResearch || plan?.needsProteinPrices || plan?.needsRabobank || plan?.needsTradeResearch || plan?.needsMercolleida || plan?.needsLiveQuote || plan?.needsLiveNews);
     if (hasMarket) pushAll(toolLabelsForSlot('market_research', plan));
     if (plan?.asksForecast) pushAll(toolLabelsForSlot('forecast_analysis', plan));
-    if (plan?.needsVallProteinasML || plan?.needsMarranasML) pushAll(toolLabelsForSlot('marranas_proteins_ml', plan));
+    if (plan?.needsVallProteinasML || plan?.needsMarranasML || plan?.asksExecutiveBrief) pushAll(toolLabelsForSlot('marranas_proteins_ml', plan));
     if (wantsStatisticalAnalysis(retrievalQuery)) pushAll(toolLabelsForSlot('statistical_analysis', plan));
     if (plan?.needsExecutiveReport) pushAll(toolLabelsForSlot('report_reader', plan));
     if (!plan?.providedInputsOnly && !plan?.needsTradeResearch && !plan?.explicitRabobank && !tools.length) {
@@ -442,17 +442,34 @@ class AIOrchestrator {
         if (plan.needsExecutiveReport && this.reportReader) {
             handlers.report_reader = ({ signal }) => this.reportReader.forQuery({ message: retrievalQuery, signal });
         }
-        if (plan.needsVallProteinasML || plan.needsMarranasML) {
+        if (plan.needsVallProteinasML || plan.needsMarranasML || plan.asksExecutiveBrief) {
             handlers.marranas_proteins_ml = async () => {
                 const engine = require('../ml/protein-ml-engine');
+                const { buildLivestockMarginReport } = require('../services/livestock-margin-engine');
                 const snapshot = engine.loadCachedProteinML?.() || null;
-                if (!snapshot) return { available: false, reason: 'Sin modelo ORION ML Proteínas en caché.' };
+                const margins = buildLivestockMarginReport({ proteinArtifact: snapshot });
+                const lines = [];
+                if (margins?.inputs) {
+                    const inp = margins.inputs;
+                    lines.push(`[MÁRGENES PECUARIOS, RACIÓN Y PARIDAD DE IMPORTACIÓN · VALLNEWS]`);
+                    lines.push(`Insumos de referencia vigentes: USD/MXN ${inp.usdMxn ?? '—'} · Maíz $${inp.cornUsdTon ?? '—'} USD/t · Pasta de soya $${inp.soyUsdTon ?? '—'} USD/t.`);
+                    for (const sp of Object.values(margins.bySpecies || {})) {
+                        const arb = sp.arbitrage
+                            ? ` | Paridad ${sp.arbitrage.originCountry} puesta $${sp.arbitrage.landedMxnKg} MXN/kg (${sp.arbitrage.spreadPct > 0 ? '+' : ''}${sp.arbitrage.spreadPct}%, ${sp.arbitrage.signal})`
+                            : '';
+                        lines.push(`- ${sp.label}: SNIIM MX $${sp.mexicoPriceMxnKg ?? '—'} MXN/kg${sp.feedCostMxnKg != null ? ` · costo ración est. $${sp.feedCostMxnKg} MXN/kg` : ''}${arb}${sp.playbook?.label ? ` · Postura: ${sp.playbook.label}` : ''}.`);
+                    }
+                }
+                if (snapshot?.stats) {
+                    lines.push(`Modelo ML proteínas (${snapshot.version || 'orion-protein-ml'}): ${snapshot.stats.activeModels || 0} modelos activos de ${snapshot.stats.totalSeriesEvaluated || 0} series · WF promedio ${snapshot.stats.avgWalkForwardDirectionalAccuracyPct ?? '—'}% · mejora MAE ${snapshot.stats.avgMaeImprovementPct ?? '—'}%.`);
+                }
                 return {
-                    available: true,
-                    modelVersion: snapshot.modelVersion || 'orion-protein-ml',
-                    generatedAt: snapshot.generatedAt || null,
-                    stats: snapshot.stats || {},
-                    seriesCount: Array.isArray(snapshot.series) ? snapshot.series.length : 0,
+                    available: Boolean(snapshot || margins?.inputs),
+                    modelVersion: snapshot?.version || snapshot?.modelVersion || 'orion-protein-ml',
+                    generatedAt: snapshot?.generatedAt || null,
+                    stats: snapshot?.stats || {},
+                    seriesCount: Array.isArray(snapshot?.forecasts) ? snapshot.forecasts.length : 0,
+                    context: lines.join('\n'),
                 };
             };
         }
@@ -732,7 +749,7 @@ class AIOrchestrator {
         // una pregunta sencilla. El límite permite iniciar la respuesta con la
         // evidencia disponible sin inventar datos ni bloquear la conversación.
         const fewShotPromise = getDynamicFewShotContext({ message: retrievalQuery || message, plan }).catch(() => '');
-        const { values: [baseEvidence, conversion, liveData, statisticalModel, forecastAnalysis, reportEvidence], execution } = await this.collectEvidence({
+        const { values: [baseEvidence, conversion, liveData, statisticalModel, forecastAnalysis, reportEvidence, proteinMl], execution } = await this.collectEvidence({
             plan, retrievalQuery, userKeyHash, directConversion, signal,
             onToolComplete(slot) {
                 if (!toolProgress.tools.length) return;
@@ -753,7 +770,7 @@ class AIOrchestrator {
             ? buildDataInventoryContext({ plan, liveData, evidence })
             : '';
         const fewShotContext = await fewShotPromise;
-        const enrichedContext = [planContext(plan), conversionContext(conversion), forecastAnalysis?.context, inventorySection, evidence.context, coverageContext(plan, evidence), researchInstructions(plan, evidence), decisionContext({message,history,plan,evidence,forecastAnalysis}), getChatReasoningContext({ message, plan }), fewShotContext, context].filter(Boolean).join('\n\n');
+        const enrichedContext = [planContext(plan), conversionContext(conversion), forecastAnalysis?.context, proteinMl?.context, inventorySection, evidence.context, coverageContext(plan, evidence), researchInstructions(plan, evidence), decisionContext({message,history,plan,evidence,forecastAnalysis}), getChatReasoningContext({ message, plan }), fewShotContext, context].filter(Boolean).join('\n\n');
         const searchTools = googleSearchTools(shouldUseGoogleSearch(plan));
         const built = tradeResponseInstructions(buildPrompt({ message, history, context: enrichedContext, mode, responseFormat: 'markdown', attachments, webGrounding: Boolean(searchTools), plan }), plan);
         built.modelProfile = modelProfile;
@@ -873,14 +890,14 @@ class AIOrchestrator {
         }
         const retrievalQuery = retrievalQuestion(message, history, scope.reason);
         const fewShotPromise = getDynamicFewShotContext({ message: retrievalQuery || message, plan }).catch(() => '');
-        const { values: [baseEvidence, conversion, liveData, statisticalModel, forecastAnalysis, reportEvidence], execution } = await this.collectEvidence({ plan, retrievalQuery, userKeyHash, directConversion, signal });
+        const { values: [baseEvidence, conversion, liveData, statisticalModel, forecastAnalysis, reportEvidence, proteinMl], execution } = await this.collectEvidence({ plan, retrievalQuery, userKeyHash, directConversion, signal });
         let evidence = scopeTradeEvidence(plan, mergeStatisticalEvidence(mergeEvidence(mergeEvidence(baseEvidence, liveData), reportEvidence), statisticalModel));
         evidence.toolExecution = execution;
         const inventorySection = (plan.needsDataInventory || plan.asksCoverageExplanation || plan.asksDataInventory || (plan.needsProteinPrices && !liveData?.proteinPrices?.available))
             ? buildDataInventoryContext({ plan, liveData, evidence })
             : '';
         const fewShotContext = await fewShotPromise;
-        const enrichedContext = [planContext(plan), conversionContext(conversion), forecastAnalysis?.context, inventorySection, evidence.context, coverageContext(plan, evidence), researchInstructions(plan, evidence), decisionContext({message,history,plan,evidence,forecastAnalysis}), getChatReasoningContext({ message, plan }), fewShotContext, context].filter(Boolean).join('\n\n');
+        const enrichedContext = [planContext(plan), conversionContext(conversion), forecastAnalysis?.context, proteinMl?.context, inventorySection, evidence.context, coverageContext(plan, evidence), researchInstructions(plan, evidence), decisionContext({message,history,plan,evidence,forecastAnalysis}), getChatReasoningContext({ message, plan }), fewShotContext, context].filter(Boolean).join('\n\n');
         const searchTools = googleSearchTools(shouldUseGoogleSearch(plan));
         // Grounding con Search y `responseMimeType: application/json` tarda
         // innecesariamente con algunos proveedores. Para investigaciones se

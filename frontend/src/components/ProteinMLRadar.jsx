@@ -17,6 +17,7 @@ const REGIONES = [
 
 const HORIZONTES = [
   { id: '1w', label: '1 semana' },
+  { id: '2w', label: '2 semanas' },
   { id: '1m', label: '1 mes' },
   { id: '3m', label: '3 meses' },
 ];

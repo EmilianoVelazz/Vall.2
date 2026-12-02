@@ -112,9 +112,9 @@ const MODULOS = [
   {
     id: 'proteinas', clase: 'mhc-proteinas', icono: 'fa-drumstick-bite',
     categoria: 'Proteínas animales', intro: 'Explora cerdo, pollo, res y huevo con precios físicos y contexto de producción y consumo.',
-    titulo: 'Mercado de Proteínas', sub: 'Cerdo · Pollo · Res · Huevo', badge: 'PUEBLA',
+    titulo: 'Mercado de Proteínas', sub: 'Cerdo · Pollo · Res · Huevo', badge: 'MÉXICO · SNIIM',
     destacado: ['Cerdo'], cta: 'Abrir tablero de proteínas',
-    desc: 'Cotizaciones físicas verificadas de Puebla, Puebla; el contexto global se muestra por separado.',
+    desc: 'Cotizaciones físicas nacionales verificadas (SNIIM + Porcicultura.com); el contexto global se muestra por separado.',
     /* Un cerdo y no la res de antes: la cifra que enseña el recuadro es la del
        cerdo (`destacado: ['Cerdo']`), así que la foto y el dato hablaban de
        animales distintos. Esta toma sirve además al texto que lleva encima —el
@@ -342,21 +342,39 @@ async function cargarPrecios(VDS) {
 
 async function cargarCotizacionesPuebla() {
   try {
-    const response = await fetch('/api/proteinas/precios-comerciales', {
+    const response = await fetch('/api/sniim/primer-mercado', {
       credentials: 'include', cache: 'no-store',
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
-    if (data?.market?.id !== 'puebla-puebla' || !data?.prices) {
-      throw new Error('La respuesta no corresponde al mercado de Puebla.');
+    const rawPrices = data?.prices || {};
+    const prices = {};
+    for (const key of ['pork', 'chicken', 'beef', 'egg']) {
+      const item = rawPrices[key];
+      const val = Number(item?.price);
+      const statesCount = Array.isArray(item?.states) ? item.states.length : 0;
+      prices[key] = {
+        available: Number.isFinite(val) && val > 0,
+        price: Number.isFinite(val) && val > 0 ? val : null,
+        label: item?.label || key,
+        unit: item?.unit || 'MXN/kg',
+        date: item?.date || item?.states?.map((s) => s.date).filter(Boolean).sort().at(-1) || 'vigente',
+        market: statesCount ? `México Nacional (${statesCount}/32 estados)` : 'México Nacional · SNIIM',
+        level: item?.level || 'Mercado físico nacional',
+      };
     }
-    return data;
+    return {
+      available: Boolean(data?.available),
+      retrievedAt: data?.retrievedAt || null,
+      market: { id: 'mexico-nacional', label: 'México Nacional · SNIIM + Porcicultura.com' },
+      prices,
+    };
   } catch (error) {
     return {
       available: false,
-      market: { id: 'puebla-puebla', label: 'Puebla, Puebla · mercado físico' },
+      market: { id: 'mexico-nacional', label: 'México Nacional · SNIIM' },
       prices: {},
-      error: `No se pudo verificar Puebla: ${error.message}`,
+      error: `No se pudo consultar SNIIM Nacional: ${error.message}`,
     };
   }
 }
@@ -2130,8 +2148,8 @@ export default function Mercados() {
                   ? <Minigrafica datos={precios.wti_hist} etiqueta="WTI" /> : null,
               },
               proteinas: {
-                etiqueta: 'Cerdo · mercado físico', precio: proteinas?.precios.pork, unidad: 'MXN / kg · Puebla', verificado: proteinas?.real.pork,
-                estado: cargando ? 'Cargando cotización…' : proteinas?.real.pork ? 'Precio verificado en Puebla' : 'Sin cotización verificada',
+                etiqueta: 'Cerdo · mercado físico', precio: proteinas?.precios.pork, unidad: 'MXN / kg · Nacional', verificado: proteinas?.real.pork,
+                estado: cargando ? 'Cargando cotización…' : proteinas?.real.pork ? 'Promedio nacional SNIIM' : 'Sin cotización verificada',
               },
             }} />
 
@@ -3219,12 +3237,12 @@ export default function Mercados() {
                 <div className="grain-eyebrow"><span /> VALL Protein Intelligence</div>
                 <h1>Mercado de Proteínas</h1>
                 <p>
-                  Cotizaciones físicas verificadas de Puebla, Puebla para cerdo, pollo, res y huevo.
-                  Cada precio conserva fecha, mercado, unidad y nivel comercial; no se reemplaza con
+                  Cotizaciones físicas nacionales verificadas (SNIIM y Porcicultura.com) para cerdo, pollo, res y huevo.
+                  Cada precio conserva fecha, cobertura estatal, unidad y nivel comercial; no se reemplaza con
                   futuros internacionales ni estimaciones cuando falta una cotización local.
                 </p>
                 <div className="grain-hero-meta">
-                  <span><i className="fas fa-location-dot" /> Puebla · MXN/kg físico</span>
+                  <span><i className="fas fa-location-dot" /> México Nacional · MXN/kg físico</span>
                   <span><i className="fas fa-globe" /> FAO · volumen {ANIO_PROT}</span>
                   <span><i className="fas fa-clock" /> {hora ? `Actualizado ${hora}` : 'Actualizando…'}</span>
                 </div>
@@ -3265,13 +3283,13 @@ export default function Mercados() {
                     <span>
                       <small>
                         {quote?.label || NOMBRE_ESPECIE[k]}
-                        {available && <b className="grain-kpi-ref" title="Cotización física verificable de Puebla, Puebla.">Puebla</b>}
+                        {available && <b className="grain-kpi-ref" title="Cotización física nacional verificable (SNIIM / Porcicultura.com).">SNIIM MX</b>}
                       </small>
                       <strong>{available ? `$${proteinas.precios[k].toFixed(2)} ${quote.unit}` : 'Sin cotización'}</strong>
                       <i>
                         {available
                           ? `${quote.market} · ${quote.date} · ${quote.level}`
-                          : (quote?.error || 'No hay precio físico verificable de Puebla para este corte.')}
+                          : (quote?.error || 'No hay precio físico nacional verificable para este corte.')}
                       </i>
                     </span>
                   </div>

@@ -13,6 +13,7 @@ const LABELS = {
   pollo: 'Pollo',
   huevo: 'Huevo',
   '1w': '1 semana',
+  '2w': '2 semanas',
   '1m': '1 mes',
   '3m': '3 meses',
 };

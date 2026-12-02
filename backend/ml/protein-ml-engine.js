@@ -138,6 +138,7 @@ function horizonsForCadence(cadence) {
     if (cadence === 'weekly') {
         return [
             { steps: 1, code: '1w', label: '1 semana' },
+            { steps: 2, code: '2w', label: '2 semanas' },
             { steps: 4, code: '1m', label: '1 mes (4 semanas)' },
             { steps: 12, code: '3m', label: '1 trimestre (12 semanas)' },
         ];

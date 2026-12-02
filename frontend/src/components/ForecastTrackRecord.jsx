@@ -40,9 +40,24 @@ export default function ForecastTrackRecord({ audit, modelVersion }) {
 
       {valid && audit.localOnly && <p className="vn-tool-notice">Seguimiento local: {summary.trackedPredictions || 0} objetivos registrados; {summary.futureTargets || 0} con fecha futura y {summary.awaitingObservation || 0} pendientes de precio observado. Las revisiones de precios se excluyen hasta su comprobación.</p>}
       {!count ? (
-        <p className="vn-tool-notice">
-          Todavía no hay resultados prospectivos evaluados para esta versión. Las fechas objetivo deben vencer y tener una observación publicada antes de medir aciertos. La validación histórica no sustituye este seguimiento.
-        </p>
+        <>
+          <p className="vn-tool-notice">
+            Todavía no hay resultados prospectivos evaluados para esta versión. Las fechas objetivo deben vencer y tener una observación publicada antes de medir aciertos. La validación histórica no sustituye este seguimiento.
+          </p>
+          {(summary.trackedPredictions > 0 || summary.futureTargets > 0 || summary.awaitingObservation > 0) && (
+            <div className="vn-tool-metrics">
+              <article>
+                Pronósticos en seguimiento<b>{summary.trackedPredictions || 0}</b>
+              </article>
+              <article>
+                Pendientes de vencimiento<b>{summary.futureTargets || 0}</b>
+              </article>
+              <article>
+                Vencidos esperando dato<b>{summary.awaitingObservation || 0}</b>
+              </article>
+            </div>
+          )}
+        </>
       ) : (
         <>
           <div className="vn-tool-metrics">

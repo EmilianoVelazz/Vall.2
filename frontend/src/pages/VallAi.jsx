@@ -44,15 +44,23 @@ const HOJAS = [
 const DEPENDENCIAS = ['/assets/js/data-service.js?v=23', '/assets/js/report-artifacts.js?v=2'];
 const PAGINA_JS = '/assets/js/vall-ai-page-v4.js?v=73';
 
+const PULSO_EJECUTIVO_PROMPT =
+  'Entrégame el Pulso Ejecutivo Diario de hoy en una sola vista estructurada con tabla comparativa: ' +
+  '1) Semáforo de proteínas (cerdo, res, pollo y huevo en México SNIIM vs paridad de importación MXN/kg y consenso ML), ' +
+  '2) Costo de ración (maíz, pasta de soya USD/t y plazas físicas de México), ' +
+  '3) Divisas y tasas (USD/MXN, EUR/MXN, CETES 28d y Treasury 10A), ' +
+  '4) Bolsas globales líderes (IPC, S&P 500, Europa, Asia y Latinoamérica), y ' +
+  '5) Alertas activas del Radar NLP sanitario (H5N1, PPA, gusano barrenador) y catalizadores a vigilar hoy.';
+
 const GRUPOS_SUGERENCIAS = [
   {
     id: 'proteinas',
     label: 'Proteínas y Paridad',
     icono: 'fa-drumstick-bite',
     items: [
+      { prompt: PULSO_EJECUTIVO_PROMPT, icono: 'fa-bolt', titulo: 'Pulso Ejecutivo Diario', nota: 'Proteínas, ración, FX, bolsas y alertas' },
       { prompt: 'Dame un panorama visual global hoy con tabla comparativa y gráfica: cómo están el cerdo, res, pollo y huevo en México, EE. UU., Brasil y Europa, y cómo les pega hoy el dólar y el maíz.', icono: 'fa-globe', titulo: 'Precios globales de proteínas', nota: 'MX, EE. UU., Brasil y UE + maíz' },
       { prompt: 'Compara la mediana SNIIM de México frente a la paridad de importación puesta en frontera desde EE. UU., Brasil y Europa en MXN/kg para cerdo, res, pollo y huevo.', icono: 'fa-ship', titulo: 'Paridad de importación MX', nota: 'SNIIM vs frontera en MXN/kg' },
-      { prompt: 'Compara el precio físico del cerdo y pollo en Jalisco, Puebla, Nuevo León y Sonora según los datos más recientes del SNIIM y Porcicultura.', icono: 'fa-map-location-dot', titulo: 'Proteínas por estado (MX)', nota: 'Jalisco, Puebla, NL y Sonora' },
     ],
   },
   {
@@ -132,6 +140,16 @@ function OrionWorkspace({user}) {
       .catch(() => {});
     return () => ctrl.abort();
   }, []);
+
+  const triggerDailyExecutivePulse = () => {
+    const sidebar = document.getElementById('vaiSidebar');
+    if (sidebar?.classList.contains('open')) sidebar.classList.remove('open');
+    const input = document.getElementById('vaiInput');
+    if (!input || input.disabled) return;
+    input.value = PULSO_EJECUTIVO_PROMPT;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+  };
 
   const triggerOrionMlBoard = () => {
     const sidebar = document.getElementById('vaiSidebar');
@@ -232,6 +250,16 @@ function OrionWorkspace({user}) {
             <button className="vai-new" id="vaiNew" type="button" title="Nueva conversación"><i className="fas fa-plus" /><span>Nueva conversación</span></button>
             <button className="vai-sidebar-command" id="vaiQuickSearch" type="button" title="Buscar conversaciones"><i className="fas fa-magnifying-glass" /><span>Buscar chats</span></button>
             <button className="vai-sidebar-command vai-reports-command" id="vaiOpenReportStudio" type="button" title="Abrir editor de reportes"><i className="fas fa-file-pen" aria-hidden="true" /><span>Editor de reportes</span></button>
+            <button
+              className="vai-sidebar-command"
+              type="button"
+              disabled={!ready}
+              onClick={triggerDailyExecutivePulse}
+              title="Generar Pulso Ejecutivo Diario: proteínas, ración, dólar, tasas, bolsas y alertas"
+            >
+              <i className="fas fa-bolt" aria-hidden="true" />
+              <span>Pulso Ejecutivo Diario</span>
+            </button>
             <button
               className="vai-sidebar-command"
               type="button"

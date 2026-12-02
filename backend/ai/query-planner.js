@@ -64,7 +64,7 @@ function recentConversationText(history = []) {
 
 const PRIOR_SUBJECT_REFERENCE = /\b(?:eso|esa|ese|esto|aquello|anteriores?|lo mismo|los mismos|las mismas|sobre lo anterior|dicho activo|ese mercado|ese pais|esa cifra|esos datos|comparalo|comparala|hazlo|hazla|muestralo|muestrala)\b/i;
 const ANALYSIS_FOLLOW_UP = /\b(?:profundiza|amplia|detalla|explica mejor|mas completo|mas informacion|escenarios|riesgos|recomendaciones)\b/i;
-const EXECUTIVE_BRIEF = /\b(?:panorama|perspectiva|resumen\s+ejecutivo|riesgos?\s+principales?|puntos?\s+clave|qu[eé]\s+(?:esta|est[aá])\s+pasando|qu[eé]\s+vigilar|implicaci[oó]n|catalizadores?)\b/i;
+const EXECUTIVE_BRIEF = /\b(?:panorama|perspectiva|resumen\s+ejecutivo|pulso\s+ejecutivo|riesgos?\s+principales?|puntos?\s+clave|qu[eé]\s+(?:esta|est[aá])\s+pasando|qu[eé]\s+vigilar|implicaci[oó]n|catalizadores?)\b/i;
 
 function planQuery({ message = '', history = [], mode = 'auto' } = {}) {
     const text = normalizeMessage(message);

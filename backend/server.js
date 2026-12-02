@@ -307,6 +307,9 @@ if (require.main === module && RUN_BACKGROUND_JOBS) {
     require('./lib/report-schedule').scheduleDailyReport(()=>mexicoReports.refresh(),'mexico-reports');
     require('./lib/report-schedule').scheduleDailyReport(()=>require('./ml/forecast-review-job').runForecastReview(),'orion-forecast-review');
     require('./lib/report-schedule').scheduleDailyReport(()=>require('./ml/protein-ml-closed-loop').runProteinClosedLoopCycle({retrain:true}),'marranas-ml-closed-loop');
+    setTimeout(() => {
+        require('./ml/protein-ml-closed-loop').runProteinClosedLoopCycle({ retrain: false }).catch(() => {});
+    }, 90_000).unref?.();
     require('./ml/protein-ml-jobs').startProteinRetrainJobWorker();
     setInterval(()=>require('./ml/protein-nlp-events').fetchAndClassifyProteinNlpEvents().catch(()=>{}), 6 * 60 * 60 * 1000).unref?.();
     setInterval(()=>require('./services/proactive-alerts-service').dispatchProactiveAlerts().catch(()=>{}), 2 * 60 * 60 * 1000).unref?.();

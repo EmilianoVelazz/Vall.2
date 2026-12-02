@@ -15,6 +15,7 @@ const LABELS = {
   '1w': '1 semana',
   '2w': '2 semanas',
   '1m': '1 mes',
+  '2m': '2 meses',
   '3m': '3 meses',
 };
 

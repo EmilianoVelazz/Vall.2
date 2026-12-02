@@ -199,7 +199,7 @@ function hashUser(user) {
 async function persistTrainingTurn(user, input, result) {
     if (!user?.sub || user.trainingOptIn === false || !input?.message || !result?.text) return;
     try {
-        const current = input._profile || await profileStore.findById(user.sub);
+        const current = await profileStore.findById(user.sub);
         if (!current?.active || current.trainingOptIn !== true) return;
     } catch { return; }
     await profileStore.recordTrainingQuery(user.sub, {

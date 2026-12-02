@@ -145,6 +145,7 @@ function horizonsForCadence(cadence) {
     }
     return [
         { steps: 1, code: '1m', label: '1 mes' },
+        { steps: 2, code: '2m', label: '2 meses' },
         { steps: 3, code: '3m', label: '3 meses' },
         { steps: 6, code: '6m', label: '6 meses' },
     ];
@@ -2037,7 +2038,9 @@ function getProteinMLContextForQuery(queryText = '', { stripNumbers = false, lim
         picked.push(item);
         if (picked.length >= limit) break;
     }
-    const coverageNotice = !picked.length ? `No hay pronósticos validados para la especie, ubicación, presentación y plazo solicitados${scope.label?' en '+scope.label:''}. Las referencias internacionales y las noticias siguientes son contexto; no sustituyen ese pronóstico.` : '';
+    const regionLabels = wantedRegions.map(r => REGION_META[r]?.label || r).filter(Boolean);
+    const scopeText = scope.label || regionLabels.join(', ');
+    const coverageNotice = !picked.length ? `No hay pronósticos validados para la especie, ubicación, presentación y plazo solicitados${scopeText ? ' en ' + scopeText : ''}. Las referencias internacionales y las noticias siguientes son contexto; no sustituyen ese pronóstico.` : '';
     const selectedSummary = buildSpeciesRegionSummary(picked);
     if (stripNumbers) {
         const cleanQual = txt => String(txt || '')

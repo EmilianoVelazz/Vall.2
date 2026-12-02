@@ -13,7 +13,7 @@ function parseMoex(payload,cutoff) {
     }),cutoff);
 }
 async function loadMoex(item,{get=externalGet,cutoff=new Date().toISOString(),start,end,timeoutMs=6000}={}) {
-    const from=start || new Date(Date.parse(cutoff)-100*86400000).toISOString().slice(0,10),till=end || cutoff.slice(0,10),points=[];
+    const from=start || new Date(Date.parse(cutoff)-400*86400000).toISOString().slice(0,10),till=end || cutoff.slice(0,10),points=[];
     for(let offset=0;offset<1600;offset+=100) {
         const url=BASE+'?iss.meta=off&from='+from+'&till='+till+'&start='+offset;
         const response=await get(url,{Accept:'application/json'},timeoutMs);if(!response.ok)throw Error('MOEX no disponible');

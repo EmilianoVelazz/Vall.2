@@ -8,6 +8,16 @@ import ProteinMLRadar from '../components/ProteinMLRadar.jsx';
 import './MercadoProteinas.css';
 import { DATOS, ESQUELETO } from '../lib/hojasComunes.js';
 
+function safeHttpUrl(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  try {
+    const parsed = new URL(raw.trim(), window.location.origin);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : '';
+  } catch {
+    return '';
+  }
+}
+
 /*
  * Mercado Proteínas en React idiomático (antes pages/mercadoproteinas.html).
  *
@@ -528,9 +538,9 @@ export default function MercadoProteinas() {
                       <span className="mp-price-val" style={{ color: '#00213A' }}>
                         {hasPrice ? `$${Number(activePrice).toFixed(2)} ${activeUnit}` : 'Sin cotización'}
                       </span>
-                      {hasPrice && sourceUrl && (
+                      {hasPrice && safeHttpUrl(sourceUrl) && (
                         <div style={{ fontSize: '0.7rem', color: '#64748B', marginTop: '2px' }}>
-                          <a href={sourceUrl} target="_blank" rel="noreferrer">{stateRow?.source || nat?.source || 'ver fuente'}</a>
+                          <a href={safeHttpUrl(sourceUrl)} target="_blank" rel="noreferrer">{stateRow?.source || nat?.source || 'ver fuente'}</a>
                         </div>
                       )}
                     </div>
@@ -597,7 +607,11 @@ export default function MercadoProteinas() {
                     {datos.catalogo.sources.map((fuente) => (
                       <li key={fuente.id}>
                         <div className="mp-catalog-source">
-                          <a href={fuente.url} target="_blank" rel="noreferrer">{fuente.country} · {fuente.name}</a>
+                          {safeHttpUrl(fuente.url) ? (
+                            <a href={safeHttpUrl(fuente.url)} target="_blank" rel="noreferrer">{fuente.country} · {fuente.name}</a>
+                          ) : (
+                            <span>{fuente.country} · {fuente.name}</span>
+                          )}
                           <small>{fuente.coverage} · {fuente.cadence}</small>
                           {fuente.connection?.status === 'connected' && <small>{fuente.connection.mode === 'structured_api' ? 'Datos estructurados conectados y verificados.' : 'Canal oficial conectado y verificado.'}</small>}
                           {fuente.connection?.title && <small>Portal verificado: {fuente.connection.title}</small>}

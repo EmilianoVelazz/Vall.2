@@ -5,7 +5,7 @@ const {markets,parseEuProteinPrices,queryUrl}=require('../backend/lib/report-eu-
 const {loadProteinPrices}=require('../backend/lib/report-protein-prices');
 const {loadMercolleidaReport}=require('../backend/lib/report-mercolleida');
 const cutoff='2026-10-20T16:00:00Z';
-const row=(item,overrides={})=>({memberStateCode:item.country,beginDate:'05/10/2026',endDate:'11/10/2026',price:'€220.50',unit:item.definition===0 ? '100 KG' : '€/100Kg',pigClass:'E',productCode:'AR3',farmingMethod:'Barn',...overrides});
+const row=(item,overrides={})=>({memberStateCode:item.country,beginDate:'05/10/2026',endDate:'11/10/2026',price:'€220.50',unit:item.definition===0 ? '100 KG' : '€/100Kg',pigClass:item.expectedValue || 'E',productCode:'AR3',farmingMethod:'Barn',...overrides});
 (async()=>{
  for(const item of markets){
    const quote=parseEuProteinPrices([row(item),row(item,{beginDate:'12/10/2026',endDate:'18/10/2026',price:'€225.25'}),row(item,{beginDate:'19/10/2026',endDate:'25/10/2026'})],item,cutoff);

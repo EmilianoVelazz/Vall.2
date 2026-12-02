@@ -3,10 +3,12 @@ const {isPublicRule}=require('./knowledge-policy');
 
 const fs = require('fs');
 const path = require('path');
+const { CACHE_DIR } = require('../lib/config');
 
-const PROPOSALS_FILE = path.join(__dirname, '../cache/learning-proposals.json');
-const BRAIN_PROPOSALS_FILE = path.join(__dirname, '../cache/brain-proposals.json');
-const PLAYBOOK_FILE = path.join(__dirname, '../cache/loopus-reasoning-playbook.json');
+const REPO_CACHE_DIR = path.join(__dirname, '../cache');
+const PROPOSALS_FILE = path.join(CACHE_DIR, 'learning-proposals.json');
+const BRAIN_PROPOSALS_FILE = path.join(CACHE_DIR, 'brain-proposals.json');
+const PLAYBOOK_FILE = path.join(CACHE_DIR, 'loopus-reasoning-playbook.json');
 
 const clean = (value, max = 420) => String(value || '')
     .replace(/[\u0000-\u001f]/g, ' ')
@@ -225,8 +227,11 @@ function triggerRemoteSupabaseHydration() {
 
 function readJsonArray(filePath) {
     try {
-        if (!fs.existsSync(filePath)) return [];
-        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        const target = fs.existsSync(filePath)
+            ? filePath
+            : path.join(REPO_CACHE_DIR, path.basename(filePath));
+        if (!fs.existsSync(target)) return [];
+        const parsed = JSON.parse(fs.readFileSync(target, 'utf8'));
         if (Array.isArray(parsed)) return parsed;
         if (Array.isArray(parsed?.entries)) return parsed.entries;
         return [];
@@ -483,13 +488,15 @@ function updateReasoningPlaybook(newEntries = []) {
         byKey.set(key, entry);
     }
     const finalEntries = [...byKey.values()].slice(-220);
-    fs.mkdirSync(path.dirname(PLAYBOOK_FILE), { recursive: true });
-    fs.writeFileSync(PLAYBOOK_FILE, JSON.stringify({
-        project: 'Proyecto Loopus Reasoning Playbook',
-        updatedAt: new Date().toISOString(),
-        totalRules: finalEntries.length,
-        entries: finalEntries,
-    }, null, 2), 'utf8');
+    try {
+        fs.mkdirSync(path.dirname(PLAYBOOK_FILE), { recursive: true });
+        fs.writeFileSync(PLAYBOOK_FILE, JSON.stringify({
+            project: 'Proyecto Loopus Reasoning Playbook',
+            updatedAt: new Date().toISOString(),
+            totalRules: finalEntries.length,
+            entries: finalEntries,
+        }, null, 2), 'utf8');
+    } catch { /* escritura local opcional en entornos serverless solo lectura */ }
     cachedCustomRules = null;
     return added;
 }

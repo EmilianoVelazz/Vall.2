@@ -3587,7 +3587,10 @@
         if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'h') { event.preventDefault(); if (isMobileSidebar()) openSidebar(); else toggleSidebar(); }
         if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'o') { event.preventDefault(); startNewConversation(); }
     });
-    document.querySelectorAll('[data-prompt]').forEach((button) => button.addEventListener('click', () => sendMessage(button.dataset.prompt)));
+    escucharGlobal(els.messages || document, 'click', (event) => {
+        const button = event.target?.closest?.('[data-prompt]');
+        if (button && button.dataset.prompt) sendMessage(button.dataset.prompt);
+    });
     escucharGlobal(window, 'resize', () => {
         setSidebarCollapsed(localStorage.getItem(SIDEBAR_KEY) === '1', false);
         resizeInput();
@@ -3934,6 +3937,7 @@
         try { if (window.speechSynthesis?.speaking) window.speechSynthesis.cancel(); } catch { /* sin voz */ }
         pendingFiles.splice(0).forEach(item => { try { URL.revokeObjectURL(item.url); } catch {} });
         if (els.form) delete els.form.dataset.orionSending;
+        document.body.style.overflow = '';
         if (window.VNVallAi?.desmontar === desmontar) delete window.VNVallAi;
     }
 

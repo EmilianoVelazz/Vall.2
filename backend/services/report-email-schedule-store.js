@@ -5,7 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const dotenv = require('dotenv');
 const { createClient } = require('@supabase/supabase-js');
-const { connectDatabase } = require('../lib/database-connection');
+const { connectDatabase, databaseConfig } = require('../lib/database-connection');
 const { CACHE_DIR } = require('../lib/config');
 const { normalizeRecipient } = require('../lib/report-email-recipient');
 const { REPORT_HOURS, REPORT_TIME_ZONE } = require('../lib/report-schedule');
@@ -159,12 +159,7 @@ function serialize(operation) {
 async function withPersistence(operation, databaseOperation, fallback) {
     // Prefer configured remote/DB storage over a stale local cache file unless
     // localOnly mode is requested or no remote/database backend is configured.
-    const hasConfiguredDb = Boolean(
-        remote()
-        || process.env.DATABASE_URL
-        || process.env.SUPABASE_DB_URL
-        || process.env.PGHOST
-    );
+    const hasConfiguredDb = Boolean(remote() || databaseConfig());
     if(!serverless && !localMode && !remoteSelected && !hasConfiguredDb) {
         try { await fs.access(file); localMode=true; } catch(error) { if(error.code!=='ENOENT') throw error; }
     }

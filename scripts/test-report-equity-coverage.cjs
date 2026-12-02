@@ -8,7 +8,7 @@ const {config,loadEquityMarkets}=require('../backend/lib/report-equity-markets')
  http.externalGet=async url=>{
   assert(url.startsWith('https://query1.finance.yahoo.com/'));calls++;active++;peak=Math.max(peak,active);
   await new Promise(resolve=>setTimeout(resolve,1));active--;
-  return {ok:true,json:async()=>({chart:{result:[{timestamp:['2026-10-16T20:00:00Z','2026-10-19T20:00:00Z','2026-10-20T20:00:00Z'].map(date=>Date.parse(date)/1000),indicators:{quote:[{close:[100,102,999]}]}}]}})};
+  return {ok:true,json:async()=>({chart:{result:[{meta:{exchangeTimezoneName:'UTC',currentTradingPeriod:{regular:{start:Date.parse('2026-10-19T13:30:00Z')/1000,end:Date.parse('2026-10-19T20:00:00Z')/1000}}},timestamp:['2026-10-16T20:00:00Z','2026-10-19T20:00:00Z','2026-10-20T20:00:00Z'].map(date=>Date.parse(date)/1000),indicators:{quote:[{close:[100,102,999]}]}}]}})};
  };
  const store=require('../backend/services/finance-report-store'),save=store.save;let saves=0;
  store.save=async(reports,generatedAt)=>{saves++;return {reports,generatedAt,persistence:'fixture'};};
@@ -27,6 +27,6 @@ const {config,loadEquityMarkets}=require('../backend/lib/report-equity-markets')
   await router.ensureEquityReportCoverage(upgraded);assert.equal(calls,42,'No repite la migración');
   const started=Date.now();const timed=await loadEquityMarkets(()=>new Promise(()=>{}),{cutoff,budgetMs:30,concurrency:2});
   assert(Date.now()-started<1500);assert.equal(timed.length,config.markets.length);assert(timed.every(item=>!item.series.length));
-  console.log('Cobertura Bolsa: OK · 59 bolsas, 42 consultas acotadas, corte respetado, migración única, otros informes intactos y presupuesto global');
+  console.log('Cobertura Bolsa: OK · 59 bolsas, 42 consultas Yahoo acotadas + MOEX/BYMA, corte respetado, migración única, otros informes intactos y presupuesto global');
  } finally {http.externalGet=get;store.save=save;}
 })().catch(error=>{console.error(error);process.exitCode=1;});

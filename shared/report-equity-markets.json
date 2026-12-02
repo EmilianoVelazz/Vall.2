@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 6,
   "maximumReferences": 80,
   "historyLimit": 65,
   "regions": [
@@ -98,7 +98,8 @@
       "label": "S&P Merval",
       "exchange": "BYMA",
       "exchangeName": "Bolsas y Mercados Argentinos",
-      "symbol": "^MERV",
+      "symbol": "M",
+      "provider": "byma",
       "region": "América",
       "market": "Argentina",
       "kind": "equity"
@@ -308,7 +309,7 @@
       "label": "ATHEX Composite",
       "exchange": "ATHEX",
       "exchangeName": "Athens Stock Exchange",
-      "symbol": "",
+      "symbol": "GD.AT",
       "region": "Europa",
       "market": "Grecia",
       "kind": "equity"

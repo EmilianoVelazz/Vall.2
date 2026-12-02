@@ -69,9 +69,22 @@ function round(value, digits = 2) {
     return Number.isFinite(value) ? Number(value.toFixed(digits)) : null;
 }
 
+const _jsonFileCache = new Map();
+const _JSON_FILE_CACHE_MAX = 160;
+
 function readJsonSafe(filePath) {
     try {
-        return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        const stat = fs.statSync(filePath);
+        const hit = _jsonFileCache.get(filePath);
+        if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) {
+            return hit.data;
+        }
+        const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        if (_jsonFileCache.size >= _JSON_FILE_CACHE_MAX) {
+            _jsonFileCache.delete(_jsonFileCache.keys().next().value);
+        }
+        _jsonFileCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, data });
+        return data;
     } catch {
         return null;
     }
@@ -114,10 +127,22 @@ function resolveGrainAndFxInputs(proteinArtifact) {
     };
 }
 
+let _distCache = { key: null, expires: 0, buckets: null };
+const DIST_CACHE_TTL_MS = 5 * 60 * 1000;
+
 function collectMexico52WeekDistributions(nowMs = Date.now()) {
     const cutoffIso = new Date(nowMs - 365 * 86_400_000).toISOString().slice(0, 10);
     const buckets = { cerdo: [], res: [], pollo: [], huevo: [] };
     if (!fs.existsSync(ORION_FORECAST_DIR)) return buckets;
+
+    let dirMtimeMs = 0;
+    try {
+        dirMtimeMs = fs.statSync(ORION_FORECAST_DIR).mtimeMs;
+    } catch { /* ignore */ }
+    const cacheKey = `${cutoffIso}:${dirMtimeMs}`;
+    if (_distCache.buckets && _distCache.key === cacheKey && Date.now() < _distCache.expires) {
+        return _distCache.buckets;
+    }
 
     let files = [];
     try {
@@ -148,6 +173,7 @@ function collectMexico52WeekDistributions(nowMs = Date.now()) {
             buckets[species].push(val);
         }
     }
+    _distCache = { key: cacheKey, expires: Date.now() + DIST_CACHE_TTL_MS, buckets };
     return buckets;
 }
 

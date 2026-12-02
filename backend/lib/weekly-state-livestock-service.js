@@ -29,8 +29,8 @@ const TARGET_STATES = Object.freeze({
     VER: { state: 'Veracruz', aliases: ['Veracruz', 'Xalapa'] },
 });
 const PRODUCTS = Object.freeze({
-    beef: { label: 'Bovino vivo', min: 20, max: 130, url: 'https://abasteros.com/products/91', basis: 'Ganado bovino en pie · mercado mayorista' },
-    chicken: { label: 'Pollo mayoreo', min: 20, max: 110, url: 'https://abasteros.com/products/87', basis: 'Pollo físico · mercado mayorista' },
+    beef: { label: 'Bovino vivo', min: 20, max: 130, url: 'https://abasteros.com/productos/91', basis: 'Ganado bovino en pie · mercado mayorista' },
+    chicken: { label: 'Pollo mayoreo', min: 20, max: 110, url: 'https://abasteros.com/productos/87', basis: 'Pollo físico · mercado mayorista' },
 });
 
 let memoryCache = null;

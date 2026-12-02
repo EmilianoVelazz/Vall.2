@@ -1480,7 +1480,7 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
         stateCode: seriesDef.stateCode || null,
         market: seriesDef.market || seriesDef.country,
         unit: seriesDef.unit,
-        currency: seriesDef.currency || '',
+        currency: seriesDef.currency || (/^US[¢c]/i.test(seriesDef.unit || '') ? 'USD' : (String(seriesDef.unit || '').match(/\b(MXN|USD|EUR|BRL|ARS|CLP|COP|PEN|CNY|CAD)\b/i)?.[1]?.toUpperCase() || '')),
         cadence: seriesDef.cadence,
         basis: seriesDef.basis || '',
         priceBasis: seriesDef.priceBasis || null,

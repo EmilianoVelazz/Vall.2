@@ -53,9 +53,10 @@ async function readMarketReview() {
 }
 
 function cachedExchangeRate() {
-    const quote = Array.isArray(_bmvCache.data)
-        ? _bmvCache.data.find(item => item?.symbol === 'USD/MXN' || item?.ticker === 'USDMXN=X')
-        : null;
+    const items = Array.isArray(_bmvCache.data)
+        ? _bmvCache.data
+        : (Array.isArray(_bmvCache.data?.bmv) ? _bmvCache.data.bmv : []);
+    const quote = items.find(item => item?.symbol === 'USD/MXN' || item?.ticker === 'USDMXN=X');
     const value = Number(quote?.price);
     return Number.isFinite(value) && value > 10 && value < 30 ? value : null;
 }
@@ -64,8 +65,11 @@ function cachedExchangeRate() {
 router.get('/sniim', async (req, res) => {
     try {
         const data = await getSNIIMData();
-        const cmeProxy = _bmvCache.data || [];
-        const finalData = triangulateData(data, cmeProxy, cachedExchangeRate());
+        const cmeProxy = Array.isArray(_bmvCache.data)
+            ? _bmvCache.data
+            : [...(_bmvCache.data?.bmv || []), ...(_bmvCache.data?.porcino || [])];
+        const cloned = data && typeof data === 'object' ? { ...data } : data;
+        const finalData = triangulateData(cloned, cmeProxy, cachedExchangeRate());
         const review = await readMarketReview();
         if (review) {
             finalData.ml_review = {
@@ -164,7 +168,10 @@ function serveProteinMLForecasts(req, res) {
     const species = String(req.query.species || '').trim().toLowerCase();
     const region = String(req.query.region || '').trim().toUpperCase();
     const direction = String(req.query.direction || '').trim().toUpperCase();
-    let forecasts = Array.isArray(artifact.forecasts) ? artifact.forecasts.filter(f => f.available) : [];
+    const inferCurrency = (unit) => (/^US[¢c]/i.test(unit || '') ? 'USD' : (String(unit || '').match(/\b(MXN|USD|EUR|BRL|ARS|CLP|COP|PEN|CNY|CAD)\b/i)?.[1]?.toUpperCase() || ''));
+    let forecasts = Array.isArray(artifact.forecasts)
+        ? artifact.forecasts.filter(f => f.available).map(f => (f.currency ? f : { ...f, currency: inferCurrency(f.unit) }))
+        : [];
     if (species && species !== 'all' && species !== 'todos') {
         forecasts = forecasts.filter(f => f.species === species);
     }
@@ -1314,7 +1321,10 @@ async function buildMarketExecutiveReports(previousSnapshot) {
 async function refreshMarketExecutiveReports(previousSnapshot,{force=false}={}) {
     if (_marketReportRefresh) return _marketReportRefresh;
     _marketReportRefresh = (async () => {
-        const previous = previousSnapshot===undefined ? _marketReportMemory || await executiveReportStore.load().catch(() => null) : previousSnapshot;
+        const stored = previousSnapshot===undefined ? await executiveReportStore.load({ refresh: true }).catch(() => null) : null;
+        const previous = previousSnapshot===undefined
+            ? (stored && (!_marketReportMemory || Date.parse(stored.generatedAt) >= Date.parse(_marketReportMemory.generatedAt)) ? stored : _marketReportMemory)
+            : previousSnapshot;
         if(!force && !marketReportRefreshDue(previous)){_marketReportMemory=previous;return previous;}
         const { reports, generatedAt } = await buildMarketExecutiveReports(previous);
         const newsIndex=reports.findIndex(report=>report.key==='market_news'),priorNews=previous?.reports?.find(report=>report.key==='market_news');
@@ -1410,8 +1420,15 @@ function refreshMarketReadSnapshot(snapshot){
 router.get('/market-executive-reports', verifyToken, async (req, res) => {
     try {
         let snapshot = _marketReportMemory || await executiveReportStore.load().catch(() => null);
+        if (snapshot?.reports?.length && marketReportRefreshDue(snapshot)) {
+            const synced = await executiveReportStore.load({ refresh: true }).catch(() => null);
+            if (synced?.reports?.length && Date.parse(synced.generatedAt) > Date.parse(snapshot.generatedAt)) {
+                snapshot = synced;
+                _marketReportMemory = synced;
+            }
+        }
         if(!snapshot?.reports?.length)snapshot=await refreshMarketReadSnapshot(snapshot);
-        else if(marketReportRefreshDue(snapshot))refreshMarketReadSnapshot(snapshot).catch(()=>console.warn('[market-reports] Actualización semanal pendiente; el último corte sigue disponible.'));
+        else if(marketReportRefreshDue(snapshot))refreshMarketReadSnapshot(snapshot).catch(()=>console.warn('[market-reports] Actualización pendiente; el último corte sigue disponible.'));
         // Reading a weekly edition must not refresh news, proteins or derivatives.
         snapshot=require('../lib/report-market-overview').composeMarketOverview(snapshot);
         res.set('Cache-Control', 'private, no-store');

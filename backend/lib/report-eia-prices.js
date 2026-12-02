@@ -7,7 +7,7 @@ const markets=[
     {ticker:'EIA-WTI-SPOT',label:'WTI físico FOB · Cushing, EE. UU.',region:'América',market:'Estados Unidos',unit:'USD/barril',match:'Cushing, OK WTI Spot Price FOB',unitMatch:'Dollars per Barrel',url:'https://www.eia.gov/dnav/pet/hist/rwtcD.htm'},
     {ticker:'EIA-BRENT-SPOT',label:'Brent físico FOB · Europa',region:'Europa',market:'Europa',unit:'USD/barril',match:'Europe Brent Spot Price FOB',unitMatch:'Dollars per Barrel',url:'https://www.eia.gov/dnav/pet/hist/rbrteD.htm'},
     {ticker:'EIA-HENRY-SPOT',label:'Gas Henry Hub físico · EE. UU.',region:'América',market:'Estados Unidos',unit:'USD/MMBtu',match:'Henry Hub Natural Gas Spot Price',unitMatch:'Dollars per Million Btu',url:'https://www.eia.gov/dnav/ng/hist/rngwhhdD.htm'},
-].map(item=>({...item,provider:'eia',bucket:'energy',kind:'price',exchange:'Mercado físico · EIA',currency:'USD',cadence:'daily',source:'EIA · precios físicos diarios de energía',basis:'Precio físico de referencia publicado por EIA. No es un contrato de futuros ni un precio entregado a la empresa.'}));
+].map(item=>({...item,provider:'eia',bucket:'energy',kind:'price',exchange:'Mercado físico · EIA',currency:'USD',cadence:'daily',releaseCadence:'weekly',source:'EIA · precios físicos diarios de energía',basis:'Precio físico de referencia publicado por EIA. No es un contrato de futuros ni un precio entregado a la empresa.'}));
 function parseEiaPrices(html,item,cutoff) {
     if(typeof html!=='string' || html.length>2000000)throw Error('Página EIA no válida');
     const title=textOnly(html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '');

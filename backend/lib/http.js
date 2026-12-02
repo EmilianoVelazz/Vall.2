@@ -152,43 +152,51 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function _pumpYahooQueue() {
     if (_yahooPumping) return;
     _yahooPumping = true;
-    while (_yahooQueue.length) {
-        if (_yahooActive >= YAHOO_MAX_CONCURRENT) { await sleep(50); continue; }
-        const item = _yahooQueue.shift();
-        clearTimeout(item.queueTimer);
-        if (Date.now() - item.enqueuedAt > YAHOO_QUEUE_TIMEOUT_MS) {
-            item.reject(Object.assign(new Error('Cola del proveedor agotada.'), { code: 'UPSTREAM_BUSY' }));
-            continue;
+    try {
+        while (_yahooQueue.length) {
+            if (_yahooActive >= YAHOO_MAX_CONCURRENT) { await sleep(50); continue; }
+            const item = _yahooQueue.shift();
+            clearTimeout(item.queueTimer);
+            if (Date.now() - item.enqueuedAt > YAHOO_QUEUE_TIMEOUT_MS) {
+                item.reject(Object.assign(new Error('Cola del proveedor agotada.'), { code: 'UPSTREAM_BUSY' }));
+                continue;
+            }
+            _yahooActive++;
+            try {
+                const deadline = AbortSignal.timeout(YAHOO_TIMEOUT_MS);
+                const signal = item.options?.signal ? AbortSignal.any([item.options.signal, deadline]) : deadline;
+                // Consumir el cuerpo dentro del cupo: liberar al recibir solo cabeceras
+                // permitiría mantener cientos de descargas lentas fuera del límite.
+                fetch(item.url, { ...item.options, signal })
+                    .then(async response => {
+                        const reader = response.body?.getReader();
+                        if (!reader) return response;
+                        const chunks = [];
+                        let bytes = 0;
+                        try {
+                            while (true) {
+                                const { done, value } = await reader.read();
+                                if (done) break;
+                                bytes += value.byteLength;
+                                if (bytes > MAX_RESPONSE_BYTES) throw new Error('Respuesta del proveedor demasiado grande.');
+                                chunks.push(Buffer.from(value));
+                            }
+                        } catch (error) { await reader.cancel().catch(() => {}); throw error; }
+                        const body = Buffer.concat(chunks).toString('utf8');
+                        return { ok: response.ok, status: response.status, headers: response.headers,
+                            text: async () => body, json: async () => JSON.parse(body) };
+                    })
+                    .then(item.resolve, item.reject)
+                    .finally(() => { _yahooActive--; });
+            } catch (syncError) {
+                _yahooActive--;
+                item.reject(syncError);
+            }
+            await sleep(YAHOO_STAGGER_MS);
         }
-        _yahooActive++;
-        const deadline = AbortSignal.timeout(YAHOO_TIMEOUT_MS);
-        const signal = item.options?.signal ? AbortSignal.any([item.options.signal, deadline]) : deadline;
-        // Consumir el cuerpo dentro del cupo: liberar al recibir solo cabeceras
-        // permitiría mantener cientos de descargas lentas fuera del límite.
-        fetch(item.url, { ...item.options, signal })
-            .then(async response => {
-                const reader = response.body?.getReader();
-                if (!reader) return response;
-                const chunks = [];
-                let bytes = 0;
-                try {
-                    while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) break;
-                        bytes += value.byteLength;
-                        if (bytes > MAX_RESPONSE_BYTES) throw new Error('Respuesta del proveedor demasiado grande.');
-                        chunks.push(Buffer.from(value));
-                    }
-                } catch (error) { await reader.cancel().catch(() => {}); throw error; }
-                const body = Buffer.concat(chunks).toString('utf8');
-                return { ok: response.ok, status: response.status, headers: response.headers,
-                    text: async () => body, json: async () => JSON.parse(body) };
-            })
-            .then(item.resolve, item.reject)
-            .finally(() => { _yahooActive--; });
-        await sleep(YAHOO_STAGGER_MS);
+    } finally {
+        _yahooPumping = false;
     }
-    _yahooPumping = false;
 }
 
 function _rawYahooFetch(url, options) {

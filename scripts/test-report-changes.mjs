@@ -11,10 +11,11 @@ assert.equal(compareReportSnapshots(null,snapshot),null,'No invented previous cu
 assert.equal(compareReportSnapshots({...snapshot,key:'markets/fx'},snapshot),null,'Different reports cannot be compared');
 assert.deepEqual(compareReportSnapshots(snapshot,snapshot).items,[]);
 const old={...snapshot,quotes:[snapshot.quotes[0]],rows:[],news:[]},quote=old.quotes[0];
+const nextDay=new Date(Date.parse(quote.date+'T12:00:00Z')+86400000).toISOString().slice(0,10);
 const compare=changes=>compareReportSnapshots(old,{...old,...changes});
 assert.equal(compare({quotes:[{...quote,value:quote.value+1}]}).items[0].kind,'correction','Same-date changes are revisions, not daily moves');
-assert.equal(compare({quotes:[{...quote,date:'2026-12-01',value:quote.value+1}]}).items[0].kind,'movement');
-assert.equal(compare({quotes:[{...quote,date:'2026-12-01'}]}).items[0].kind,'publication','An unchanged level on a new date is a publication');
+assert.equal(compare({quotes:[{...quote,date:nextDay,value:quote.value+1}]}).items[0].kind,'movement');
+assert.equal(compare({quotes:[{...quote,date:nextDay}]}).items[0].kind,'publication','An unchanged level on a new date is a publication');
 assert.equal(compare({quotes:[{...quote,date:'2020-01-01'}]}).items[0].kind,'correction','Returning to an older date is not a new market movement');
 assert.equal(compare({quotes:[{...quote,history:'revised history'}]}).items[0].historyOnly,true);
 assert.equal(compare({quotes:[]}).items[0].kind,'unavailable','A missing reference does not become zero');

@@ -58,6 +58,15 @@ const older='2026-10-30T20:00:00Z',newer='2026-11-06T20:00:00Z';
   assert.equal((await saving).persistence,'disk','A timed-out remote write retains the complete local cut');
   finishInsert.resolve();await closed.promise;
   assert.deepEqual(statements,['BEGIN','INSERT','ROLLBACK'],'A late query cannot continue writing or commit a partial cut after its deadline');
-  console.log('Cut consistency: OK · complete REST batches, serialized writes, stale generation rejection, delayed disk reads and rollback after timeout.');
+
+  // Verify web/worker synchronization: load({ refresh: true }) reloads a newer cut written externally.
+  const sharedFile=path.join(directory,'shared-sync.json');
+  await fs.writeFile(sharedFile,JSON.stringify({schemaVersion:1,generatedAt:older,reports:reports(older)}));
+  const webStore=create('shared-sync',{file:sharedFile,clientFactory:()=>null,localOnly:true});
+  assert.equal((await webStore.load()).generatedAt,older);
+  await new Promise(r=>setTimeout(r,20));
+  await fs.writeFile(sharedFile,JSON.stringify({schemaVersion:1,generatedAt:newer,reports:reports(newer)}));
+  assert.equal((await webStore.load({refresh:true})).generatedAt,newer,'Web replica reloads fresher worker cut from shared storage');
+  console.log('Cut consistency: OK · complete REST batches, serialized writes, stale generation rejection, delayed disk reads, web/worker sync and rollback after timeout.');
  } finally {await fs.rm(directory,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

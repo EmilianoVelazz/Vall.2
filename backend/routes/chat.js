@@ -165,8 +165,13 @@ function structuredInput(body = {}, user = null) {
     };
 }
 
-async function hydratedInput(body, user) {
-    const input = structuredInput(body,user);
+async function hydratedInput(body, user, currentProfile = null) {
+    const input = structuredInput(body, user);
+    if (currentProfile && typeof currentProfile === 'object') {
+        input._profile = currentProfile;
+        input.businessProfile = currentProfile.preferences?.businessProfile || null;
+        return input;
+    }
     if (user?.sub) {
         let timer;
         try {
@@ -194,7 +199,7 @@ function hashUser(user) {
 async function persistTrainingTurn(user, input, result) {
     if (!user?.sub || user.trainingOptIn === false || !input?.message || !result?.text) return;
     try {
-        const current = await profileStore.findById(user.sub);
+        const current = input._profile || await profileStore.findById(user.sub);
         if (!current?.active || current.trainingOptIn !== true) return;
     } catch { return; }
     await profileStore.recordTrainingQuery(user.sub, {
@@ -340,7 +345,7 @@ router.post('/chat', verifyToken, aiLimiter, chatJson, aiWork(async (req, res) =
 
     try {
         await withRequestAbort(res, async (signal) => {
-            const input = { ...await hydratedInput(req.body, req.user), message, signal };
+            const input = { ...await hydratedInput(req.body, req.user, req.currentProfile), message, signal };
             const result = await orchestrator.generateStructured(input);
             if (signal.aborted || res.writableEnded) return;
             await persistOrionTurn(req.user, input, result);
@@ -360,7 +365,7 @@ router.post('/chat', verifyToken, aiLimiter, chatJson, aiWork(async (req, res) =
 
 // Respuesta rica no transmitida: útil para integraciones, documentos y pruebas.
 router.post('/ai-rich', verifyToken, aiLimiter, chatJson, aiWork(async (req, res) => {
-    const input = await hydratedInput(req.body, req.user);
+    const input = await hydratedInput(req.body, req.user, req.currentProfile);
     if (!input.message) return res.status(400).json({ success: false, error: 'Mensaje vacío.' });
     if (!orchestrator.isConfigured()) return res.status(503).json({ success: false, error: 'IA no configurada.' });
     try {
@@ -460,7 +465,7 @@ router.post('/ai-feedback', verifyToken, aiLimiter, chatJson, async (req, res) =
 
 // ── Análisis genérico bajo demanda (migrado al orquestador con RAG) ──────────
 router.post('/ai-insight', verifyToken, aiLimiter, chatJson, aiWork(async (req, res) => {
-    const input = await hydratedInput(req.body, req.user);
+    const input = await hydratedInput(req.body, req.user, req.currentProfile);
     // Soporte retrocompatible: el campo legacy era 'prompt', el orquestador usa 'message'
     if (!input.message && req.body?.prompt) input.message = String(req.body.prompt).trim().slice(0, 12000);
     if (!input.message) return res.status(400).json({ error: 'Prompt vacío' });
@@ -494,7 +499,7 @@ router.post('/ai-insight-stream', verifyToken, aiLimiter, chatJson, aiWork(async
     // conservar el orquestador y sus presupuestos de salida y cancelación.
     const legacyAdmin = req.user?.role === 'admin' && String(req.user.email || '').toLowerCase() === 'admin@vall.com';
     const wantsStructured = !legacyAdmin || req.body?.structured === true || Boolean(req.body?.message && !req.body?.systemPrompt);
-    const richInput = await hydratedInput(req.body, req.user);
+    const richInput = await hydratedInput(req.body, req.user, req.currentProfile);
     if (!(wantsStructured ? richInput.message : prompt)) return res.status(400).json({ error: 'Prompt vacío' });
     if (wantsStructured ? !orchestrator.isConfigured() : !genAI) return res.status(503).json({ error: 'IA no configurada.' });
 

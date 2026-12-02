@@ -87,7 +87,7 @@ async function upsertAdmin(email, displayName = 'Administrador', passwordHash = 
     const normalized = String(email || '').trim().toLowerCase();
     const validHash = typeof passwordHash === 'string' && /^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$/.test(passwordHash) ? passwordHash : null;
     return withStore(async rest => {
-        const { data: found, error: findError } = await rest.from('app_profiles').select('*').ilike('email', normalized).maybeSingle();
+        const { data: found, error: findError } = await rest.from('app_profiles').select('*').eq('email', normalized).maybeSingle();
         if (findError) throw findError;
         const existing = profile(found);
         if (existing) {
@@ -176,7 +176,11 @@ async function listConversations(profileId) {
 }
 
 async function saveConversation(profileId, conversation) {
-    const row = { id: String(conversation.id).slice(0, 100), profile_id: profileId, title: String(conversation.title || 'Nueva conversación').slice(0, 160), messages: Array.isArray(conversation.messages) ? conversation.messages.slice(-80) : [], updated_at: new Date(conversation.updatedAt || Date.now()).toISOString() };
+    const parsedTime = typeof conversation.updatedAt === 'number'
+        ? conversation.updatedAt
+        : Date.parse(conversation.updatedAt);
+    const updatedAt = Number.isFinite(parsedTime) ? new Date(parsedTime).toISOString() : new Date().toISOString();
+    const row = { id: String(conversation.id).slice(0, 100), profile_id: profileId, title: String(conversation.title || 'Nueva conversación').slice(0, 160), messages: Array.isArray(conversation.messages) ? conversation.messages.slice(-80) : [], updated_at: updatedAt };
     return withStore(async rest => { const { error } = await rest.from('app_chat_conversations').upsert(row, { onConflict: 'profile_id,id' }); if (error) throw error; return true; },
         async database => { await database.query(`INSERT INTO app_chat_conversations (id,profile_id,title,messages,updated_at) VALUES ($1,$2,$3,$4::jsonb,$5)
             ON CONFLICT (profile_id,id) DO UPDATE SET title=EXCLUDED.title,messages=EXCLUDED.messages,updated_at=EXCLUDED.updated_at`, [row.id, profileId, row.title, JSON.stringify(row.messages), row.updated_at]); return true; });

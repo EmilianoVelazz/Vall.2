@@ -223,6 +223,7 @@ app.get('/api/health', async (req, res) => {
 
 // ── Routers ───────────────────────────────────────────────────────────────────
 app.use('/api', authRouter);
+app.use('/api/billing', require('./routes/billing').createBillingRouter());
 app.use('/api', require('./routes/admin-ml'));
 app.use('/api', finanzasRouter);
 app.use('/api', marketRouter);
@@ -234,6 +235,7 @@ app.use('/api',require('./routes/report-history').createReportHistoryRouter());
 app.use('/api',require('./routes/report-library'));
 
 app.use('/api',require('./routes/morning-brief').router);
+app.use('/api', require('./routes/alerts'));
 
 // Vercel invoca esta ruta dos veces al día. CRON_SECRET viaja automáticamente
 // como Bearer token. Finanzas y México conservan cortes a las 06:00 y 14:00;
@@ -307,6 +309,7 @@ if (require.main === module && RUN_BACKGROUND_JOBS) {
     require('./lib/report-schedule').scheduleDailyReport(()=>require('./ml/protein-ml-closed-loop').runProteinClosedLoopCycle({retrain:true}),'marranas-ml-closed-loop');
     require('./ml/protein-ml-jobs').startProteinRetrainJobWorker();
     setInterval(()=>require('./ml/protein-nlp-events').fetchAndClassifyProteinNlpEvents().catch(()=>{}), 6 * 60 * 60 * 1000).unref?.();
+    setInterval(()=>require('./services/proactive-alerts-service').dispatchProactiveAlerts().catch(()=>{}), 2 * 60 * 60 * 1000).unref?.();
     const { initSNIIMWarmer } = require('./lib/sniim-service');
     initSNIIMWarmer();
     const { initProteinSourceIngestion } = require('./lib/protein-source-ingestion');

@@ -9,9 +9,10 @@ const {nextReportRefreshAt,nextMarketReportRefreshAt} = require('../lib/report-s
 const {reportDeadline} = require('../lib/report-deadline');
 const {configureSystemTrust} = require('../lib/tls-trust');
 
-function createExecutiveReportStore({table, keys, file=path.join(CACHE_DIR,table+'.json'), clientFactory=createClient, connect=connectDatabase, timeoutMs=4000, writeTimeoutMs=Math.max(timeoutMs, 20000),localOnly=process.env.VALL_REPORT_STORAGE_LOCAL_ONLY==='true'}={}) {
+function createExecutiveReportStore({table, keys, file=path.join(CACHE_DIR,table+'.json'), clientFactory=createClient, connect=connectDatabase, timeoutMs=4000, writeTimeoutMs=Math.max(timeoutMs, 45000), remoteCheckCooldownMs=30000, localOnly=process.env.VALL_REPORT_STORAGE_LOCAL_ONLY==='true'}={}) {
     if(!['finance_executive_reports','market_executive_reports'].includes(table)) throw Error('Colección de informes inválida.');
-    let memory=null, client=null, loading=null, writing=Promise.resolve();
+    let memory=null, client=null, loading=null, syncing=null, writing=Promise.resolve(), lastDiskMtimeMs=0, lastRemoteCheckAt=0;
+    const MAX_DISK_BYTES=32*1024*1024;
     const valid=value=>value && Number.isFinite(Date.parse(value.generatedAt)) && Array.isArray(value.reports) && value.reports.length>0
         && new Set(value.reports.map(report=>report?.key)).size===value.reports.length
         && value.reports.every(report=>keys.includes(report?.key) && typeof report.title==='string' && report.title.trim() && (Array.isArray(report.sections) || typeof report.content==='string'));
@@ -31,6 +32,7 @@ function createExecutiveReportStore({table, keys, file=path.join(CACHE_DIR,table
             await fs.writeFile(temporary,JSON.stringify({...snapshot,schemaVersion:1}),{flag:'wx',mode:0o600});
             if(memory && memory!==snapshot) return false;
             await fs.rename(temporary,file);
+            try {lastDiskMtimeMs=(await fs.stat(file)).mtimeMs;} catch { /* mtime opcional */ }
             return true;
         } catch {console.warn(`[${table}] No se confirmó el respaldo local del corte.`);return false;}
         finally {await fs.unlink(temporary).catch(()=>{});}
@@ -40,15 +42,23 @@ function createExecutiveReportStore({table, keys, file=path.join(CACHE_DIR,table
         try {signal.throwIfAborted();return (await db.query(`SELECT report, generated_at FROM ${table} ORDER BY generated_at DESC`)).rows;}
         finally {await db.end().catch(()=>{});}
     }
-    async function read() {
-        if(memory) return memory;
+    async function readDisk(onlyIfChanged=false) {
         try {
-            if((await fs.stat(file)).size<=12*1024*1024) {
-                const value=JSON.parse(await fs.readFile(file,'utf8'));
-                if(value.schemaVersion===1 && valid(value)) {if(!memory || Date.parse(value.generatedAt)>Date.parse(memory.generatedAt))memory={...value,persistence:'disk'};return memory;}
+            const stat=await fs.stat(file);
+            if(stat.size>MAX_DISK_BYTES) return null;
+            if(onlyIfChanged && lastDiskMtimeMs && stat.mtimeMs===lastDiskMtimeMs) return null;
+            const value=JSON.parse(await fs.readFile(file,'utf8'));
+            lastDiskMtimeMs=stat.mtimeMs;
+            if(value.schemaVersion===1 && valid(value)) {
+                if(!memory || Date.parse(value.generatedAt)>Date.parse(memory.generatedAt)) memory={...value,persistence:'disk'};
+                return memory;
             }
         } catch { /* Un caché ausente o incompleto no sustituye el almacén remoto. */ }
-        if(localOnly)return memory;
+        return null;
+    }
+    async function readRemote() {
+        if(localOnly) return memory;
+        lastRemoteCheckAt=Date.now();
         for(const [persistence,readRows] of [
             ['supabase-service-role',async signal=>{const service=serviceClient();if(!service) return null;const {data,error}=await requestWithSignal(service.from(table).select('report, generated_at').order('generated_at',{ascending:false}),signal);signal.throwIfAborted();if(error) throw error;return data;}],
             ['supabase-postgres',databaseRead],
@@ -56,13 +66,33 @@ function createExecutiveReportStore({table, keys, file=path.join(CACHE_DIR,table
             try {
                 const rows=await reportDeadline(readRows,timeoutMs);
                 const snapshot=rows?.length ? {reports:ordered(rows.map(row=>row.report)),generatedAt:rows[0].generated_at,persistence} : null;
-                if(valid(snapshot)) {if(!memory || Date.parse(snapshot.generatedAt)>=Date.parse(memory.generatedAt)) memory=snapshot;await diskSave(memory);return memory;}
+                if(valid(snapshot)) {
+                    if(!memory || Date.parse(snapshot.generatedAt)>Date.parse(memory.generatedAt)) {
+                        memory=snapshot;
+                        await diskSave(memory);
+                    }
+                    return memory;
+                }
             } catch {console.warn(`[${table}] Lectura ${persistence} no disponible; se conserva el último corte.`);}
         }
         return memory;
     }
-    function load() {
-        if(memory) return Promise.resolve(memory);
+    async function read() {
+        if(memory) return memory;
+        if(await readDisk(false)) return memory;
+        return readRemote();
+    }
+    async function syncIfNewer({remote=false}={}) {
+        await readDisk(true);
+        if(remote && !localOnly && Date.now()-lastRemoteCheckAt>=remoteCheckCooldownMs) await readRemote();
+        return memory;
+    }
+    function load({refresh=false}={}) {
+        if(memory) {
+            if(!refresh) return Promise.resolve(memory);
+            if(!syncing) syncing=syncIfNewer({remote:true}).finally(()=>{syncing=null;});
+            return syncing;
+        }
         if(!loading) loading=read().finally(()=>{loading=null;});
         return loading;
     }
@@ -87,7 +117,8 @@ function createExecutiveReportStore({table, keys, file=path.join(CACHE_DIR,table
         if(memory!==snapshot)return memory;
         const nextRefresh=table==='market_executive_reports' ? nextMarketReportRefreshAt : nextReportRefreshAt;
         const updatedAt=new Date().toISOString();
-        const rows=reports.map(report=>({report_key:report.key,title:report.title,report,source_snapshot:report.sourceSnapshot || {},generated_at:generatedAt,next_refresh_at:nextRefresh(generatedAt).toISOString(),updated_at:updatedAt}));
+        // Evitar duplicar sourceSnapshot (ya vive dentro de report) para reducir ~50% el payload JSONB en Supabase.
+        const rows=reports.map(report=>({report_key:report.key,title:report.title,report,source_snapshot:{},generated_at:generatedAt,next_refresh_at:nextRefresh(generatedAt).toISOString(),updated_at:updatedAt}));
         try {
             const service=serviceClient();
             if(service) {

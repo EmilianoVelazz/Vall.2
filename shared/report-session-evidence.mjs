@@ -7,7 +7,7 @@ export function sessionEvidence(report) {
   const histories=list(snapshot.fxHistories);
   for(const item of histories) quotes.push({...item,label:'USD/'+item.quoteCurrency,unit:item.quoteCurrency+' por 1 USD'});
   if(!histories.length && snapshot.fxHistory) quotes.push({...snapshot.fxHistory,label:'USD/MXN',unit:'MXN por 1 USD'});
-  return quotes.map(item=>({label:item.label || item.name || '',unit:item.unit || '',region:item.region || '',market:item.market || '',exchange:item.exchange || '',source:item.source || '',url:item.url || '',cadence:item.cadence || 'daily',category:item.category || '',basis:item.basis || '',quoteStatus:item.quoteStatus || '',points:(item.series || item.recentSeries || item.points || []).slice(-65)}));
+  return quotes.map(item=>({label:item.label || item.name || '',unit:item.unit || '',region:item.region || '',market:item.market || '',exchange:item.exchange || '',source:item.source || '',url:item.url || '',cadence:item.cadence || 'daily',...(item.releaseCadence ? {releaseCadence:item.releaseCadence} : {}),...(item.evidenceOrigin ? {evidenceOrigin:item.evidenceOrigin} : {}),category:item.category || '',basis:item.basis || '',quoteStatus:item.quoteStatus || '',points:(item.series || item.recentSeries || item.points || []).slice(-65)}));
 }
 
 export function sessionNews(report) {

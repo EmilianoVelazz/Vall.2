@@ -313,7 +313,17 @@ async function main() {
         const download = await downloadPromise;
         assert.match(download.suggestedFilename(), /\.md$/i, 'Descarga de chat debe usar extensión .md');
 
-        // 4. Admin Loopus -> Predicciones y Demostraciones ML + Re-entrenar + móvil sin desborde
+        // 4. Una cuenta estándar no debe descubrir ni abrir Loopus desde su configuración.
+        currentAccount = secondaryAccount;
+        currentRole = 'user';
+        await page.goto(origin + '/configuracion?seccion=loopus', { waitUntil: 'domcontentloaded' });
+        await page.getByRole('heading', { name: 'Mi cuenta', exact: true }).waitFor();
+        assert.equal(await page.locator('.ac-sidebar').getByRole('button', { name: 'Proyecto Loopus' }).count(), 0);
+        assert.equal(await page.locator('.ac-admin-stage').count(), 0);
+
+        // Sólo el administrador puede abrir Loopus y ejecutar sus acciones.
+        currentAccount = primaryAccount;
+        currentRole = 'admin';
         await page.goto(origin + '/configuracion?seccion=loopus', { waitUntil: 'domcontentloaded' });
         const mlTab = page.getByRole('tab', { name: /Predicciones y Demostraciones ML/ });
         await mlTab.waitFor({ timeout: 10000 });

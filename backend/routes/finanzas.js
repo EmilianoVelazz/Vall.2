@@ -21,6 +21,7 @@ const {reportDeadline}=require('../lib/report-deadline');
 const {config:FX_REPORT,loadDiverseFxHistories,buildFxReportData}=require('../lib/report-fx');
 const {loadFxTreasuryContext}=require('../lib/report-fx-treasury-context');
 const {loadMoex}=require('../lib/report-moex');
+const {loadByma}=require('../lib/report-byma');
 const {config:EQUITY_MARKETS,loadEquityMarkets}=require('../lib/report-equity-markets');
 const {config:BOND_MARKETS,loadBondMarkets}=require('../lib/report-bond-markets');
 const {loadBondNews}=require('../lib/report-bond-context');
@@ -894,8 +895,14 @@ async function _fetchGdeltMexicoNews() {
 function _decodeXmlText(value) {
     return String(value || '')
         .replace(/^<!\[CDATA\[|\]\]>$/g, '')
-        .replace(/&#x([0-9a-f]+);/gi, (_match, hex) => String.fromCodePoint(parseInt(hex, 16)))
-        .replace(/&#(\d+);/g, (_match, decimal) => String.fromCodePoint(parseInt(decimal, 10)))
+        .replace(/&#x([0-9a-f]+);/gi, (_match, hex) => {
+            const code = parseInt(hex, 16);
+            return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+        })
+        .replace(/&#(\d+);/g, (_match, decimal) => {
+            const code = parseInt(decimal, 10);
+            return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+        })
         .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
         .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
         .trim();
@@ -1370,7 +1377,7 @@ function executiveDocument(report) {
 
 async function buildExecutiveReports(previousSnapshot) {
     const [equities, bonds, fxResult, fxHistoryResult, newsResult,bondPrimaryNews] = await Promise.all([
-        loadEquityMarkets((index,cutoff)=>index.provider==='moex' ? loadMoex(index,{cutoff}) : reportYahoo(index.symbol,index.label,{...index,cutoff})),
+        loadEquityMarkets((index,cutoff)=>index.provider==='moex' ? loadMoex(index,{cutoff}) : index.provider==='byma' ? loadByma(index,{cutoff}) : reportYahoo(index.symbol,index.label,{...index,cutoff}),{previous:previousSnapshot?.reports?.find(report=>report.key==='equities')?.sourceSnapshot?.equities || []}),
         loadBondMarkets({previous:previousSnapshot?.reports?.find(report=>report.key==='bonds')?.sourceSnapshot?.bonds || [],loadYahoo:(item,cutoff)=>reportYahoo(item.symbol,item.label,{cutoff})}),
         reportDeadline(financeExecutiveFxSnapshot).catch(()=>[]),
         loadDiverseFxHistories(currency=>reportDeadline(()=>reportYahoo(currency.symbol,'USD/'+currency.code,{fxCode:currency.code,historySince2020:true}),10000)),
@@ -1610,7 +1617,7 @@ async function ensureEquityReportCoverage(snapshot) {
     if(_equityCoverageRefresh) return _equityCoverageRefresh;
     _equityCoverageRefresh=(async()=>{
         const generatedAt=prior.generatedAt || snapshot.generatedAt;
-        const equities=await loadEquityMarkets((index,cutoff)=>index.provider==='moex' ? loadMoex(index,{cutoff}) : reportYahoo(index.symbol,index.label,{...index,cutoff}),{previous:prior.sourceSnapshot?.equities || [],cutoff:generatedAt});
+        const equities=await loadEquityMarkets((index,cutoff)=>index.provider==='moex' ? loadMoex(index,{cutoff}) : index.provider==='byma' ? loadByma(index,{cutoff}) : reportYahoo(index.symbol,index.label,{...index,cutoff}),{previous:prior.sourceSnapshot?.equities || [],cutoff:generatedAt});
         const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Mexico_City',year:'numeric',month:'2-digit',day:'2-digit'});
         const equityNews=prior.equityNews || (snapshot.reports.find(report=>report.key==='daily_news')?.headlines || []).filter(item=>Number.isFinite(Date.parse(item.publishedAt)) && Date.parse(item.publishedAt)<=Date.parse(generatedAt) && day.format(new Date(item.publishedAt))===day.format(new Date(generatedAt))).slice(0,12).map(item=>({title:financeNewsHeadline(item).slice(0,500),description:financeNewsDescription(item).slice(0,600),source:String(item.source || 'Fuente del corte').slice(0,240),publishedAt:item.publishedAt,url:financeNewsSourceLinks([item])[0]?.url || ''}));
         const updated={...prior,equityNews,equityCatalogVersion:EQUITY_MARKETS.version,pdfSchemaVersion:EQUITY_PDF_SCHEMA_VERSION,sources:sourceList([...equities.map(item=>item.source),...(prior.sources || [])]),sourceLinks:[...new Map([...equities.filter(item=>item.url).map(item=>({label:item.source,url:item.url})),...(prior.sourceLinks || [])].map(item=>[item.url,item])).values()],sourceSnapshot:{...prior.sourceSnapshot,equities}};
@@ -1731,6 +1738,13 @@ function queueFinanceReadCoverage(snapshot,response){
 router.get('/finance-executive-reports', verifyToken, async (req, res) => {
     try {
         let snapshot = _executiveReportMemory || await executiveReportStore.load().catch(() => null);
+        if (snapshot?.reports?.length && nextReportRefreshAt(snapshot.generatedAt).getTime() <= Date.now()) {
+            const synced = await executiveReportStore.load({ refresh: true }).catch(() => null);
+            if (synced?.reports?.length && Date.parse(synced.generatedAt) > Date.parse(snapshot.generatedAt)) {
+                snapshot = synced;
+                _executiveReportMemory = synced;
+            }
+        }
         // Un corte disponible sigue siendo legible mientras se recupera uno
         // programado. Una fuente caída no debe convertir la biblioteca en 502.
         if(!snapshot?.reports?.length)snapshot=await refreshExecutiveReports(snapshot);

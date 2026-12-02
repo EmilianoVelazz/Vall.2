@@ -242,14 +242,21 @@ setImmediate(() => {
     if (credentials.source === 'USER_PASSWORD') migratePasswordIfNeeded(credentials.password);
 });
 
+function sessionCookieOptions(req) {
+    return {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production' || !!process.env.VERCEL || req.secure,
+        sameSite: 'lax',
+        path: '/',
+    };
+}
 function issueSession(req,res,currentProfile) {
     const claims={sub:currentProfile.id,email:currentProfile.email,role:currentProfile.role,trainingOptIn:currentProfile.trainingOptIn};
     claims.credentialVersion=Number.isInteger(currentProfile.credentialVersion) ? currentProfile.credentialVersion : 0;
     const recovery=currentProfile.localRecovery===true;
     if(recovery){claims.localRecovery=true;claims.recoveryVersion=recoveryVersion();}
     const token=jwt.sign(claims,JWT_SECRET,{expiresIn:recovery?'5m':JWT_EXPIRES,jwtid:crypto.randomUUID()});
-    res.cookie('vn_token',token,{httpOnly:true,secure:process.env.NODE_ENV==='production'||!!process.env.VERCEL||req.secure,
-        sameSite:'lax',path:'/',maxAge:recovery?5*60*1000:8*60*60*1000});
+    res.cookie('vn_token',token,{...sessionCookieOptions(req),maxAge:recovery?5*60*1000:8*60*60*1000});
 }
 const passwordLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 8,
     keyGenerator: accountKey, standardHeaders: true, legacyHeaders: false,
@@ -317,7 +324,7 @@ router.post('/logout', async (req, res) => {
     res.set('Cache-Control','private, no-store');
     let claims;try{claims=sessionClaims(req);}catch{ /* Invalid or expired tokens cannot be replayed. */ }
     if(claims)try{await sessionRevocations.revoke(sessionIdentity(claims));}catch{return res.status(503).json({success:false,error:'No se pudo confirmar el cierre de sesión. Reintenta.'});}
-    res.clearCookie('vn_token');
+    res.clearCookie('vn_token', sessionCookieOptions(req));
     res.json({ success: true });
 });
 

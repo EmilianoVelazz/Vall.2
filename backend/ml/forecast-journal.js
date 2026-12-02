@@ -51,19 +51,32 @@ function createForecastJournal({ directory = DEFAULT_DIRECTORY, now = Date.now, 
         const pending = previous.catch(() => {}).then(async () => {
             await fs.mkdir(root, { recursive: true, mode: 0o700 });
             const lockPath = path.join(root, 'journal.lock');
-            let lock;
-            try { lock = await fs.open(lockPath, 'wx', 0o600); }
-            catch (error) {
+            const lockPayload = JSON.stringify({ pid: process.pid, createdAt: Date.now() });
+            try {
+                await fs.writeFile(lockPath, lockPayload, { flag: 'wx', mode: 0o600 });
+            } catch (error) {
                 if (error.code !== 'EEXIST') throw error;
-                const info = JSON.parse(await fs.readFile(lockPath, 'utf8'));
-                if (!Number.isInteger(info.pid) || info.pid <= 0) throw Error('Bloqueo de seguimiento inválido.');
-                try { process.kill(info.pid, 0); throw Object.assign(Error('Seguimiento ocupado.'), { code: 'FORECAST_STORAGE_BUSY' }); }
-                catch (check) { if (check.code !== 'ESRCH') throw check; }
-                await fs.unlink(lockPath);
-                lock = await fs.open(lockPath, 'wx', 0o600);
+                let info = null;
+                try { info = JSON.parse(await fs.readFile(lockPath, 'utf8')); } catch { info = null; }
+                if (!info || !Number.isInteger(info.pid) || info.pid <= 0) {
+                    const stat = await fs.stat(lockPath).catch(() => null);
+                    if (stat && Date.now() - stat.mtimeMs < 15_000) {
+                        throw Object.assign(Error('Seguimiento ocupado.'), { code: 'FORECAST_STORAGE_BUSY' });
+                    }
+                } else {
+                    try {
+                        process.kill(info.pid, 0);
+                        throw Object.assign(Error('Seguimiento ocupado.'), { code: 'FORECAST_STORAGE_BUSY' });
+                    } catch (check) {
+                        if (check.code === 'EPERM') throw Object.assign(Error('Seguimiento ocupado.'), { code: 'FORECAST_STORAGE_BUSY' });
+                        if (check.code !== 'ESRCH') throw check;
+                    }
+                }
+                await fs.unlink(lockPath).catch(() => {});
+                await fs.writeFile(lockPath, lockPayload, { flag: 'wx', mode: 0o600 });
             }
-            try { await lock.writeFile(JSON.stringify({ pid: process.pid })); return await work(); }
-            finally { await lock.close(); await fs.unlink(lockPath); }
+            try { return await work(); }
+            finally { await fs.unlink(lockPath).catch(() => {}); }
         });
         queues.set(root, pending);
         try { return await pending; } finally { if (queues.get(root) === pending) queues.delete(root); }

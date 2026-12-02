@@ -5,8 +5,10 @@ const path = require('path');
 const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 const { configureSystemTrust } = require('../lib/tls-trust');
+const { CACHE_DIR } = require('../lib/config');
+const { hasPrivateScope } = require('./knowledge-policy');
 
-const PROPOSALS_CACHE_FILE = path.join(__dirname, '../cache/learning-proposals.json');
+const PROPOSALS_CACHE_FILE = path.join(CACHE_DIR, 'learning-proposals.json');
 
 let client;
 let unavailableLogged = false;
@@ -188,14 +190,18 @@ function syncLocalProposalStatus(patches) {
             );
             if (!match) return item;
             changed = true;
+            const nextPublic = typeof match.publicRetrieval === 'boolean'
+                ? match.publicRetrieval
+                : item.public_retrieval;
             return {
                 ...item,
                 status: match.status,
+                public_retrieval: nextPublic,
                 review_notes: match.reviewNotes || null,
                 reviewed_at: match.reviewedAt,
                 source: item.source && typeof item.source === 'object'
-                    ? { ...item.source, review_notes: match.reviewNotes || null, reviewed_at: match.reviewedAt }
-                    : item.source,
+                    ? { ...item.source, public_retrieval: nextPublic, review_notes: match.reviewNotes || null, reviewed_at: match.reviewedAt }
+                    : { public_retrieval: nextPublic, review_notes: match.reviewNotes || null, reviewed_at: match.reviewedAt },
             };
         });
         if (changed) {
@@ -295,8 +301,10 @@ async function reviewRuleProposal(id, { status, reviewNotes = '' } = {}) {
 
     const reviewedAt = new Date().toISOString();
     const notes = cleanText(reviewNotes, 500) || null;
+    const allowPublic = status === 'approved' && !hasPrivateScope(existing);
     const nextSource = {
         ...(existing.source && typeof existing.source === 'object' ? existing.source : {}),
+        public_retrieval: allowPublic,
         review_notes: notes,
         reviewed_at: reviewedAt,
     };
@@ -312,6 +320,7 @@ async function reviewRuleProposal(id, { status, reviewNotes = '' } = {}) {
         condition_trigger: data.condition_trigger,
         learned_rule: data.learned_rule,
         status,
+        publicRetrieval: allowPublic,
         reviewNotes: notes,
         reviewedAt,
     });
@@ -331,6 +340,7 @@ async function approveHighConfidenceProposals({ minConfidence = 90, domain = nul
     if (fetchError) throw fetchError;
 
     const matching = (candidates || []).filter(row => {
+        if (hasPrivateScope(row)) return false;
         const view = formatProposalView(row);
         if (!view) return false;
         if (domain && ['chat', 'reports', 'both'].includes(domain) && view.domain !== domain) return false;
@@ -341,27 +351,35 @@ async function approveHighConfidenceProposals({ minConfidence = 90, domain = nul
     const reviewedAt = new Date().toISOString();
     const notes = cleanText(reviewNotes, 500) || `Aprobación en lote (>= ${safeMin}% confianza)`;
 
-    const updatedRows = await Promise.all(matching.map(async row => {
-        const nextSource = {
-            ...(row.source && typeof row.source === 'object' ? row.source : {}),
-            review_notes: notes,
-            reviewed_at: reviewedAt,
-        };
-        const { data, error } = await supabase.from('ml_rule_proposals')
-            .update({ status: 'approved', source: nextSource })
-            .eq('id', row.id)
-            .eq('status', 'pending_human_review')
-            .select('*')
-            .maybeSingle();
-        if (error) throw error;
-        return data || null;
-    }));
+    const updatedRows = [];
+    const batchSize = 5;
+    for (let i = 0; i < matching.length; i += batchSize) {
+        const chunk = matching.slice(i, i + batchSize);
+        const results = await Promise.all(chunk.map(async row => {
+            const nextSource = {
+                ...(row.source && typeof row.source === 'object' ? row.source : {}),
+                public_retrieval: true,
+                review_notes: notes,
+                reviewed_at: reviewedAt,
+            };
+            const { data, error } = await supabase.from('ml_rule_proposals')
+                .update({ status: 'approved', source: nextSource })
+                .eq('id', row.id)
+                .eq('status', 'pending_human_review')
+                .select('*')
+                .maybeSingle();
+            if (error) throw error;
+            return data || null;
+        }));
+        updatedRows.push(...results);
+    }
 
     const patches = updatedRows.filter(Boolean).map(data => ({
         fingerprint: data.fingerprint,
         condition_trigger: data.condition_trigger,
         learned_rule: data.learned_rule,
         status: 'approved',
+        publicRetrieval: true,
         reviewNotes: notes,
         reviewedAt,
     }));
@@ -398,13 +416,13 @@ async function listMarketReviews({ limit = 25 } = {}) {
 async function persistProteinTrainingRun(summary) {
     const supabase = getSupabase();
     if (!supabase || !summary?.training_run_id) return false;
-    const validStatuses = new Set(['completed', 'failed', 'imported']);
+    const validStatuses = new Set(['running', 'completed', 'failed', 'imported']);
     const normalizedStatus = validStatuses.has(summary.status) ? summary.status : 'imported';
     const row = {
         id: String(summary.training_run_id),
         status: normalizedStatus,
         started_at: toIsoDate(summary.started_at),
-        ended_at: toIsoDate(summary.ended_at),
+        ended_at: normalizedStatus === 'running' ? null : toIsoDate(summary.ended_at),
         duration_minutes: Number(summary.duration_minutes) || 40,
         attempts: Number(summary.attempts) || 0,
         failures: Number(summary.failures) || 0,

@@ -36,7 +36,7 @@ async function main() {
             assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/);
             assert.equal(r.headers.get('x-powered-by'), null);
         });
-        for (const route of ['/api/profile', '/api/chat-conversations', '/api/report-download/invalid',
+        for (const route of ['/api/billing', '/api/profile', '/api/chat-conversations', '/api/report-download/invalid',
             '/api/user-reports', '/api/finance-executive-reports', '/api/market-executive-reports']) {
             await check(`Acceso sin sesión rechazado: ${route}`, async () => assert.equal((await request(route)).status, 401));
         }

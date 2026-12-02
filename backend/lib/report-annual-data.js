@@ -7,6 +7,7 @@ const {textOnly}=require('../services/mercolleida-public');
 const {queryRnmHistory}=require('./rnm-history-query');
 const {markets:eiaMarkets,parseEiaPrices}=require('./report-eia-prices');
 const {loadMoex}=require('./report-moex');
+const {loadByma}=require('./report-byma');
 const equities=require('../../shared/report-equity-markets.json').markets;
 const commodities=require('../../shared/report-commodity-markets.json').markets;
 const proteins=require('../../shared/report-protein-markets.json').markets;
@@ -78,7 +79,7 @@ async function loadAnnualData({get=externalGet,onProgress=()=>{},previous=null,t
         const symbol=meta.symbol || meta.ticker,url='https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(symbol)+'?interval=1d&period1='+Date.parse(START)/1000+'&period2='+Date.parse(END)/1000;
         add({...meta,url:'https://finance.yahoo.com/quote/'+encodeURIComponent(symbol)+'/history/',source:'Yahoo Finance · historia de cierres',cadence:'daily'},async()=>parseAnnualYahoo(await read(url),meta));
     };
-    for(const item of equities) {const meta={...item,bucket:'equities',unit:'puntos',kind:item.kind==='volatility' ? 'volatility' : 'price'};if(item.provider==='moex')add({...meta,source:'Moscow Exchange · índice IMOEX oficial',url:'https://www.moex.com/ru/indices',cadence:'daily'},async()=>historicalPoints((await loadMoex(item,{get,cutoff:'2025-12-31T23:59:59Z',start:START,end:'2025-12-31',timeoutMs})).series));else if(item.symbol)yahoo(meta);else references.push({...meta,series:[],source:'Catálogo de bolsas',url:''});}
+    for(const item of equities) {const meta={...item,bucket:'equities',unit:'puntos',kind:item.kind==='volatility' ? 'volatility' : 'price'};if(item.provider==='moex')add({...meta,source:'Moscow Exchange · índice IMOEX oficial',url:'https://www.moex.com/ru/indices',cadence:'daily'},async()=>historicalPoints((await loadMoex(item,{get,cutoff:'2025-12-31T23:59:59Z',start:START,end:'2025-12-31',timeoutMs})).series));else if(item.provider==='byma')add({...meta,source:'BYMA · índice Merval oficial',url:'https://open.bymadata.com.ar/',cadence:'daily'},async()=>historicalPoints((await loadByma(item,{get,cutoff:'2025-12-31T23:59:59Z',start:START,end:'2025-12-31',timeoutMs})).series));else if(item.symbol)yahoo(meta);else references.push({...meta,series:[],source:'Catálogo de bolsas',url:''});}
     for(const item of currencies)yahoo({...item,id:'FX-'+item.code,label:'USD/'+item.code+' · '+item.name,bucket:'fx',kind:'price',unit:item.code+' por 1 USD',currency:item.code,market:item.name,region:'Divisas'});
     for(const item of commodities) {
         const meta={...item,id:'FUT-'+item.ticker,kind:'price'};

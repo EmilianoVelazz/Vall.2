@@ -30,7 +30,7 @@ function catalysts(report,context,baseDate,lastDate){
 export function equityExecutiveReport(report,model,{t:translate=value=>value,periods}={}){
   const t=value=>value;
   const context=safeEquityContext(report.equityContext,report.generatedAt),main=report.analysisPeriod==='weekly' ? 'week' : 'day';
-  const references=model.references.map(item=>({...item,returnBasis:['^GDAXI','^BVSP','^MERV'].includes(item.symbol) ? 'total-return' : 'source-index',currency:equityCurrency(item.currency),usdPeriods:Object.fromEntries(['day','week','month','quarter','semester','year','ytd'].map(key=>[key,equityUsdChange(item,item.periods[key],context)]))}));
+  const references=model.references.map(item=>({...item,returnBasis:['^GDAXI','^BVSP','^MERV','M'].includes(item.symbol) || item.id==='XBUE' ? 'total-return' : 'source-index',currency:equityCurrency(item.currency),usdPeriods:Object.fromEntries(['day','week','month','quarter','semester','year','ytd'].map(key=>[key,equityUsdChange(item,item.periods[key],context)]))}));
   const signals=context.quotes.map(item=>({...item,last:item.points.at(-1),previous:item.points.at(-2),periods:periods(item.points)}));
   const byId=id=>signals.find(item=>item.id===id),sp=references.find(item=>item.symbol==='^GSPC') || references.find(item=>item.label==='S&P 500');
   const mainSp=sp?.periods[main],vix=byId('vix'),credit=byId('credit'),ten=byId('us10y'),dxy=byId('dxy');

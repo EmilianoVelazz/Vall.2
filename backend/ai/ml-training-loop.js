@@ -184,9 +184,18 @@ function extractMarketAndProteinSnapshots() {
     try {
         if (fs.existsSync(PROTEIN_SNAPSHOTS_FILE)) {
             const snap = JSON.parse(fs.readFileSync(PROTEIN_SNAPSHOTS_FILE, 'utf8'));
-            const sources = Array.isArray(snap?.sources) ? snap.sources.slice(0, 8) : [];
+            const sources = Array.isArray(snap)
+                ? snap.slice(0, 8).map(s => ({
+                    id: s.source_id || s.id,
+                    title: s.source_name || s.title || s.source_id,
+                    status: s.status || (s.payload ? 'ok' : 'recorded'),
+                    summary: String(s.summary || (s.payload ? JSON.stringify(s.payload) : '')).slice(0, 260),
+                }))
+                : (Array.isArray(snap?.sources) ? snap.sources.slice(0, 8).map(s => ({
+                    id: s.id, title: s.title, status: s.status, summary: String(s.summary || '').slice(0, 260),
+                })) : []);
             if (sources.length) {
-                blocks.push(`FUENTES INTERNACIONALES DE PROTEÍNAS:\n${JSON.stringify(sources.map(s => ({ id: s.id, title: s.title, status: s.status, summary: String(s.summary || '').slice(0, 260) })))}`);
+                blocks.push(`FUENTES INTERNACIONALES DE PROTEÍNAS:\n${JSON.stringify(sources)}`);
             }
         }
     } catch { /* opcional */ }

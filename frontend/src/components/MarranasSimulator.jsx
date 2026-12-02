@@ -9,9 +9,9 @@ function fmtMoney(val, digits = 2) {
   });
 }
 
-function toMxnPerKg(rawValue, unit = '', currency = '', usdMxn = 19.2, eurMxn = 20.8) {
+function toMxnPerKg(rawValue, unit = '', currency = '', usdMxn = 19.2, eurMxn = 20.8, brlMxn = 3.45) {
   return {
-    mxnKg: priceToMxnKg(rawValue, unit, currency, usdMxn, { eurMxn }),
+    mxnKg: priceToMxnKg(rawValue, unit, currency, usdMxn, { eurMxn, brlMxn }),
     factorLabel: unit + ' → MXN/kg; misma etapa comercial',
   };
 }
@@ -20,7 +20,7 @@ export default function MarranasSimulator({ forecasts = [], activeSpecies = 'all
   // Prefer Mexican MXN/kg series first for practical plant-cost calculation, while allowing any market
   const selectable = useMemo(() => {
     const valid = (Array.isArray(forecasts) ? forecasts : []).filter(
-      (f) => f?.available && f.primaryForecast && priceToMxnKg(f.lastValue, f.unit, f.currency, 19.2, { eurMxn: 20.8 }) > 0
+      (f) => f?.available && f.primaryForecast && priceToMxnKg(f.lastValue, f.unit, f.currency, 19.2, { eurMxn: 20.8, brlMxn: 3.45 }) > 0
     );
     const bySpecies = activeSpecies && activeSpecies !== 'all'
       ? valid.filter((f) => f.species === activeSpecies)
@@ -41,6 +41,7 @@ export default function MarranasSimulator({ forecasts = [], activeSpecies = 'all
   const [tariffPct, setTariffPct] = useState(0);
   const [usdMxn, setUsdMxn] = useState(19.2);
   const [eurMxn, setEurMxn] = useState(20.8);
+  const [brlMxn, setBrlMxn] = useState(3.45);
   const [fxShockPct, setFxShockPct] = useState(0);
   const [inventoryDays, setInventoryDays] = useState(15);
   const [annualFinancingPct,setAnnualFinancingPct]=useState(0);
@@ -70,25 +71,28 @@ export default function MarranasSimulator({ forecasts = [], activeSpecies = 'all
   const scenarios = useMemo(() => {
     if (!selected || !activeHorizon) return null;
     const valid=(value,min,max)=>value!==''&&value!=null&&Number.isFinite(Number(value))&&Number(value)>=min&&Number(value)<=max;
-    if(![[volumeKg,1,1e9],[freightPerKg,0,1e4],[shrinkagePct,0,40],[tariffPct,0,50],[usdMxn,.01,1000],[eurMxn,.01,1000],[fxShockPct,-25,25],[inventoryDays,0,180],[annualFinancingPct,0,100]].every(args=>valid(...args)) || (salePrice!==''&&!valid(salePrice,.01,1e6)))return {invalid:true};
+    if(![[volumeKg,1,1e9],[freightPerKg,0,1e4],[shrinkagePct,0,40],[tariffPct,0,50],[usdMxn,.01,1000],[eurMxn,.01,1000],[brlMxn,.01,1000],[fxShockPct,-25,25],[inventoryDays,0,180],[annualFinancingPct,0,100]].every(args=>valid(...args)) || (salePrice!==''&&!valid(salePrice,.01,1e6)))return {invalid:true};
     const vol = Math.max(1, Number(volumeKg) || 1);
     const freight = Math.max(0, Number(freightPerKg) || 0);
     const shrink = Math.min(45, Math.max(0, Number(shrinkagePct) || 0)) / 100;
     const tariff = Math.min(50, Math.max(0, Number(tariffPct) || 0)) / 100;
     const fxBase = Number(usdMxn);
     const eurBase = Number(eurMxn);
+    const brlBase = Number(brlMxn);
     const fxMultiplier = 1 + (Number(fxShockPct) || 0) / 100;
     const fxEffective = fxBase * fxMultiplier;
     const eurEffective = eurBase * fxMultiplier;
+    const brlEffective = brlBase * fxMultiplier;
     const isEurSeries = String(selected.currency || '').toUpperCase() === 'EUR' || /\beur\b|€/i.test(selected.unit || '');
+    const isBrlSeries = String(selected.currency || '').toUpperCase() === 'BRL' || /\bbrl\b|r\$/i.test(selected.unit || '');
     const days = Math.min(180, Math.max(0, Number(inventoryDays) || 0));
     const financingFactor = (Math.max(0,Number(annualFinancingPct)||0)/100 * days) / 365;
     const netFactor = Math.max(0.55, 1 - shrink);
-    const spotConv = toMxnPerKg(selected.lastValue, selected.unit, selected.currency, fxEffective, eurEffective);
+    const spotConv = toMxnPerKg(selected.lastValue, selected.unit, selected.currency, fxEffective, eurEffective, brlEffective);
     const sell = Number(salePrice)>0 ? Number(salePrice) : null;
 
     const calc = (name, tag, rawRefPrice) => {
-      const conv = toMxnPerKg(rawRefPrice, selected.unit, selected.currency, fxEffective, eurEffective);
+      const conv = toMxnPerKg(rawRefPrice, selected.unit, selected.currency, fxEffective, eurEffective, brlEffective);
       if(conv.mxnKg==null)return {name,tag,refPrice:null,costPerSellable:null,totalBatchCost:null,grossMarginPerUnit:null,grossMarginPct:null,netProfit:null};
       const baseMxnKg = conv.mxnKg;
       const tariffCost = baseMxnKg * tariff;
@@ -130,12 +134,12 @@ export default function MarranasSimulator({ forecasts = [], activeSpecies = 'all
       unit: 'MXN/kg',
       rawUnit: selected.unit || '',
       factorLabel: spotConv.factorLabel,
-      fxEffective: isEurSeries ? eurEffective : fxEffective,
-      fxCurrencyLabel: isEurSeries ? 'EUR/MXN' : 'USD/MXN',
+      fxEffective: isEurSeries ? eurEffective : isBrlSeries ? brlEffective : fxEffective,
+      fxCurrencyLabel: isEurSeries ? 'EUR/MXN' : isBrlSeries ? 'BRL/MXN' : 'USD/MXN',
     };
-  }, [selected, activeHorizon, volumeKg, freightPerKg, shrinkagePct, tariffPct, usdMxn, eurMxn, fxShockPct, inventoryDays, annualFinancingPct, salePrice]);
+  }, [selected, activeHorizon, volumeKg, freightPerKg, shrinkagePct, tariffPct, usdMxn, eurMxn, brlMxn, fxShockPct, inventoryDays, annualFinancingPct, salePrice]);
 
-  if (!selected || !scenarios) return <p className="vn-tool-notice">No hay una referencia de esta especie con conversión verificable de MXN, USD o EUR por peso. Los pronósticos de otras monedas conservan su unidad en la tabla; no se convierten con una paridad supuesta.</p>;
+  if (!selected || !scenarios) return <p className="vn-tool-notice">No hay una referencia de esta especie con conversión verificable de MXN, USD, EUR o BRL por peso. Los pronósticos de otras monedas conservan su unidad en la tabla; no se convierten con una paridad supuesta.</p>;
 
   return (
     <div className="mp-sim-box" aria-label="Simulador de costo y margen ORION ML">
@@ -260,6 +264,18 @@ export default function MarranasSimulator({ forecasts = [], activeSpecies = 'all
             step="0.1"
             value={eurMxn}
             onChange={(e) => setEurMxn(e.target.value)}
+          />
+        </label>
+
+        <label className="mp-sim-field">
+          <span>BRL/MXN supuesto editable</span>
+          <input
+            type="number"
+            min="0.01"
+            max="1000"
+            step="0.05"
+            value={brlMxn}
+            onChange={(e) => setBrlMxn(e.target.value)}
           />
         </label>
 

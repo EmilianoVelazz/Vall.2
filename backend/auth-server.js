@@ -15,6 +15,12 @@ const { originPolicy, securityHeaders, mutationOriginGuard, safeErrorHandler } =
 const app = express();
 const allowed = originPolicy();
 app.disable('x-powered-by');
+const rawTrustProxy = String(process.env.TRUST_PROXY || '').trim();
+if (rawTrustProxy) {
+    app.set('trust proxy', /^\d+$/.test(rawTrustProxy) ? Number(rawTrustProxy) : rawTrustProxy === 'true' ? true : rawTrustProxy);
+} else if (process.env.VERCEL) {
+    app.set('trust proxy', 1);
+}
 app.use(securityHeaders);
 app.use((req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 app.use(cors({

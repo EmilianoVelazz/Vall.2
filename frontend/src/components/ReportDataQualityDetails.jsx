@@ -11,6 +11,8 @@ function text(value) {
 export default function ReportDataQualityDetails({report}) {
   const t=useReportText(),health=readReportHealth(report);
   const issues=(health.references||[]).filter(item=>ISSUE_STATUSES.has(item.status));
+  const unconnected=(health.references||[]).filter(item=>item.status==='unconnected');
+  const catalog=(health.references||[]).filter(item=>item.status==='catalog');
   const visible=issues.slice(0,12);
   const coverage=health.coverage||{};
 
@@ -18,6 +20,8 @@ export default function ReportDataQualityDetails({report}) {
     <div className="erh-quality-summary">
       <strong>{t('Calidad de datos')}: {t(health.label)}</strong>
       {Number.isFinite(coverage.total)&&coverage.total>0&&<span>{coverage.available}/{coverage.total} {t('referencias con dato')}</span>}
+      {coverage.unconnected>0&&<span>{coverage.unconnected} {t('sin fuente conectada')}</span>}
+      {coverage.catalog>0&&<span>{coverage.catalog} {t('de catálogo')}</span>}
       {health.asOf&&<span>{t('Fecha del dato')}: {health.periodLabel||health.asOf}</span>}
     </div>
     <details>
@@ -27,6 +31,8 @@ export default function ReportDataQualityDetails({report}) {
         <small>{[item.source&&`${t('Fuente')}: ${text(item.source)}`,item.date?`${t('Fecha del dato')}: ${text(item.date)}`:t('Sin fecha'),text(item.unit)].filter(Boolean).join(' · ')}</small>
       </li>)}</ul> : <p>{health.references?.length ? t('No se detectaron referencias con datos faltantes, atrasados o conservados.') : t('No hay referencias individuales disponibles para revisar.')}</p>}
       {issues.length>visible.length&&<small>{t('Se muestran {shown} de {total} referencias.',{shown:visible.length,total:issues.length})}</small>}
+      {unconnected.length>0&&<p><small>{t('Sin fuente de cotización conectada')} ({unconnected.length}): {unconnected.map(item=>text(item.label)).filter(Boolean).join(', ')}.</small></p>}
+      {catalog.length>0&&<p><small>{t('Referencias de catálogo de respaldo')} ({catalog.length}): {t('se conservan como contexto histórico y no se contabilizan como fallas de fuentes en línea.')}</small></p>}
     </details>
   </section>;
 }

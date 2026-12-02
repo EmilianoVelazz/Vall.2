@@ -12,11 +12,11 @@ function decodeXmlEntities(text) {
     return String(text || '')
         .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
             const code = parseInt(hex, 16);
-            return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+            return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
         })
         .replace(/&#(\d+);/g, (_, dec) => {
             const code = parseInt(dec, 10);
-            return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+            return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
         })
         .replace(/&quot;/g, '"')
         .replace(/&apos;|&#39;/g, "'")
@@ -116,11 +116,44 @@ function sheetDisplayNames(workbookXml) {
 async function readZipTextLimited(zip, entryName, maxBytes) {
     const entry = zip.file(entryName);
     if (!entry) return '';
-    const buf = await entry.async('nodebuffer');
-    if (buf.length > maxBytes) {
+    const declaredSize = Number(entry?._data?.uncompressedSize);
+    if (Number.isFinite(declaredSize) && declaredSize > maxBytes) {
         throw Object.assign(new Error(`El archivo Excel excede el tamaño seguro en "${entryName}".`), { status: 400 });
     }
-    return buf.toString('utf8');
+    if (typeof entry.nodeStream !== 'function') {
+        const buf = await entry.async('nodebuffer');
+        if (buf.length > maxBytes) {
+            throw Object.assign(new Error(`El archivo Excel excede el tamaño seguro en "${entryName}".`), { status: 400 });
+        }
+        return buf.toString('utf8');
+    }
+    return new Promise((resolve, reject) => {
+        const stream = entry.nodeStream('nodebuffer');
+        const chunks = [];
+        let total = 0;
+        let settled = false;
+        const fail = (err) => {
+            if (settled) return;
+            settled = true;
+            try { stream.destroy(); } catch { /* noop */ }
+            reject(err);
+        };
+        stream.on('data', (chunk) => {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            total += buf.length;
+            if (total > maxBytes) {
+                fail(Object.assign(new Error(`El archivo Excel excede el tamaño seguro en "${entryName}".`), { status: 400 }));
+                return;
+            }
+            chunks.push(buf);
+        });
+        stream.on('error', fail);
+        stream.on('end', () => {
+            if (settled) return;
+            settled = true;
+            resolve(Buffer.concat(chunks, total).toString('utf8'));
+        });
+    });
 }
 
 async function xlsxToCsv(buffer) {

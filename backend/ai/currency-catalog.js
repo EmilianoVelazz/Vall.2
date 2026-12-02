@@ -121,23 +121,28 @@ function exactAliasCandidates(normalized, rawText = '') {
     return candidates;
 }
 
+const COMBINED_CODE_REGEX = new RegExp(`\\b(${CURRENCY_CATALOG.map(c => c.code).join('|')})\\b`, 'gi');
+
 function codeCandidates(rawText) {
     const candidates = [];
     const allowsLowercaseIso = STRONG_CURRENCY_CONTEXT.test(rawText);
-    for (const currency of CURRENCY_CATALOG) {
-        const expression = new RegExp(`\\b${currency.code}\\b`, 'gi');
-        let match;
-        while ((match = expression.exec(rawText))) {
-            const explicitlyUppercase = match[0] === currency.code;
-            if (!explicitlyUppercase && !COMMON_LOWERCASE_CODES.has(currency.code) && !allowsLowercaseIso) continue;
-            candidates.push({ code: currency.code, index: match.index, length: currency.code.length, distance: 0 });
-        }
+    COMBINED_CODE_REGEX.lastIndex = 0;
+    let match;
+    while ((match = COMBINED_CODE_REGEX.exec(rawText))) {
+        const matched = match[0];
+        const code = matched.toUpperCase();
+        const explicitlyUppercase = matched === code;
+        if (!explicitlyUppercase && !COMMON_LOWERCASE_CODES.has(code) && !allowsLowercaseIso) continue;
+        candidates.push({ code, index: match.index, length: code.length, distance: 0 });
     }
     return candidates;
 }
 
+const MAX_FUZZY_TOKENS = 60;
+
 function fuzzyAliasCandidates(normalized) {
     const tokens = normalized.split(/\s+/).filter(Boolean);
+    if (tokens.length > MAX_FUZZY_TOKENS) return [];
     const positions = [];
     let cursor = 0;
     for (const token of tokens) {

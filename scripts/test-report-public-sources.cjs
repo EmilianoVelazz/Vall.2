@@ -4,6 +4,7 @@ const {parseEcbFx,parseBocFx,loadOfficialFxHistories}=require('../backend/lib/re
 const {loadDiverseFxHistories,buildFxReportData}=require('../backend/lib/report-fx');
 const {parseEiaPrices,markets,loadEiaPrices}=require('../backend/lib/report-eia-prices');
 const {parseMoex,loadMoex}=require('../backend/lib/report-moex');
+const {parseByma,loadByma}=require('../backend/lib/report-byma');
 const {feeds,parsePrimaryNews,selectDiverseNews,loadPrimaryNews}=require('../backend/lib/report-primary-news');
 const cutoff='2026-10-20T13:00:00Z';
 const xml=(date,rates)=>`<Envelope xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref"><Cube><Cube time="${date}">${Object.entries(rates).map(([currency,rate])=>`<Cube currency="${currency}" rate="${rate}"/>`).join('')}</Cube></Cube></Envelope>`;
@@ -52,6 +53,10 @@ assert.equal(news.length,3,'Dos noticias como máximo de un mismo editor, sin fu
  let pages=0;
  const moex=await loadMoex({symbol:'IMOEX'},{cutoff,get:async()=>{pages++;return {ok:true,json:async()=>payload};}});
  assert.equal(moex.series.length,1);assert.equal(pages,1);
+ const bymaPayload={s:'ok',t:['2026-10-16T03:00:00Z','2026-10-19T03:00:00Z','2026-10-20T03:00:00Z'].map(d=>Date.parse(d)/1000),c:[2848945.27,98214.66,97942.65]};
+ assert.deepEqual(parseByma(bymaPayload,'2026-10-20T15:00:00Z'),[{date:'2026-10-19',value:98214.66}],'BYMA corta antes de un rebase y excluye cierre abierto');
+ const byma=await loadByma({id:'XBUE',symbol:'M'},{cutoff:'2026-10-20T22:00:00Z',get:async()=>({ok:true,json:async()=>bymaPayload})});
+ assert.equal(byma.series.length,2);assert.equal(byma.currency,'ARS');assert.equal(byma.observedAt,'2026-10-20');
  const primary=await loadPrimaryNews({area:'finance',cutoff,useCache:false,get:async url=>{if(!url.includes('ecb'))throw Error('offline');return {ok:true,text:async()=>rss([{title:'Dato oficial',url:'https://www.ecb.europa.eu/press/test',date:cutoff}])};}});
  assert.equal(primary.length,1,'Una falla regional no descarta las otras fuentes');
  const priorPublication={title:'Publicación de la sesión anterior',url:'https://www.ecb.europa.eu/press/prior',date:'2026-10-19T12:00:00Z'},priorLoader=async url=>{if(!url.includes('ecb'))throw Error('offline');return {ok:true,text:async()=>rss([priorPublication])};};

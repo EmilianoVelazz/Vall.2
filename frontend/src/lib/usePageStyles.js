@@ -65,12 +65,10 @@ export default function usePageStyles(hojas) {
       delete link.dataset.vnPrefetchCss;
       link.dataset.vnPageCss = href;
       // insertBefore con el ancla conserva el orden de `hojas` entre ellas y las
-      // deja por encima del CSS de la sección. Sin ancla (nada del bundle en el
-      // head todavía) se cae al comportamiento anterior.
-      if (!link.isConnected) {
-        if (ancla) document.head.insertBefore(link, ancla);
-        else document.head.appendChild(link);
-      }
+      // deja por encima del CSS de la sección — incluso si routePrefetch ya las
+      // había añadido al final del <head> al pasar el cursor.
+      if (ancla) document.head.insertBefore(link, ancla);
+      else if (!link.isConnected) document.head.appendChild(link);
     }
 
     return () => {

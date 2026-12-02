@@ -3,9 +3,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { CACHE_DIR } = require('../lib/config');
 
-const DEFAULT_FEEDBACK_FILE = path.join(__dirname, '../cache/orion-feedback-events.json');
-const PROPOSALS_FILE = path.join(__dirname, '../cache/learning-proposals.json');
+const DEFAULT_FEEDBACK_FILE = path.join(CACHE_DIR, 'orion-feedback-events.json');
+const PROPOSALS_FILE = path.join(CACHE_DIR, 'learning-proposals.json');
 const MAX_EVENTS = 500;
 
 let supabaseClient = null;
@@ -98,7 +99,9 @@ async function recordFeedbackEvent(event, { persistSupabase = true, cacheFile = 
     } else {
         existing.push(record);
     }
-    writeEvents(existing, cacheFile);
+    try {
+        writeEvents(existing, cacheFile);
+    } catch { /* escritura local opcional en entornos serverless solo lectura */ }
 
     const supabase = persistSupabase ? getSupabase() : null;
     if (supabase) {

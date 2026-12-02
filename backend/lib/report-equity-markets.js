@@ -22,7 +22,7 @@ async function loadEquityMarkets(load,{previous=[],cutoff=new Date().toISOString
         const quote=quotes.get(item.symbol),limit=Date.parse(cutoff);
         const series=(quote?.series || quote?.points || quote?.recentSeries || []).filter(point=>finite(point.value) && point.value>0 && Date.parse(point.date)<=limit);
         const value=series.at(-1)?.value,previous=series.at(-2)?.value;
-        return {...quote,...item,series,recentSeries:series.slice(-config.historyLimit),value,previous,
+        return {...quote,...item,source:quote?.source || (item.provider==='moex' ? 'Moscow Exchange · índice IMOEX oficial' : item.provider==='byma' ? 'BYMA · índice Merval oficial' : ''),series,recentSeries:series.slice(-config.historyLimit),value,previous,
             change:finite(value) && finite(previous) ? (value/previous-1)*100 : null,
             quoteStatus:series.length ? 'observed' : item.symbol ? 'unavailable' : 'not-connected'};
     });

@@ -8,7 +8,94 @@
 // Cattle on Feed y Hogs & Pigs) con cuenta regresiva y lectura de impacto.
 // ============================================================================
 
+const OFFICIAL_CATALOG = require('../../shared/market-catalysts-official.json');
 const DAY_MS = 86_400_000;
+
+const EVENT_TEMPLATES = Object.freeze({
+    wasde: {
+        timeCdmx: '11:00 CDMX',
+        institution: 'USDA',
+        title: 'Reporte USDA WASDE (Oferta y Demanda Mundial)',
+        category: 'agro',
+        impact: 'ALTO',
+        assets: ['Maíz (ZC=F)', 'Soya (ZS=F)', 'Trigo (ZW=F)', 'Costo Ración MX'],
+        whyItMatters: 'Ajusta inventarios finales globales de maíz y soya; mueve directo el costo de alimento balanceado y márgenes pecuarios.',
+    },
+    inegi_inpc: {
+        timeCdmx: '06:00 CDMX',
+        institution: 'INEGI',
+        title: 'Inflación Nacional INPC México (Mensual)',
+        category: 'macro',
+        impact: 'ALTO',
+        assets: ['USD/MXN', 'CETES / Bonos M', 'Canasta Pecuaria MX'],
+        whyItMatters: 'Define expectativas de recorte o pausa de Banxico y mide la presión inflacionaria en alimentos pecuarios.',
+    },
+    usda_cold_storage: {
+        timeCdmx: '14:00 CDMX',
+        institution: 'USDA NASS',
+        title: 'USDA Cold Storage (Inventarios Congelados de Proteína)',
+        category: 'proteinas',
+        impact: 'ALTO',
+        assets: ['Cerdo (HE=F)', 'Res (LE=F)', 'Pollo', 'Paridad MX'],
+        whyItMatters: 'Indicador adelantado a 30–60 días de presión en precios de cerdo, res y pollo en Norteamérica.',
+    },
+    usda_cattle_on_feed: {
+        timeCdmx: '14:00 CDMX',
+        institution: 'USDA NASS',
+        title: 'USDA Cattle on Feed (Engorda Bovina EE. UU.)',
+        category: 'proteinas',
+        impact: 'MEDIO',
+        assets: ['Res (LE=F)', 'Ganado en Pie (GF=F)', 'Paridad Res MX'],
+        whyItMatters: 'Mide colocaciones en corrales y oferta esperada de carne bovina para los próximos 3–5 meses.',
+    },
+    banxico: {
+        timeCdmx: '13:00 CDMX',
+        institution: 'Banxico',
+        title: 'Decisión de Política Monetaria · Banco de México',
+        category: 'macro',
+        impact: 'ALTO',
+        assets: ['USD/MXN', 'TIIE 28d', 'CETES', 'Costo Inventario'],
+        whyItMatters: 'Cambia el diferencial de tasas México–EE. UU., el tipo de cambio y el costo financiero de mantener inventario.',
+    },
+    fomc: {
+        timeCdmx: '13:00 CDMX',
+        institution: 'Reserva Federal',
+        title: 'Decisión de Tasas de Interés · FOMC (Fed)',
+        category: 'macro',
+        impact: 'ALTO',
+        assets: ['USD/MXN', 'DXY', 'Treasury 10A', 'Commodities USD'],
+        whyItMatters: 'Marca la dirección global del dólar (DXY) y los rendimientos soberanos, afectando coberturas cambiarias y granos.',
+    },
+    usda_hogs_pigs: {
+        timeCdmx: '14:00 CDMX',
+        institution: 'USDA NASS',
+        title: 'USDA Quarterly Hogs & Pigs (Inventario Porcino)',
+        category: 'proteinas',
+        impact: 'ALTO',
+        assets: ['Cerdo (HE=F)', 'Cutout USDA', 'Paridad Cerdo MX'],
+        whyItMatters: 'El reporte trimestral más influyente para el ciclo porcino: mide piara reproductora, pariciones y oferta a 6 meses.',
+    },
+});
+
+function buildOfficialEventsForYear(year) {
+    const schedules = OFFICIAL_CATALOG?.schedules || {};
+    const prefix = `${year}-`;
+    const events = [];
+    for (const [key, dates] of Object.entries(schedules)) {
+        const tpl = EVENT_TEMPLATES[key];
+        if (!tpl || !Array.isArray(dates)) continue;
+        for (const iso of dates) {
+            if (!String(iso).startsWith(prefix)) continue;
+            events.push({
+                id: `${key}-${iso}`,
+                date: iso,
+                scheduleBasis: 'calendario_oficial_publicado',
+                ...tpl,
+            });
+        }
+    }
+    return events;
+}
 
 function nearestBusinessDay(year, monthIndex, targetDay) {
     const dt = new Date(Date.UTC(year, monthIndex, targetDay, 12, 0, 0));
@@ -159,9 +246,20 @@ function getUpcomingMarketCatalysts({ nowMs = Date.now(), daysAhead = 45, catego
     const todayUtcMs = Date.parse(`${todayIso}T12:00:00Z`);
     const year = new Date(todayUtcMs).getUTCFullYear();
 
+    const allForYear = y => {
+        const official = buildOfficialEventsForYear(y);
+        if (official.length >= 6) return official;
+        // Mezcla oficial + respaldo matemático solo para años fuera del catálogo anual
+        const officialKeys = new Set(official.map(ev => `${ev.institution}|${ev.date.slice(0, 7)}`));
+        const fallback = generateCatalystsForYear(y)
+            .filter(ev => !officialKeys.has(`${ev.institution}|${ev.date.slice(0, 7)}`))
+            .map(ev => ({ ...ev, scheduleBasis: 'estimacion_calendario_referencial' }));
+        return [...official, ...fallback];
+    };
+
     const all = [
-        ...generateCatalystsForYear(year),
-        ...generateCatalystsForYear(year + 1),
+        ...allForYear(year),
+        ...allForYear(year + 1),
     ];
 
     const normCat = String(category || 'all').toLowerCase();
@@ -179,12 +277,17 @@ function getUpcomingMarketCatalysts({ nowMs = Date.now(), daysAhead = 45, catego
         .filter(ev => normCat === 'all' || normCat === 'todos' || ev.category === normCat)
         .sort((a, b) => a.daysUntil - b.daysUntil || (a.impact === 'ALTO' ? -1 : 1));
 
+    const hasOfficial = upcoming.some(ev => ev.scheduleBasis === 'calendario_oficial_publicado');
+
     return {
         available: true,
         generatedAt: new Date(nowMs).toISOString(),
         asOfDate: todayIso,
-        scheduleBasis: 'calendario_institucional_referencial',
-        disclaimer: 'Agenda de referencia basada en calendarios oficiales (Banxico, Fed, INEGI, USDA); verificar hora exacta el día de publicación.',
+        scheduleBasis: hasOfficial ? 'calendario_oficial_publicado' : 'estimacion_calendario_referencial',
+        catalogVersion: OFFICIAL_CATALOG?.version || null,
+        disclaimer: hasOfficial
+            ? 'Fechas basadas en calendarios oficiales publicados (Banxico, Fed FOMC, INEGI, USDA); confirmar hora exacta el día del comunicado.'
+            : 'Agenda de referencia basada en calendarios oficiales; verificar hora exacta el día de publicación.',
         count: Math.min(upcoming.length, limit),
         events: upcoming.slice(0, limit),
     };

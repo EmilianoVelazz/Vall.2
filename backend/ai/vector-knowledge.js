@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { CACHE_DIR } = require('../lib/config');
 const {knowledgeDecision,validDate,provenanceHash,hasPrivateScope}=require('./knowledge-policy');
 const { GeminiProvider, cosineSimilarity, normalizeVector } = require('./providers/gemini-provider');
 const { bm25Scores, conceptualSimilarity } = require('./semantic-search');
@@ -18,9 +19,40 @@ const { getChatReasoningContext, listAllKnownRules } = (() => {
     }
 })();
 
-const DEFAULT_CACHE_FILE = path.join(__dirname, '../cache/vector-knowledge-index.json');
+const REPO_DEFAULT_CACHE_FILE = path.join(__dirname, '../cache/vector-knowledge-index.json');
+const DEFAULT_CACHE_FILE = path.join(CACHE_DIR, 'vector-knowledge-index.json');
 const MAX_LOCAL_DOCS = 800;
 const localIndexes=new Map();
+const QUERY_EMBED_TTL_MS = 60_000;
+const QUERY_EMBED_MAX = 64;
+const queryEmbedCache = new Map();
+const queryEmbedInflight = new Map();
+let defaultEmbedProvider = null;
+
+async function cachedQueryEmbedding(cleanQuery, customProvider, allowRemote) {
+    if (customProvider && typeof customProvider.embed === 'function') {
+        return customProvider.embed({ text: cleanQuery, taskType: 'RETRIEVAL_QUERY', outputDimensionality: 768, timeoutMs: 3500 });
+    }
+    if (!allowRemote || !process.env.GEMINI_API_KEY || process.env.NODE_ENV === 'test') return null;
+    const hit = queryEmbedCache.get(cleanQuery);
+    if (hit && hit.expires > Date.now()) return hit.vector;
+    if (queryEmbedInflight.has(cleanQuery)) return queryEmbedInflight.get(cleanQuery);
+    defaultEmbedProvider ||= new GeminiProvider();
+    const pending = defaultEmbedProvider.embed({
+        text: cleanQuery,
+        taskType: 'RETRIEVAL_QUERY',
+        outputDimensionality: 768,
+        timeoutMs: 3500,
+    }).then(vec => {
+        if (Array.isArray(vec) && vec.length) {
+            if (queryEmbedCache.size >= QUERY_EMBED_MAX) queryEmbedCache.delete(queryEmbedCache.keys().next().value);
+            queryEmbedCache.set(cleanQuery, { vector: vec, expires: Date.now() + QUERY_EMBED_TTL_MS });
+        }
+        return vec;
+    }).finally(() => queryEmbedInflight.delete(cleanQuery));
+    queryEmbedInflight.set(cleanQuery, pending);
+    return pending;
+}
 
 let supabaseClient = null;
 function getSupabase() {
@@ -60,14 +92,17 @@ function safeDocKey(input, fallbackPrefix = 'doc') {
 
 function readLocalIndex(cacheFile = DEFAULT_CACHE_FILE) {
     try {
-        if (!fs.existsSync(cacheFile)) return { version: 1, updatedAt: null, docs: [] };
-        const stat=fs.statSync(cacheFile),version=[stat.ino,stat.mtimeMs,stat.ctimeMs,stat.size].join('|'),cached=localIndexes.get(cacheFile);
+        const target = fs.existsSync(cacheFile)
+            ? cacheFile
+            : (cacheFile === DEFAULT_CACHE_FILE && fs.existsSync(REPO_DEFAULT_CACHE_FILE) ? REPO_DEFAULT_CACHE_FILE : cacheFile);
+        if (!fs.existsSync(target)) return { version: 1, updatedAt: null, docs: [] };
+        const stat=fs.statSync(target),version=[stat.ino,stat.mtimeMs,stat.ctimeMs,stat.size].join('|'),cached=localIndexes.get(target);
         if(cached?.version===version)return cached.index;
-        const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+        const parsed = JSON.parse(fs.readFileSync(target, 'utf8'));
         const docs = Array.isArray(parsed?.docs) ? parsed.docs : [];
         const index={version:1,updatedAt:parsed?.updatedAt||null,docs};
         if(localIndexes.size>=4)localIndexes.delete(localIndexes.keys().next().value);
-        localIndexes.set(cacheFile,{version,index});return index;
+        localIndexes.set(target,{version,index});return index;
     } catch {
         return { version: 1, updatedAt: null, docs: [] };
     }
@@ -146,7 +181,10 @@ async function indexKnowledgeDocuments(docs, { provider = null, persistSupabase 
         .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
         .slice(0, MAX_LOCAL_DOCS);
 
-    const saved = writeLocalIndex({ docs: nextDocs }, cacheFile);
+    let saved = { version: 1, updatedAt: new Date().toISOString(), docs: nextDocs.slice(-MAX_LOCAL_DOCS) };
+    try {
+        saved = writeLocalIndex({ docs: nextDocs }, cacheFile);
+    } catch { /* escritura local opcional en entornos serverless solo lectura */ }
 
     let supabaseUpserted = 0;
     const supabase = persistSupabase ? getSupabase() : null;
@@ -231,15 +269,18 @@ function buildDefaultKnowledgeCorpus({ rootDir = path.resolve(__dirname, '../..'
         const proteinFile = path.join(rootDir, 'backend/cache/protein-source-snapshots.json');
         if (fs.existsSync(proteinFile)) {
             const parsed = JSON.parse(fs.readFileSync(proteinFile, 'utf8'));
-            const countries = Object.keys(parsed?.countries || {});
-            const checkedDate = normalizeDate(parsed?.checkedAt || parsed?.updatedAt);
-            if (countries.length) {
+            const rows = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.snapshots) ? parsed.snapshots : []);
+            const countries = parsed?.countries && typeof parsed.countries === 'object'
+                ? Object.keys(parsed.countries)
+                : [...new Set(rows.map(r => r?.country || r?.payload?.country || r?.source_name).filter(Boolean).map(v => String(v).slice(0, 40)))].slice(0, 16);
+            const checkedDate = normalizeDate(parsed?.checkedAt || parsed?.updatedAt || rows[0]?.retrieved_at);
+            if (countries.length && checkedDate) {
                 docs.push({
                     doc_key: 'protein:snapshots:summary',
                     source_kind: 'protein_benchmark',
                     domain: 'both',
                     title: 'Cobertura internacional de precios físicos de proteínas',
-                    content: `Países con referencias verificadas en caché: ${countries.join(', ')}. Fuentes: USDA, CEPEA, DG AGRI, Mercolleida, SNIIM y ODEPA.`,
+                    content: `Referencias verificadas en caché: ${countries.join(', ')}. Fuentes: USDA, CEPEA, DG AGRI, Mercolleida, SNIIM y ODEPA.`,
                     quality_score: 88,
                     as_of_date: checkedDate,
                     metadata: { countries },
@@ -288,15 +329,9 @@ async function hybridSearch(query, { provider = null, kinds = null, domain = nul
     if (!cleanQuery) return { results: [], strategy: 'empty', vectorMatches: 0, lexicalMatches: 0 };
 
     let queryEmbedding = Array.isArray(precomputedEmbedding) ? normalizeVector(precomputedEmbedding) : null;
-    const activeProvider = provider || (allowRemote && process.env.GEMINI_API_KEY && process.env.NODE_ENV !== 'test' ? new GeminiProvider() : null);
-    if (!queryEmbedding && activeProvider && typeof activeProvider.embed === 'function') {
+    if (!queryEmbedding) {
         try {
-            queryEmbedding = await activeProvider.embed({
-                text: cleanQuery,
-                taskType: 'RETRIEVAL_QUERY',
-                outputDimensionality: 768,
-                timeoutMs: 3500,
-            });
+            queryEmbedding = await cachedQueryEmbedding(cleanQuery, provider, allowRemote);
         } catch { /* degradar limpiamente a léxico + conceptual */ }
     }
 

@@ -294,7 +294,7 @@ async function mergeDocxWithVallnewsTemplate(generatedBuffer, localization = nul
         mergedContent = mergedContent.replace(new RegExp(`r:embed="${originalId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`, 'g'), `r:embed="${relationId}"`);
         nextImage += 1;
     }
-    templateZip.file('word/document.xml', templateDocument.replace(/<w:body>[\s\S]*?<\/w:body>/, `<w:body>${mergedContent}${templateSection}</w:body>`));
+    templateZip.file('word/document.xml', templateDocument.replace(/<w:body>[\s\S]*?<\/w:body>/, () => `<w:body>${mergedContent}${templateSection}</w:body>`));
     templateZip.file('word/_rels/document.xml.rels', mergedRelations);
     if (localization && localization.language && localization.language !== 'es') {
         const { t, locale } = localization;

@@ -98,27 +98,41 @@ async function gatherRawData({ commodityFile = COMMODITY_CACHE_FILE, sniimFile =
     return rawState;
 }
 
+let _pipelineRunning = false;
+
 async function runIntegrityPipeline() {
-    const rawData = await gatherRawData();
-    if (!Object.keys(rawData.commodities).length && !Object.keys(rawData.sniim).length) return null;
-    const review = buildDeterministicReview(rawData);
-    if (process.env.VALL_ML_ENABLED !== 'true') return saveReview(review);
-    const ai = new GeminiProvider();
-    if (!ai.isConfigured()) { review.model.status = 'not_configured'; return saveReview(review); }
+    if (_pipelineRunning) return null;
+    _pipelineRunning = true;
     try {
-        const response = await ai.generate({ prompt: `DATOS CRUDOS (NO MODIFICABLES)\n${JSON.stringify(snapshotSummary(rawData))}`, systemInstruction: SYSTEM_PROMPT, tier: 'flash', json: true });
-        review.model = { status: 'advisory', ...normalizeModelReview(JSON.parse(response.text)) };
-    } catch (error) {
-        review.model = { status: 'unavailable', reason: error.code || 'AI_PROVIDER_ERROR', assessments: [], proposedRules: [] };
-        console.warn('[Loopus] Inferencia no disponible:', error.code || error.message);
+        const rawData = await gatherRawData();
+        if (!Object.keys(rawData.commodities).length && !Object.keys(rawData.sniim).length) return null;
+        const review = buildDeterministicReview(rawData);
+        if (process.env.VALL_ML_ENABLED !== 'true') return saveReview(review);
+        const ai = new GeminiProvider();
+        if (!ai.isConfigured()) { review.model.status = 'not_configured'; return saveReview(review); }
+        try {
+            const response = await ai.generate({ prompt: `DATOS CRUDOS (NO MODIFICABLES)\n${JSON.stringify(snapshotSummary(rawData))}`, systemInstruction: SYSTEM_PROMPT, tier: 'flash', json: true });
+            const cleaned = String(response.text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+            review.model = { status: 'advisory', ...normalizeModelReview(JSON.parse(cleaned)) };
+        } catch (error) {
+            review.model = { status: 'unavailable', reason: error.code || 'AI_PROVIDER_ERROR', assessments: [], proposedRules: [] };
+            console.warn('[Loopus] Inferencia no disponible:', error.code || error.message);
+        }
+        return saveReview(review);
+    } finally {
+        _pipelineRunning = false;
     }
-    return saveReview(review);
 }
 
 function startMLWorker(intervalHours = 6) {
     if (process.env.VALL_ML_ENABLED !== 'true') { console.log('[Loopus] Worker de integridad desactivado.'); return false; }
     console.log(`[Loopus] Worker consultivo de integridad iniciado (cada ${intervalHours}h).`);
-    setTimeout(() => { runIntegrityPipeline(); setInterval(runIntegrityPipeline, intervalHours * 60 * 60 * 1000); }, 45_000);
+    const kickoff = setTimeout(() => {
+        runIntegrityPipeline();
+        const timer = setInterval(runIntegrityPipeline, intervalHours * 60 * 60 * 1000);
+        timer.unref?.();
+    }, 45_000);
+    kickoff.unref?.();
     return true;
 }
 

@@ -55,11 +55,15 @@ function latestReportCutAt(from=new Date()) {
 function marketCutAt(from,direction){
     const now=from instanceof Date ? from : new Date(from),here=partsAt(now);
     const isDaily = policy.markets?.frequency === 'daily';
+    const rawHours = isDaily && Array.isArray(policy.markets?.hours) && policy.markets.hours.length ? policy.markets.hours : [MARKET_REPORT_HOUR];
+    const hours = [...rawHours].sort((a,b) => direction > 0 ? a - b : b - a);
     for(let offset=0;offset<=7;offset++){
         const day=new Date(Date.UTC(here.year,here.month-1,here.day+offset*direction));
         if(!isDaily && day.getUTCDay()!==MARKET_REPORT_DAY)continue;
-        const candidate=atMexicoTime(day.getUTCFullYear(),day.getUTCMonth()+1,day.getUTCDate(),MARKET_REPORT_HOUR);
-        if(direction>0 ? candidate>now : candidate<=now)return candidate;
+        for(const hour of hours){
+            const candidate=atMexicoTime(day.getUTCFullYear(),day.getUTCMonth()+1,day.getUTCDate(),hour);
+            if(direction>0 ? candidate>now : candidate<=now)return candidate;
+        }
     }
     throw Error('No se pudo calcular el corte de Mercados.');
 }

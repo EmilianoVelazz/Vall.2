@@ -75,7 +75,7 @@ export default function Finanzas() {
     let vivo = true;
     const controller=new AbortController();
     let retirar;
-    const dispose=()=>{window.VNFavro?.desmontar?.();window.VNFinanzas?.desmontar?.();window.VNWorldMap?.desmontar?.();window.VNBondMap?.desmontar?.();window.VNCurrencyMap?.desmontar?.();};
+    const dispose=()=>{window.VNFavro?.desmontar?.();window.VNFinanzas?.desmontar?.();window.VNMapaMundial?.destruir?.();window.VNBondMap?.desmontar?.();window.VNCurrencyMap?.desmontar?.();};
 
     /* Sin precios semilla de 2024: esperar cotizaciones verificadas en vivo. */
     window._rpData = window._rpData || { wti: null, brent: null, mix: null };

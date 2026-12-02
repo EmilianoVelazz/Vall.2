@@ -27,6 +27,25 @@ if (window.VNFinanzas && window.VNFinanzas.desmontar) window.VNFinanzas.desmonta
 
 var _vnFinLimpieza = [];
 
+function _vnFinEscHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function _vnFinSafeHttpUrl(raw) {
+    if (!raw || typeof raw !== 'string') return '';
+    try {
+        var parsed = new URL(raw.trim(), window.location.origin);
+        return (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.href : '';
+    } catch (e) {
+        return '';
+    }
+}
+
 function _vnFinIntervalo(fn, ms) {
     var id = window.setInterval(fn, ms);
     _vnFinLimpieza.push(function () { window.clearInterval(id); });
@@ -321,17 +340,30 @@ var _financeTypographyFrame = 0;
 function applyFinanceTypographyFloor(root) {
     const host = root?.querySelectorAll ? root : document;
     const floors = { SMALL:11, EM:11, P:12, LABEL:11, BUTTON:11, SPAN:11, STRONG:12, TD:11, TH:11 };
-    host.querySelectorAll('.container small,.container em,.container p,.container label,.container button,.container span,.container strong,.container td,.container th').forEach(el => {
-        if (el.matches('.fas,.far,.fab,.fa,[class*="-icon"],[class*="-flag"],.sparkline *,#fin-section-status button')) return;
+    const selector = host === document
+        ? '.container small,.container em,.container p,.container label,.container button,.container span,.container strong,.container td,.container th'
+        : 'small,em,p,label,button,span,strong,td,th';
+    const writes = [];
+    host.querySelectorAll(selector).forEach(el => {
+        if (el.dataset.vnTypoFloor === '1') return;
+        if (el.matches('.fas,.far,.fab,.fa,[class*="-icon"],[class*="-flag"],.sparkline *,#fin-section-status button')) {
+            el.dataset.vnTypoFloor = '1';
+            return;
+        }
         const ownText = Array.from(el.childNodes).some(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
         if (!ownText) return;
         const floor = floors[el.tagName] || 11;
         const style = getComputedStyle(el);
         const current = Number.parseFloat(style.fontSize);
-        if (Number.isFinite(current) && current < floor) el.style.setProperty('font-size', floor + 'px', 'important');
         const lineHeight = Number.parseFloat(style.lineHeight);
-        if (Number.isFinite(lineHeight) && lineHeight < floor * 1.3) el.style.setProperty('line-height', '1.35', 'important');
+        writes.push({ el, floor, fixFont: Number.isFinite(current) && current < floor, fixLine: Number.isFinite(lineHeight) && lineHeight < floor * 1.3 });
     });
+    for (let i = 0; i < writes.length; i++) {
+        const w = writes[i];
+        if (w.fixFont) w.el.style.setProperty('font-size', w.floor + 'px', 'important');
+        if (w.fixLine) w.el.style.setProperty('line-height', '1.35', 'important');
+        w.el.dataset.vnTypoFloor = '1';
+    }
 }
 function scheduleFinanceTypography(root) {
     cancelAnimationFrame(_financeTypographyFrame);
@@ -770,21 +802,22 @@ function _ncRenderTrack() {
     const fd     = now.toLocaleDateString('es-MX', { day:'2-digit', month:'short' }).toUpperCase()
                  + (_ncHora ? ' · ' + _ncHora : '');
     track.innerHTML = _ncItems.map((n, i) => {
-        const titulo  = n.titulo   || n.title    || 'Noticia financiera';
-        const desc    = n.descripcion || n.description || '';
-        const cat     = n.categoria || CATS[i % CATS.length];
-        const fuente  = (n.fuente  || n.source   || 'API').toUpperCase();
+        const titulo  = _vnFinEscHtml(n.titulo   || n.title    || 'Noticia financiera');
+        const desc    = _vnFinEscHtml(n.descripcion || n.description || '');
+        const cat     = _vnFinEscHtml(n.categoria || CATS[i % CATS.length]);
+        const fuente  = _vnFinEscHtml((n.fuente  || n.source   || 'API').toUpperCase());
         const impact  = (n.impacto || '').toLowerCase();
         const ci      = impact === 'alto' ? 0 : impact === 'medio' ? 1 : 2;
-        const fecha   = n.fecha    || fd;
-        const imgSrc  = (n.image?.startsWith('http') ? n.image : null)
-                     || (_fhImgPool[i]?.startsWith('http') ? _fhImgPool[i] : null)
-                     || _ncThemeImg[i] || '';
-        const safeUrl = n.url ? n.url.replace(/"/g, '%22') : '';
-        const slug    = catSlug(cat);
+        const fecha   = _vnFinEscHtml(n.fecha    || fd);
+        const rawImg  = _vnFinSafeHttpUrl(n.image)
+                     || _vnFinSafeHttpUrl(_fhImgPool[i])
+                     || (typeof _ncThemeImg[i] === 'string' ? _ncThemeImg[i] : '');
+        const imgSrc  = _vnFinEscHtml(rawImg);
+        const safeUrl = _vnFinEscHtml(_vnFinSafeHttpUrl(n.url));
+        const slug    = _vnFinEscHtml(catSlug(n.categoria || CATS[i % CATS.length]));
         const tag     = safeUrl ? 'a' : 'div';
         const attrs   = safeUrl
-            ? `href="${safeUrl}" target="_blank" rel="noopener"`
+            ? `href="${safeUrl}" target="_blank" rel="noopener noreferrer"`
             : `onclick="openNewsDetail(_ncItems[${i}])" role="button" tabindex="0"`;
         return `<${tag} class="nc-card" data-cat="${slug}" ${attrs}>
             ${imgSrc ? `<img class="nc-img" src="${imgSrc}" loading="lazy" onerror="this.style.opacity='.08'">` : '<div class="nc-img"></div>'}
@@ -1653,10 +1686,10 @@ function bindFxMarketSearch() {
         filterFxMarketBoard();
         input.focus();
     });
-    document.addEventListener('keydown', event => {
+    _vnFinEscuchar(document, 'keydown', event => {
         if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
         if (/input|textarea|select/i.test(document.activeElement?.tagName || '')) return;
-        if (!document.body.classList.contains('ff-detail-divisas')) return;
+        if (!document.body.classList.contains('ff-detail-divisas') || !input.isConnected) return;
         event.preventDefault();
         input.focus();
     });
@@ -2663,7 +2696,12 @@ function renderGlobalBondBoard(data) {
         const changeClass = change == null ? 'flat' : change > .5 ? 'up' : change < -.5 ? 'down' : 'flat';
         const changeText = change == null ? '—' : `${change > 0 ? '+' : change < 0 ? '−' : ''}${Math.abs(change).toFixed(0)} pb`;
         const tierLabel = tone === 'high' ? 'Prima alta' : tone === 'low' ? 'Prima baja' : 'Zona media';
-        const safeLabel = String(point.bond.label).replace(/'/g, "\\'");
+        const safeKey = _vnFinEscHtml(String(point.key || '').replace(/[^a-zA-Z0-9_-]/g, ''));
+        const safeLabelAttr = _vnFinEscHtml(String(point.bond.label || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+        const safeCountry = _vnFinEscHtml(point.country);
+        const safeFlag = _vnFinEscHtml(point.flag);
+        const safeBondLabel = _vnFinEscHtml(point.bond.label);
+        const safeRegionLabel = _vnFinEscHtml(regionLabels[point.region] || 'Global');
         const yieldIntensity = .16 + ((point.yield - min) / yieldRange) * .24;
         const yieldColor = tone === 'high' ? `rgba(177,75,89,${yieldIntensity.toFixed(2)})` : tone === 'low' ? `rgba(63,119,157,${yieldIntensity.toFixed(2)})` : 'rgba(124,139,150,.16)';
         const moveIntensity = change == null ? .08 : .14 + Math.min(1, Math.abs(change) / maxMoveAbs) * .3;
@@ -2671,8 +2709,8 @@ function renderGlobalBondBoard(data) {
         const spreadIntensity = .14 + Math.min(1, Math.abs(spread) / Math.max(max - median, median - min, .01)) * .28;
         const spreadColor = spread > 0 ? `rgba(177,75,89,${spreadIntensity.toFixed(2)})` : spread < 0 ? `rgba(63,119,157,${spreadIntensity.toFixed(2)})` : 'rgba(124,139,150,.12)';
         const globalRank = points.findIndex(item => item.key === point.key) + 1;
-        return `<article class="sov-matrix-row tone-${tone}" role="button" tabindex="0" aria-label="${point.country}, rendimiento ${point.yield.toFixed(2)} por ciento" onclick="openBondDetail('${point.key}','${safeLabel}')" onkeydown="reportCardKey(event,()=>openBondDetail('${point.key}','${safeLabel}'))">
-            <span class="sov-mx-country"><i>${point.flag}</i><span><strong>${point.country}</strong><small>${regionLabels[point.region] || 'Global'} · ${point.bond.label}</small></span></span>
+        return `<article class="sov-matrix-row tone-${tone}" role="button" tabindex="0" aria-label="${safeCountry}, rendimiento ${point.yield.toFixed(2)} por ciento" onclick="openBondDetail('${safeKey}','${safeLabelAttr}')" onkeydown="reportCardKey(event,()=>openBondDetail('${safeKey}','${safeLabelAttr}'))">
+            <span class="sov-mx-country"><i>${safeFlag}</i><span><strong>${safeCountry}</strong><small>${safeRegionLabel} · ${safeBondLabel}</small></span></span>
             <span class="sov-mx-cell" style="--sov-cell:${yieldColor}"><strong>${point.yield.toFixed(2)}%</strong><small>${tierLabel}</small></span>
             <span class="sov-mx-cell is-neutral"><strong>${point.prev == null ? '—' : point.prev.toFixed(2) + '%'}</strong><small>Referencia anterior</small></span>
             <span class="sov-mx-cell is-${changeClass}" style="--sov-cell:${moveColor}"><strong>${changeText}</strong><small>${change == null ? 'Sin comparación' : change > 0 ? 'Rendimiento sube' : change < 0 ? 'Rendimiento baja' : 'Sin cambio'}</small></span>
@@ -5089,8 +5127,11 @@ function _vnFinDesmontar() {
     });
     /* El carrusel de noticias guarda su intervalo aparte. */
     if (typeof _ncTimer !== 'undefined' && _ncTimer) { clearInterval(_ncTimer); _ncTimer = null; }
+    if (_financeTypographyFrame) { cancelAnimationFrame(_financeTypographyFrame); _financeTypographyFrame = 0; }
     if (_fxHistoryChart) { _fxHistoryChart.destroy(); _fxHistoryChart = null; }
     if (_fxOverviewChart) { _fxOverviewChart.destroy(); _fxOverviewChart = null; }
+    document.body.style.overflow = '';
+    document.body.classList.remove('equity-mode', 'energy-mode');
 
     /* Se retira la marca para que desde fuera se note que la sección ya no está
        montada; si no, quedaría un VNFinanzas vivo apuntando a nada. Es lo mismo

@@ -13,8 +13,17 @@ const { persistRuleProposals } = require('./ml-persistence');
 const { distillClosedLoopProposals } = require('./closed-loop-feedback');
 
 const { mysqlTlsOptions, isMariaDbConfigured } = require('../lib/database-connection');
+const { CACHE_DIR } = require('../lib/config');
 
 let pool = null;
+let evaluating = false;
+const queryFailures = new Map();
+const MAX_QUERY_RETRIES = 3;
+
+function parseJsonResponse(text) {
+    const cleaned = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    return JSON.parse(cleaned);
+}
 
 function getPool() {
     if (!pool) {
@@ -38,80 +47,94 @@ const SYSTEM_INSTRUCTION = `Eres Proyecto Loopus, el sistema de aprendizaje cont
 Devuelve exclusivamente JSON válido: {"needsRule":false} o {"needsRule":true,"condition_trigger":"...","learned_rule":"..."}.`;
 
 function saveRuleProposal(rule) {
-    const output = path.join(__dirname, '../cache/brain-proposals.json');
-    let proposals = [];
-    try { proposals = JSON.parse(fs.readFileSync(output, 'utf8')); } catch { /* primera propuesta */ }
-    fs.mkdirSync(path.dirname(output), { recursive: true });
-    proposals.push({ ...rule, status: 'pending_human_review', created_at: new Date().toISOString() });
-    fs.writeFileSync(output, JSON.stringify(proposals.slice(-200), null, 2), 'utf8');
+    const output = path.join(CACHE_DIR, 'brain-proposals.json');
+    try {
+        let proposals = [];
+        try { proposals = JSON.parse(fs.readFileSync(output, 'utf8')); } catch { /* primera propuesta */ }
+        fs.mkdirSync(path.dirname(output), { recursive: true });
+        proposals.push({ ...rule, status: 'pending_human_review', created_at: new Date().toISOString() });
+        fs.writeFileSync(output, JSON.stringify(proposals.slice(-200), null, 2), 'utf8');
+    } catch { /* escritura local opcional en entornos solo lectura */ }
 }
 
 async function evaluateQueries() {
-    if (!isMariaDbConfigured()) {
-        if (process.env.NODE_ENV !== 'test') {
-            await distillClosedLoopProposals({ limit: 8, provider: new GeminiProvider() }).catch(() => {});
-        }
-        return;
-    }
-    const db = getPool();
+    if (evaluating) return;
+    evaluating = true;
     try {
-        const [queries] = await db.execute(
-            `SELECT q.id, q.question_text, q.response_text, f.correction_text
-             FROM ai_queries q
-             LEFT JOIN ai_feedback f ON f.query_id = q.id
-             WHERE q.evaluated_by_brain = FALSE AND q.response_text IS NOT NULL
-             ORDER BY q.created_at ASC LIMIT 5`
-        );
-        if (queries.length) {
-            const ai = new GeminiProvider();
-            if (ai.isConfigured()) {
-                for (const query of queries) {
-                    const prompt = `[PREGUNTA DEL USUARIO]\n${query.question_text}\n\n[RESPUESTA DE LA IA]\n${query.response_text}\n\n${query.correction_text ? `[CORRECCIÓN DEL USUARIO]\n${query.correction_text}\n` : ''}\nEvalúa y extrae una propuesta si es necesaria.`;
-                    let evaluated = false;
-                    try {
-                        const response = await ai.generate({ prompt, systemInstruction: SYSTEM_INSTRUCTION, tier: 'flash', json: true });
-                        const result = JSON.parse(response.text);
-                        if (result.needsRule && result.condition_trigger && result.learned_rule) {
-                            const proposal = {
-                                condition_trigger: String(result.condition_trigger).slice(0, 200),
-                                learned_rule: String(result.learned_rule).slice(0, 800),
-                                confidence_score: 85,
-                                source_query_id: query.id,
-                                source: {
-                                    provider: 'brain-worker-feedback',
-                                    topic: 'chat_feedback',
-                                    domain: 'chat',
+        if (!isMariaDbConfigured()) {
+            if (process.env.NODE_ENV !== 'test') {
+                await distillClosedLoopProposals({ limit: 8, provider: new GeminiProvider() }).catch(() => {});
+            }
+            return;
+        }
+        const db = getPool();
+        try {
+            const [queries] = await db.execute(
+                `SELECT q.id, q.question_text, q.response_text, f.correction_text
+                 FROM ai_queries q
+                 LEFT JOIN ai_feedback f ON f.query_id = q.id
+                 WHERE q.evaluated_by_brain = FALSE AND q.response_text IS NOT NULL
+                 ORDER BY q.created_at ASC LIMIT 5`
+            );
+            if (queries.length) {
+                const ai = new GeminiProvider();
+                if (ai.isConfigured()) {
+                    for (const query of queries) {
+                        const prompt = `[PREGUNTA DEL USUARIO]\n${query.question_text}\n\n[RESPUESTA DE LA IA]\n${query.response_text}\n\n${query.correction_text ? `[CORRECCIÓN DEL USUARIO]\n${query.correction_text}\n` : ''}\nEvalúa y extrae una propuesta si es necesaria.`;
+                        let evaluated = false;
+                        try {
+                            const response = await ai.generate({ prompt, systemInstruction: SYSTEM_INSTRUCTION, tier: 'flash', json: true });
+                            const result = parseJsonResponse(response.text);
+                            if (result.needsRule && result.condition_trigger && result.learned_rule) {
+                                const proposal = {
+                                    condition_trigger: String(result.condition_trigger).slice(0, 200),
+                                    learned_rule: String(result.learned_rule).slice(0, 800),
+                                    confidence_score: 85,
                                     source_query_id: query.id,
-                                    collected_at: new Date().toISOString(),
-                                },
-                            };
-                            saveRuleProposal(proposal);
-                            try {
-                                await persistRuleProposals([proposal], null);
-                            } catch (err) {
-                                console.warn('[Loopus] No se pudo guardar propuesta de feedback en Supabase:', err.message);
+                                    source: {
+                                        provider: 'brain-worker-feedback',
+                                        topic: 'chat_feedback',
+                                        domain: 'chat',
+                                        source_query_id: query.id,
+                                        collected_at: new Date().toISOString(),
+                                    },
+                                };
+                                saveRuleProposal(proposal);
+                                try {
+                                    await persistRuleProposals([proposal], null);
+                                } catch (err) {
+                                    console.warn('[Loopus] No se pudo guardar propuesta de feedback en Supabase:', err.message);
+                                }
+                                console.log(`[Loopus] Propuesta guardada para revisión humana: "${result.condition_trigger}"`);
                             }
-                            console.log(`[Loopus] Propuesta guardada para revisión humana: "${result.condition_trigger}"`);
+                            queryFailures.delete(query.id);
+                            evaluated = true;
+                        } catch (error) {
+                            const attempts = (queryFailures.get(query.id) || 0) + 1;
+                            queryFailures.set(query.id, attempts);
+                            console.error(`[Loopus] Error evaluando query ${query.id} (intento ${attempts}/${MAX_QUERY_RETRIES}):`, error.message);
+                            if (attempts >= MAX_QUERY_RETRIES) {
+                                queryFailures.delete(query.id);
+                                evaluated = true;
+                            }
                         }
-                        evaluated = true;
-                    } catch (error) {
-                        console.error(`[Loopus] Error evaluando query ${query.id}:`, error.message);
+                        if (evaluated) await db.execute(`UPDATE ai_queries SET evaluated_by_brain = TRUE WHERE id = ?`, [query.id]);
                     }
-                    // Los errores se reintentan después; no se descartan consultas sin revisar.
-                    if (evaluated) await db.execute(`UPDATE ai_queries SET evaluated_by_brain = TRUE WHERE id = ?`, [query.id]);
                 }
             }
+            if (process.env.NODE_ENV !== 'test') {
+                await distillClosedLoopProposals({ limit: 8, provider: new GeminiProvider() }).catch(() => {});
+            }
+        } catch (error) {
+            if (!['ECONNREFUSED', 'PROTOCOL_CONNECTION_LOST'].includes(error.code)) {
+                console.error('[Loopus] Error de DB:', error.message);
+            }
+            if (process.env.NODE_ENV !== 'test') {
+                await distillClosedLoopProposals({ limit: 8, provider: new GeminiProvider() }).catch(() => {});
+            }
         }
-        if (process.env.NODE_ENV !== 'test') {
-            await distillClosedLoopProposals({ limit: 8, provider: new GeminiProvider() }).catch(() => {});
-        }
-    } catch (error) {
-        if (!['ECONNREFUSED', 'PROTOCOL_CONNECTION_LOST'].includes(error.code)) {
-            console.error('[Loopus] Error de DB:', error.message);
-        }
-        if (process.env.NODE_ENV !== 'test') {
-            await distillClosedLoopProposals({ limit: 8, provider: new GeminiProvider() }).catch(() => {});
-        }
+    } finally {
+        evaluating = false;
     }
 }
 
@@ -121,10 +144,12 @@ function startWorker(intervalMs = 600000) {
         return false;
     }
     console.log('[Loopus] Worker consultivo iniciado.');
-    setTimeout(() => {
+    const kickoff = setTimeout(() => {
         evaluateQueries();
-        setInterval(evaluateQueries, intervalMs);
+        const timer = setInterval(evaluateQueries, intervalMs);
+        timer.unref?.();
     }, 30000);
+    kickoff.unref?.();
     return true;
 }
 

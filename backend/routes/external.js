@@ -1201,9 +1201,11 @@ const _gdeltCache = cacheSimple(15 * 60 * 1000);
 // funcionar; conviene comprobarlo tras el primer despliegue.
 const GDELT_MIN_MS = 5000;
 const GDELT_CASTIGO_MS = 2 * 60 * 1000;
+const GDELT_MAX_QUEUED = 10;
 let _gdeltLastAt = 0;
 let _gdeltBloqueadoHasta = 0;
 let _gdeltCola = Promise.resolve();
+let _gdeltPendientes = 0;
 
 router.get('/gdelt', async (req, res) => {
     const query = String(req.query.query || '').slice(0, 300);
@@ -1226,13 +1228,23 @@ router.get('/gdelt', async (req, res) => {
         return res.status(viejo ? 200 : 503).json(viejo || { articles: [], error: 'GDELT limitando peticiones.' });
     }
 
+    if (_gdeltPendientes >= GDELT_MAX_QUEUED) {
+        const viejo = _gdeltCache.stale(clave);
+        if (viejo) return res.json(viejo);
+        res.set('Retry-After', '5');
+        return res.status(503).json({ articles: [], error: 'Cola de GDELT saturada. Intenta en unos segundos.' });
+    }
+
+    _gdeltPendientes++;
     try {
         const gdeltTask = _gdeltCola.then(async () => {
+            if (req.aborted || res.destroyed) return null;
             const cacheado = _gdeltCache.get(clave);
             if (cacheado) return cacheado;
 
             const espera = GDELT_MIN_MS - (Date.now() - _gdeltLastAt);
             if (espera > 0) await new Promise((r) => setTimeout(r, espera));
+            if (req.aborted || res.destroyed) return null;
             _gdeltLastAt = Date.now();
 
             const qs = new URLSearchParams({
@@ -1244,21 +1256,16 @@ router.get('/gdelt', async (req, res) => {
         });
         _gdeltCola = gdeltTask.catch(() => {});
         const data = await gdeltTask;
+        if (data === null || res.headersSent || res.destroyed) return;
         res.json(data);
     } catch (error) {
-        /* «timeout» cuenta como motivo de bloqueo, y no solo el 429. Es un
-           cinturón además del tirante de subir el plazo en gdeltFetch: si el
-           proveedor vuelve a tardar más de lo que esperamos, el freno se activa
-           igual en vez de dejar a cada petición pagando la espera entera. Un
-           timeout repetido significa exactamente lo mismo que un 429 —no vamos a
-           conseguir dato ahora—, así que la respuesta debe ser la misma. */
         if (/429|timeout/i.test(error.message)) _gdeltBloqueadoHasta = Date.now() + GDELT_CASTIGO_MS;
         console.error('/api/gdelt:', error.message);
         const viejo = _gdeltCache.stale(clave);
         if (viejo) return res.json(viejo);
-        // Se devuelve la forma esperada y vacía: el cliente hace j.articles y
-        // con un cuerpo ausente caería en su rama de excepción.
         res.status(502).json({ articles: [], error: 'GDELT no disponible.' });
+    } finally {
+        _gdeltPendientes--;
     }
 });
 
@@ -1307,8 +1314,10 @@ const _avNewsCache = cacheSimple(3 * 60 * 60 * 1000);
 // Mercados dispara varias a la vez (granos, energía, metales). Llegaban juntas y
 // Alpha Vantage las rechazaba TODAS con un 200 y un {Information} de cortesía.
 const AV_MIN_MS = 1200;
+const AV_MAX_QUEUED = 10;
 let _avLastAt = 0;
 let _avCola = Promise.resolve();
+let _avPendientes = 0;
 
 /* Freno de cuota. El plan gratuito son 25 peticiones AL DÍA, y esa cuota la
    COMPARTEN estos titulares con los precios de maíz y trigo de /api/commodity,
@@ -1346,13 +1355,23 @@ router.get('/alphavantage-news', avNewsLimiter, async (req, res) => {
         return res.status(viejo ? 200 : 503).json(viejo || { feed: [], error: 'Cuota de Alpha Vantage agotada.' });
     }
 
+    if (_avPendientes >= AV_MAX_QUEUED) {
+        const viejo = _avNewsCache.stale(clave);
+        if (viejo) return res.json(viejo);
+        res.set('Retry-After', '5');
+        return res.status(503).json({ feed: [], error: 'Cola de Alpha Vantage saturada.' });
+    }
+
+    _avPendientes++;
     try {
         const avTask = _avCola.then(async () => {
+            if (req.aborted || res.destroyed) return null;
             const cacheado = _avNewsCache.get(clave);
             if (cacheado) return cacheado;
 
             const espera = AV_MIN_MS - (Date.now() - _avLastAt);
             if (espera > 0) await new Promise((r) => setTimeout(r, espera));
+            if (req.aborted || res.destroyed) return null;
             _avLastAt = Date.now();
 
             const qs = new URLSearchParams({
@@ -1369,6 +1388,7 @@ router.get('/alphavantage-news', avNewsLimiter, async (req, res) => {
         });
         _avCola = avTask.catch(() => {});
         const payload = await avTask;
+        if (payload === null || res.headersSent || res.destroyed) return;
         res.json(payload);
     } catch (error) {
         if (_esCuota(error.message)) {
@@ -1380,6 +1400,8 @@ router.get('/alphavantage-news', avNewsLimiter, async (req, res) => {
         const viejo = _avNewsCache.stale(clave);
         if (viejo) return res.json(viejo);
         res.status(502).json({ error: 'Alpha Vantage no disponible.' });
+    } finally {
+        _avPendientes--;
     }
 });
 

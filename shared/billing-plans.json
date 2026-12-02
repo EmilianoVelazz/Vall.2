@@ -1,0 +1,8 @@
+{
+  "currency": "MXN",
+  "interval": "month",
+  "plans": [
+    { "id": "standard", "name": "Estándar", "amount": 40000 },
+    { "id": "plus", "name": "Plus", "amount": 130000 }
+  ]
+}

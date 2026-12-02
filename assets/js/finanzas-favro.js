@@ -2198,7 +2198,7 @@
         const sel = $('ff-spreads-ref');
         if (!sel || sel.childElementCount) return;
         sel.innerHTML = _spreads.countries
-            .map(c => `<option value="${c.code}"${c.code === _spreadRef ? ' selected' : ''}>${c.name}</option>`)
+            .map(c => `<option value="${escaparHtml(c.code)}"${c.code === _spreadRef ? ' selected' : ''}>${escaparHtml(c.name)}</option>`)
             .join('');
         sel.addEventListener('change', event => {
             _spreadRef = event.target.value;
@@ -2626,8 +2626,15 @@
         $('ff-reader-related').textContent = item.related || (category === 'rates' ? 'Crédito, ahorro, divisas y renta fija' : category === 'bonds' ? 'Tasas, duración y costo de capital' : category === 'fx' ? 'Divisas, tasas y flujos internacionales' : category === 'commodities' ? 'Materias primas, inflación y cadenas de suministro' : 'Índices, sectores y volatilidad');
         const original = $('ff-reader-original');
         if (original) {
-            original.hidden = !item.url;
-            original.href = item.url || '#';
+            let safeOriginalUrl = '';
+            if (item.url) {
+                try {
+                    const parsed = new URL(String(item.url).trim(), window.location.origin);
+                    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') safeOriginalUrl = parsed.href;
+                } catch { /* url inválida */ }
+            }
+            original.hidden = !safeOriginalUrl;
+            original.href = safeOriginalUrl || '#';
         }
         $('ff-reader-disclaimer').textContent = state.newsIsDemo ? 'Contenido demostrativo generado a partir de una fuente editorial interna. No se presenta como una noticia verificada ni como asesoría financiera.' : 'Resumen informativo; consulta la fuente original para conocer todos los detalles.';
         reader.hidden = false;
@@ -4173,6 +4180,8 @@
             state[clave] = null;
         });
 
+        document.body.style.overflow = '';
+        [...document.body.classList].filter(cls => cls === 'ff-detail-mode' || cls.startsWith('ff-detail-')).forEach(cls => document.body.classList.remove(cls));
         if (window.VNFavro?.desmontar === desmontar) delete window.VNFavro;
     }
 

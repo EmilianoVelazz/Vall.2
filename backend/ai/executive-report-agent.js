@@ -173,7 +173,7 @@ class ExecutiveReportAgent {
     }
 
     async enrich(reports, { area = 'Mercados' } = {}) {
-        const effectiveBudget = process.env.NODE_ENV === 'test' || process.env.VERCEL ? this.timeoutMs : Math.max(this.timeoutMs, 90000);
+        const effectiveBudget = process.env.NODE_ENV === 'test' ? this.timeoutMs : Math.min(this.timeoutMs, 35000);
         const deadline=Date.now()+effectiveBudget;
         if (!Array.isArray(reports) || !reports.length) return reports;
         // El diseño de informe no desaparece por una cuota, un timeout o una

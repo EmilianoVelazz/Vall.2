@@ -3,7 +3,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {createClient}=require('@supabase/supabase-js');
-const {connectDatabase}=require('../lib/database-connection');
+const {connectDatabase,databaseConfig}=require('../lib/database-connection');
 const {reportDeadline}=require('../lib/report-deadline');
 const {configureSystemTrust}=require('../lib/tls-trust');
 const {IS_VERCEL}=require('../lib/config');
@@ -112,7 +112,7 @@ function createUserReportStore({
     const isDefaultDir=root===path.resolve(DEFAULT_EDITIONS_DIR);
     const hasCustomRemote=Boolean(clientFactory || connect);
     const hasEnvDb=Boolean((process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) && process.env.SUPABASE_SERVICE_ROLE_KEY)
-        || Boolean(process.env.DATABASE_URL || process.env.SUPABASE_DB_URL || process.env.PGHOST);
+        || Boolean(databaseConfig());
     const remoteEnabled=!localOnly && (
         useRemote===true
         || hasCustomRemote

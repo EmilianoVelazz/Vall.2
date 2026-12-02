@@ -11,7 +11,8 @@ const { getProteinMLContextForQuery } = require('./protein-ml-engine');
 const { CACHE_DIR } = require('../lib/config');
 const {publishableShowcase}=require('./showcase-publication');
 
-const SHOWCASE_CACHE_FILE = path.resolve(__dirname, '../cache/ml-predictions-showcase.json');
+const REPO_SHOWCASE_CACHE_FILE = path.resolve(__dirname, '../cache/ml-predictions-showcase.json');
+const SHOWCASE_CACHE_FILE = path.join(CACHE_DIR, 'ml-predictions-showcase.json');
 const REPO_COMMODITY_CACHE_FILE = path.resolve(__dirname, '../cache/commodity-cache.json');
 const COMMODITY_CACHE_FILE = fs.existsSync(path.join(CACHE_DIR, 'commodity-cache.json'))
     ? path.join(CACHE_DIR, 'commodity-cache.json')
@@ -557,13 +558,16 @@ let _showcaseMemCache = { mtimeMs: 0, data: null };
 
 function loadCachedPredictiveShowcase() {
     try {
-        if (!fs.existsSync(SHOWCASE_CACHE_FILE)) return null;
-        const stat = fs.statSync(SHOWCASE_CACHE_FILE);
-        if (_showcaseMemCache.data && _showcaseMemCache.mtimeMs === stat.mtimeMs) {
+        const target = fs.existsSync(SHOWCASE_CACHE_FILE)
+            ? SHOWCASE_CACHE_FILE
+            : (fs.existsSync(REPO_SHOWCASE_CACHE_FILE) ? REPO_SHOWCASE_CACHE_FILE : null);
+        if (!target) return null;
+        const stat = fs.statSync(target);
+        if (_showcaseMemCache.data && _showcaseMemCache.file === target && _showcaseMemCache.mtimeMs === stat.mtimeMs) {
             return publishableShowcase(_showcaseMemCache.data);
         }
-        const parsed = JSON.parse(fs.readFileSync(SHOWCASE_CACHE_FILE, 'utf8'));
-        _showcaseMemCache = { mtimeMs: stat.mtimeMs, data: parsed };
+        const parsed = JSON.parse(fs.readFileSync(target, 'utf8'));
+        _showcaseMemCache = { file: target, mtimeMs: stat.mtimeMs, data: parsed };
         return publishableShowcase(parsed);
     } catch { /* recalcular */ }
     return null;
@@ -679,7 +683,7 @@ function resolveShowcaseForecastForSymbol(rawSymbol) {
 async function runPredictiveCurriculumBatch() {
     const { TRAINING_CURRICULUM, gatherTopicCorpus, localEvidence, saveRuleProposals } = require('../ai/ml-training-loop');
     const { GeminiProvider } = require('../ai/providers/gemini-provider');
-    const { createTrainingRun, finishTrainingRun, persistRuleProposals, persistTrainingEvent, approveHighConfidenceProposals, getLoopusOverviewStats } = require('../ai/ml-persistence');
+    const { createTrainingRun, finishTrainingRun, persistRuleProposals, persistTrainingEvent, getLoopusOverviewStats } = require('../ai/ml-persistence');
     const { updateReasoningPlaybook } = require('../ai/loopus-knowledge');
 
     const ai = new GeminiProvider();
@@ -750,13 +754,8 @@ async function runPredictiveCurriculumBatch() {
         errorCount: errors,
     }).catch(() => {});
 
-    const approved = await approveHighConfidenceProposals({
-        minConfidence: 88,
-        limit: 50,
-        reviewNotes: 'Aprobación automática lote predictivo walk-forward Loopus v3',
-    }).catch(() => ({ approvedCount: 0 }));
     const stats = await getLoopusOverviewStats().catch(() => null);
-    return { trained: true, attempts, totalRules, errors, approvedCount: approved.approvedCount, stats };
+    return { trained: true, attempts, totalRules, errors, approvedCount: 0, stats };
 }
 
 module.exports = {

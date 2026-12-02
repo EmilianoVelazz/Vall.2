@@ -12,7 +12,13 @@ async function reviewForecastResults({repository=learningRepository,store=learni
     const results=[],downloads=new Map();
     let physical;
     const cachedGet=(url,headers,timeout,options)=>{
-        if(!downloads.has(url)) downloads.set(url,Promise.resolve(get(url,headers,timeout,options)));
+        if(!downloads.has(url)) {
+            downloads.set(url, Promise.resolve(get(url,headers,timeout,options)).then(async response => {
+                if(!response || typeof response.json !== 'function') return response;
+                const payload = await response.json();
+                return { ok: response.ok, status: response.status, headers: response.headers, json: async () => payload };
+            }));
+        }
         return downloads.get(url);
     };
     for(let index=0;index<pending.length;index+=3) {

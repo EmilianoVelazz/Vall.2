@@ -7,8 +7,9 @@ const { ipKeyGenerator } = require('express-rate-limit');
 function clientIp(req, env = process.env) {
     // Solo en el runtime de producción de Vercel: esta cabecera la genera su
     // ingress. En localhost no confiar en X-Forwarded-For enviado por clientes.
-    const forwarded = req.headers?.['x-vercel-forwarded-for'];
-    if (env.VERCEL && env.NODE_ENV === 'production' && typeof forwarded === 'string' && net.isIP(forwarded)) return forwarded;
+    const rawForwarded = req.headers?.['x-vercel-forwarded-for'];
+    const forwarded = typeof rawForwarded === 'string' ? rawForwarded.split(',')[0].trim() : '';
+    if (env.VERCEL && env.NODE_ENV === 'production' && forwarded && net.isIP(forwarded)) return forwarded;
     return req.ip;
 }
 function anonymousKey(req) { return `ip:${ipKeyGenerator(clientIp(req))}`; }

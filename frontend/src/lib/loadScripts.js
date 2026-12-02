@@ -87,15 +87,22 @@ export async function mountPageScripts(entries,{signal,fetcher=fetch}={}) {
   const removeAll=()=>removers.splice(0).forEach(remove=>remove());
   signal?.addEventListener('abort',removeAll,{once:true});
   try {
-    for(const [src,mark] of entries) {
-      signal?.throwIfAborted();
+    const validated=entries.map(([src,mark])=>{
       const url=new URL(src,window.location.href);
       if(url.origin!==window.location.origin || !url.pathname.startsWith('/assets/js/') || !url.pathname.endsWith('.js'))throw Error('La página sólo puede cargar sus scripts del sitio.');
+      return {src,mark,url};
+    });
+    const downloaded=await Promise.all(validated.map(async({src,mark,url})=>{
+      signal?.throwIfAborted();
       const deadline=AbortSignal.timeout(20000),requestSignal=signal?AbortSignal.any([signal,deadline]):deadline;
       const response=await fetcher(url.href,{signal:requestSignal,credentials:'same-origin',redirect:'error'});
       if(!response.ok || !/javascript/i.test(response.headers.get('Content-Type') || ''))throw Error('No se pudo cargar '+src);
       const source=await response.text();
       requestSignal.throwIfAborted();
+      return {mark,url,source};
+    }));
+    for(const {mark,url,source} of downloaded) {
+      signal?.throwIfAborted();
       const script=document.createElement('script');
       script.dataset.vnPageJs=mark;
       script.text=source+'\n//# sourceURL='+url.href;

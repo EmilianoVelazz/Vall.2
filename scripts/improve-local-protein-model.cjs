@@ -19,12 +19,15 @@ async function main(){
  if(process.argv.includes('--review-only')){console.log(JSON.stringify(updateLocalProteinTracking({artifact:old,force:true}).summary));return;}
  let corpus=fs.existsSync(candidateFile)?JSON.parse(fs.readFileSync(candidateFile,'utf8')):original;
  if(!process.argv.includes('--train-from-corpus')){
-  const {fetchMexicoSniimHistory,refreshToday}=require('./train-protein-ml.cjs');refreshToday();
-  console.log('[local] Ampliando SNIIM: 36 meses, hasta 24 referencias exactas por producto. No hay conexión de escritura a la base compartida.');
+  const {fetchMexicoSniimHistory,fetchDgAgriMultiYear,refreshToday}=require('./train-protein-ml.cjs');refreshToday();
+  console.log('[local] Ampliando SNIIM (36 meses) y DG AGRI Europa (cerdo, res, pollo, huevo). No hay conexión de escritura a la base compartida.');
   const mexican=await fetchMexicoSniimHistory({monthsBack:36,maxPlazasPerSpecies:24,requestText:cachedSource});
   if(!mexican.length)throw Error('No se recuperaron históricos mexicanos; se conserva el modelo anterior.');
-  corpus={...original,generatedAt:new Date().toISOString(),seriesCatalog:[...original.seriesCatalog.filter(s=>s.region!=='MX'),...mexican]};atomicWrite(candidateFile,corpus);
-  console.log('[local] '+JSON.stringify({mexicanSeries:mexican.length,observations:mexican.reduce((sum,s)=>sum+s.points.length,0),entities:new Set(mexican.map(s=>s.stateCode)).size}));
+  let european=[];
+  try{european=await fetchDgAgriMultiYear();}catch(error){console.warn('[local] DG AGRI no disponible, se conserva catálogo previo:',error.message);}
+  const keepBase=original.seriesCatalog.filter(s=>s.region!=='MX'&&(!european.length||!String(s.symbol||'').startsWith('EU-DGAGRI-')));
+  corpus={...original,generatedAt:new Date().toISOString(),seriesCatalog:[...keepBase,...european,...mexican]};atomicWrite(candidateFile,corpus);
+  console.log('[local] '+JSON.stringify({mexicanSeries:mexican.length,europeanDgAgriSeries:european.length,observations:mexican.reduce((sum,s)=>sum+s.points.length,0),entities:new Set(mexican.map(s=>s.stateCode)).size}));
   if(process.argv.includes('--ingest-only'))return;
  }
  const {buildProteinMLReport}=require('../backend/ml/protein-ml-engine'),now=Date.now();

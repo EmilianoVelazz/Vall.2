@@ -161,15 +161,31 @@ async function fetchDgAgriMultiYear({recentOnly=false}={}) {
     ];
 
     const seriesOut = [];
-    const settled = await Promise.allSettled(configs.map(async cfg => {
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    async function fetchWindowWithRetry(url) {
+        let lastError = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+                const payload = await fetchJson(url, { timeoutMs: 22000 });
+                if (Array.isArray(payload)) return payload;
+                lastError = new Error('Respuesta no tabular de DG AGRI');
+            } catch (error) {
+                lastError = error;
+            }
+            if (attempt < 3) await sleep(600 * attempt);
+        }
+        console.warn('[DG AGRI] ventana omitida tras reintentos:', lastError?.message || 'error desconocido');
+        return [];
+    }
+
+    // Consultas secuenciales con pausa breve para no disparar el límite de ritmo
+    // de api.tech.ec.europa.eu (evita perder beef/poultry/egg o ventanas 2023-2024).
+    for (const cfg of configs) {
         const byCountry = new Map();
-        const winResults = await Promise.allSettled(windows.map(win => {
+        for (const win of windows) {
             const url = `https://api.tech.ec.europa.eu/agrifood/api/${cfg.endpoint}?${new URLSearchParams({ ...cfg.params, ...win })}`;
-            return fetchJson(url, { timeoutMs: 22000 }).catch(error=>recentOnly?fetchJson(url,{timeoutMs:22000}):Promise.reject(error));
-        }));
-        for (const wr of winResults) {
-            if (wr.status !== 'fulfilled' || !Array.isArray(wr.value)) continue;
-            for (const r of wr.value) {
+            const rows = await fetchWindowWithRetry(url);
+            for (const r of rows) {
                 if (!cfg.filterRow(r)) continue;
                 const cc = r.memberStateCode;
                 const date = parseDmyToIso(r.endDate);
@@ -178,13 +194,13 @@ async function fetchDgAgriMultiYear({recentOnly=false}={}) {
                 if (!byCountry.has(cc)) byCountry.set(cc, new Map());
                 byCountry.get(cc).set(date, value);
             }
+            await sleep(200);
         }
-        const built = [];
         const baseUrl = `https://api.tech.ec.europa.eu/agrifood/api/${cfg.endpoint}?${new URLSearchParams(cfg.params)}`;
         for (const [cc, dateMap] of byCountry.entries()) {
             const points = [...dateMap.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, value]) => ({ date, value }));
             if (points.length < (recentOnly?1:15)) continue;
-            built.push({
+            seriesOut.push({
                 symbol: `${cfg.prefix}-${cc}`,
                 label: `${cfg.labelBase} · ${countryNames[cc] || cc}`,
                 species: cfg.species,
@@ -202,12 +218,6 @@ async function fetchDgAgriMultiYear({recentOnly=false}={}) {
                 points,
             });
         }
-        return built;
-    }));
-
-    for (const item of settled) {
-        if (item.status === 'fulfilled') seriesOut.push(...item.value);
-        else console.warn('[DG AGRI] aviso:', item.reason?.message);
     }
 
     // Resiliencia: si DG AGRI tuvo timeout transitorio, hidratar las series faltantes desde Dokploy PostgreSQL

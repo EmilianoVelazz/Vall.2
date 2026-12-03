@@ -589,14 +589,20 @@ const YF_FALLBACK_COMMODITIES = {
 /* Devuelve la serie mensual en el formato de AV: puntos { date, value } del más
    reciente al más antiguo, que es el orden del que dependen commodityWithPct()
    —toma data[0] como precio y data[3] como referencia de tres meses— y el
-   histórico de seis puntos de las sparklines. */
+   histórico de seis puntos de las sparklines.
+
+   Se consulta `interval=1d&range=10y` y se toma el último cierre diario válido
+   de cada mes calendario: el endpoint `interval=1mo` de Yahoo Finance omite
+   meses de futuros cuyo día 1 cae en domingo (p. ej. 2025-06, 2026-02/03/11),
+   fragmentando la historia en tramos de ~6 meses. Agregar cierres diarios por
+   mes elimina esos huecos sin interpolar ni mezclar observaciones de otro mes. */
 async function _fetchYahooCommodity(fn, specOverride = null) {
     const spec = specOverride || YF_COMMODITIES[fn];
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(spec.ticker)}`
-        + '?interval=1mo&range=2y';
+        + '?interval=1d&range=10y';
     const r = await yahooFetch(url, {
         headers: { 'User-Agent': YF_UA, Accept: 'application/json' },
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(12000),
     });
     if (!r.ok) throw new Error(`Yahoo ${r.status}`);
     const json   = await r.json();
@@ -605,31 +611,28 @@ async function _fetchYahooCommodity(fn, specOverride = null) {
     const cierres = result?.indicators?.quote?.[0]?.close || [];
     if (!marcas.length || marcas.length !== cierres.length) throw new Error('serie vacía');
 
-    /* Un punto por mes. Yahoo añade al final de la serie mensual la cotización
-       en curso con la fecha de hoy, de modo que el mes corriente aparece dos
-       veces; si se dejaran ambos, el "mes anterior" de commodityWithPct() sería
-       en realidad el mismo mes y la variación a tres meses se quedaría en dos.
-       Alpha Vantage entrega un punto por mes, y de ahí vienen los índices que
-       usa el cliente, así que la serie tiene que tener esa misma forma. */
+    /* Un punto por mes (último cierre observado estrictamente dentro de ese mes). */
     const puntos = [];
     const meses = new Set();
     for (let i = marcas.length - 1; i >= 0; i--) {
-        if (cierres[i] == null) continue; // el mes en curso puede no haber cerrado
+        if (!Number.isFinite(cierres[i]) || cierres[i] <= 0) continue;
         const fecha = new Date(marcas[i] * 1000).toISOString().slice(0, 10);
         const mes = fecha.slice(0, 7);
-        if (meses.has(mes)) continue; // ya se tomó el dato más reciente de ese mes
+        if (meses.has(mes)) continue; // ya se tomó el último cierre observado de ese mes
         meses.add(mes);
         puntos.push({ date: `${mes}-01`, value: String(+(cierres[i] * spec.factor).toFixed(4)) });
     }
     if (puntos.length < 2) throw new Error('serie insuficiente');
 
-    /* El primer punto es el mes en curso, aún sin cerrar: su cierre va con
-       retraso frente al precio de ahora, y es el precio de ahora el que se
-       enseña en pantalla. */
+    /* Si el primer punto corresponde al mes en curso (aún sin cerrar), se refleja
+       el precio en vivo sin tocar ningún mes histórico ya cerrado. */
     const vivo = result?.meta?.regularMarketPrice;
-    if (Number.isFinite(vivo)) puntos[0].value = String(+(vivo * spec.factor).toFixed(4));
+    const mesActual = new Date().toISOString().slice(0, 7);
+    if (Number.isFinite(vivo) && vivo > 0 && puntos[0].date === `${mesActual}-01`) {
+        puntos[0].value = String(+(vivo * spec.factor).toFixed(4));
+    }
 
-    return { name: `${fn} (Yahoo Finance · ${spec.ticker})`, unit: spec.unidad, interval: 'monthly', priceBasis: 'futures', currentMonthPartial: true, data: puntos };
+    return { name: `${fn} (Yahoo Finance · ${spec.ticker})`, unit: spec.unidad, interval: 'monthly', priceBasis: 'futures', currentMonthPartial: puntos[0].date === `${mesActual}-01`, data: puntos };
 }
 
 // Carga caché desde disco al arrancar

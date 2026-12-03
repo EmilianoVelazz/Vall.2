@@ -9,8 +9,8 @@ const { CACHE_DIR } = require('../backend/lib/config');
 const root = path.resolve(__dirname, '..');
 const sourceFile = path.join(CACHE_DIR, 'commodity-cache.json');
 const yahooMonthly = { SOYBEANS: 'ZS=F', LEAN_HOGS: 'HE=F', LIVE_CATTLE: 'LE=F' };
-const expected = { LEAN_HOGS: /lean_hogs/i, LIVE_CATTLE: /live_cattle/i, CORN: /corn|ma[ií]z/i, WHEAT: /wheat|trigo/i, SOYBEANS: /soybeans?|soya|soja/i,
-    COPPER: /copper|cobre/i, NATURAL_GAS: /natural gas/i, ALUMINUM: /alumin/i, CRUDE_OIL: /crude oil|wti/i };
+const expected = { LEAN_HOGS: /lean[_\s]+hogs/i, LIVE_CATTLE: /live[_\s]+cattle/i, CORN: /corn|ma[ií]z/i, WHEAT: /wheat|trigo/i, SOYBEANS: /soybeans?|soya|soja/i,
+    COPPER: /copper|cobre/i, NATURAL_GAS: /natural[_\s]+gas/i, ALUMINUM: /alumin/i, CRUDE_OIL: /crude[_\s]+oil|wti/i };
 function dataPoints(rows, now) {
     const points = new Map();
     let excluded = 0;

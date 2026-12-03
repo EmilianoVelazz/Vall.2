@@ -46,7 +46,10 @@ async function main(){
   await page.goto(origin+'/mexico');await page.getByRole('button',{name:'Ver mercado productivo'}).click();
   const livestock=page.locator('section[aria-labelledby="mxh-livestock-title"] .mxh-livestock-table');await livestock.getByText('Baja California Sur',{exact:true}).waitFor();
   assert.equal(await livestock.locator('tbody tr').count(),31);assert((await livestock.innerText()).includes('Histórico'));
-  const grains=page.getByRole('region',{name:'Precios físicos de granos de México'});await grains.waitFor();assert((await grains.innerText()).includes('mensual'));
+  const grains=page.getByRole('region',{name:'Precios físicos de granos de México'});await grains.waitFor();
+  const mxGrains=(collections.markets.find(item=>item.key==='grains')?.sourceSnapshot?.grains||[]).filter(item=>['MX','MEX','México','Mexico'].includes(item.country)&&/f[ií]sico/i.test(item.exchange||''));
+  const expectedGrainCadence=mxGrains.some(item=>item.cadence==='monthly')?'mensual':'semanal';
+  assert((await grains.innerText()).includes(expectedGrainCadence),'Physical grains table must render the explicit cadence from the report');
   const scenarios=page.locator('section[aria-labelledby="feed-scenarios-title"]');assert.equal(await scenarios.getByLabel('Tipo de cambio · MXN por USD').inputValue(),'');
   await scenarios.getByRole('button',{name:'Cargar ejemplo ilustrativo'}).click();const results=scenarios.getByRole('region',{name:'Resultados de escenarios de costos'});
   await results.waitFor();assert((await results.innerText()).includes('20.83'));assert((await results.innerText()).includes('22.56'));

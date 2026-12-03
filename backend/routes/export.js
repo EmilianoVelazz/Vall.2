@@ -374,7 +374,7 @@ function executivePayload(input) {
         evidenceNote: 'Síntesis determinista construida con los indicadores y fuentes verificables ya incluidos en este informe; no es una respuesta generada por IA.',
     };
     const traceKind=value=>['observed','interpretation','pending'].includes(value)?value:'pending';
-    const traceItem=value=>({kind:traceKind(value?.kind),evidenceIds:Array.isArray(value?.evidenceIds)?[...new Set(value.evidenceIds.filter(id=>typeof id==='string'&&/^(?:metric|section|table|news|source|daily|structural)-[\w-]+$/.test(id)))].slice(0,6):[]});
+    const traceItem=value=>({kind:traceKind(value?.kind),evidenceIds:Array.isArray(value?.evidenceIds)?[...new Set(value.evidenceIds.filter(id=>typeof id==='string'&&/^(?:metric|section|table|news|source|daily|structural|ml)-[\w-]+$/.test(id)))].slice(0,6):[]});
     const hasTraceability=briefInput?.traceability&&typeof briefInput.traceability==='object';
     const traceability=hasTraceability?{
         thesis:traceItem(briefInput?.traceability?.thesis),
@@ -453,6 +453,7 @@ function executivePayload(input) {
     return {
         key: text(input.key, 48), collection:text(input.collection,40), title: personalization.customTitle || text(input.title, 140), eyebrow: text(input.eyebrow, 160), objective: text(input.objective, 2000), summary: text(input.summary, 4000), closing: text(input.closing, 4000),
         generatedAt: text(input.generatedAt, 80),
+        ...(input.mlOutlook && typeof input.mlOutlook === 'object' ? { mlOutlook: input.mlOutlook } : {}),
         ...(require('../../shared/report-panorama.mjs').isPanorama(input) ? {panoramaVersion:require('../../shared/report-panorama.mjs').PANORAMA_VERSION,panoramaParts:require('../../shared/report-panorama.mjs').safePanoramaParts(input.panoramaParts,input.generatedAt),panoramaMissing:Array.isArray(input.panoramaMissing) ? input.panoramaMissing.slice(0,3) : []} : {}),
         ...require('../../shared/report-market-analysis.mjs').focusedEvidence(input),
         ...(fullFxHistory ? {marketHistory:fullFxHistory} : {}),

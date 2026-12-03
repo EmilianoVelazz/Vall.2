@@ -352,7 +352,7 @@ function getChatReasoningContext({ message = '', plan = {}, limit = 3 } = {}) {
     let vallProteinasCtx = '';
     const wantsInlineProteinMl = Boolean(plan?.needsVallProteinasML || plan?.needsMarranasML
         || plan?.proteinProfile?.products?.length)
-        || /\b(?:vall[-\s]?prote[ií]nas?|marranas?|paridad\s+de\s+importacion|shap|radar\s+nlp|h5n1|peste\s+porcina|gusano\s+barrenador|sube\s+o\s+baja|pronostic\w*)\b/i.test(queryText);
+        || /\b(?:vall[-\s]?prote[ií]nas?|marranas?|paridad\s+de\s+importacion|shap|radar\s+nlp|radar\s+ml|modelos?\s+ml|modelos?\s+predictivos?|dg\s*agri|h5n1|peste\s+porcina|gusano\s+barrenador|sube\s+o\s+baja|pronostic\w*)\b/i.test(queryText);
     if (wantsInlineProteinMl && plan?.skipInlineProteinMl !== true) {
         try {
             const { getProteinMLContextForQuery } = require('../ml/protein-ml-engine');
@@ -375,7 +375,7 @@ function getChatReasoningContext({ message = '', plan = {}, limit = 3 } = {}) {
         const chain = r.reasoning_chain ? clean(r.reasoning_chain, 90) : '';
         lines.push(`- Cuando: ${cond} -> Criterio: ${crit}${chain ? ` (Cadena lógica: ${chain})` : ''}`);
     }
-    if (predictiveCtx) lines.push('', predictiveCtx.slice(0, 750));
+    if (predictiveCtx) lines.push('', predictiveCtx.slice(0, 2200));
     if (vallProteinasCtx) {
         lines.push(
             '',
@@ -385,7 +385,7 @@ function getChatReasoningContext({ message = '', plan = {}, limit = 3 } = {}) {
         );
     }
     const joined = lines.join('\n');
-    const maxBudget = vallProteinasCtx ? 5200 : 1980;
+    const maxBudget = vallProteinasCtx ? 5800 : (predictiveCtx ? 3600 : 1980);
     return joined.length <= maxBudget ? joined : `${joined.slice(0, maxBudget - 3).replace(/\n[^\n]*$/, '')}...`.slice(0, maxBudget);
 }
 

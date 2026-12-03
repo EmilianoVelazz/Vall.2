@@ -445,6 +445,30 @@ function ReportCauses({ annex }) {
   </div>;
 }
 
+function ReportMlOutlook({ outlook, prefix = 'erh-document' }) {
+  const t = useReportText();
+  if (!outlook) return null;
+  const forecasts = Array.isArray(outlook.forecasts) ? outlook.forecasts : [];
+  const multivariate = Array.isArray(outlook.multivariate) ? outlook.multivariate : [];
+  const anomalies = Array.isArray(outlook.anomalies) ? outlook.anomalies : [];
+  if (!forecasts.length && !multivariate.length && !anomalies.length) return null;
+  const rows = forecasts.map(item => [
+    `${item.label} (${item.symbol})`,
+    `${item.horizonCode} · ${item.targetDate}`,
+    `${item.lastValue ?? '—'} → ${item.projectedValue ?? '—'} ${item.unit || ''}`,
+    `${item.changePct >= 0 ? '+' : ''}${item.changePct}%${item.probUpPct != null ? ` (${item.probUpPct}% alza)` : ''}`,
+    item.low != null && item.high != null ? `[${item.low}, ${item.high}]` : '—',
+    `${item.maeImprovementPct != null ? `+${item.maeImprovementPct}% MAE` : '—'}${item.directionalAccuracyPct != null ? ` · ${item.directionalAccuracyPct}% dir.` : ''}`,
+  ]);
+  return <section id={prefix + '-ml-outlook'} className="erh-document-block erh-block-ml-outlook" aria-labelledby={prefix + '-heading-ml-outlook'} tabIndex={-1}>
+    <header className="erh-block-heading"><span>ML</span><h3 id={prefix + '-heading-ml-outlook'}>{t(outlook.title || 'Señales cuantitativas ML')}</h3><small>{forecasts.length} {t(forecasts.length === 1 ? 'horizonte validado' : 'horizontes validados')}</small></header>
+    <p className="erh-coverage-note">{t(outlook.scopeNote)}</p>
+    {rows.length > 0 && <ReportTables report={{ tables: [{ title: t('Pronósticos ML vigentes (walk-forward sin fuga)'), columns: [t('Serie / plaza'), t('Horizonte y objetivo'), t('Último → proyección'), t('Cambio esp.'), t('Banda'), t('Validación histórica')], rows }] }} />}
+    {multivariate.length > 0 && <div className="erh-session-context"><section><h4>{t('Transmisión multivariable Ridge-ARX')}</h4><ul>{multivariate.map(mv => <li key={mv.id || mv.target}><strong>{mv.label}</strong> ({mv.target}): {t('impulsores')} {(mv.drivers || []).join(', ')}{mv.maeImprovementPct != null ? ` · +${mv.maeImprovementPct}% MAE` : ''}.</li>)}</ul></section></div>}
+    {anomalies.length > 0 && <div className="erh-session-context"><section><h4>{t('Anomalías estadísticas detectadas')}</h4><ul>{anomalies.map((an, idx) => <li key={idx}>{an.detail || `${an.metric} (${an.date}): ${an.returnPct}%`}</li>)}</ul></section></div>}
+  </section>;
+}
+
 export function ReportReader({ report, prefix = 'erh-document' }) {
   const t = useReportText();
   const filterIdentity = [report.collection, report.key, report.editionId, report.baseReport?.key].join(':');
@@ -509,7 +533,7 @@ export function ReportReader({ report, prefix = 'erh-document' }) {
   return <>{!isWeekly && !daily.mexicoExecutive && <ReportReadingContext report={report} />}{complete.sessionReport && !complete.annualReport && <div className="erh-reading-filters">{complete.mexicoExecutive ? complete.mexicoExecutive.states.length > 1 && <label>{t('Estado')}<select aria-label={t('Filtrar por estado')} value={filters.state || ''} onChange={event => setFilters(current => ({ ...current, state: event.target.value }))}><option value="">{t('Todos los estados')}</option>{complete.mexicoExecutive.states.map(state => <option key={state} value={state}>{t(state)}</option>)}</select></label> : <label>{t('País')}<select aria-label={t('Filtrar por país')} value={filters.country} onChange={event => setFilters(current => ({ ...current, country: event.target.value }))}><option value="">{t('Todos los países')}</option>{options.countries.map(country => <option key={country} value={country}>{report.causeText?.[country] || t(country)}</option>)}</select></label>}<label>{t('Producto o referencia')}<input type="search" aria-label={t('Filtrar producto o referencia')} value={filters.query} onChange={event => setFilters(current => ({ ...current, query: event.target.value }))} /></label>{(filters.country || filters.query || filters.state) && <><button type="button" onClick={() => setFilters({ country: '', query: '', state: '' })}>{t('Limpiar filtros')}</button><p role="status">{t(daily.mexicoExecutive ? 'Los filtros actualizan las señales visibles; el contexto nacional se identifica por separado y las descargas conservan el informe completo.' : daily.equityExecutive ? 'Los filtros seleccionan bolsas; el contexto y las descargas conservan el informe completo.' : 'Los filtros afectan la lectura; el resumen y las descargas conservan el informe completo.')}{!(daily.equityExecutive ? daily.results.some(table => table.equityMaster) : daily.results.length) && ' ' + t('No hay referencias que coincidan con los filtros.')}</p></>}</div>}<div className={`erh-reader${dashboard ? ' erh-company-reader erh-equity-reader' : ''}${isWeekly ? ' erh-weekly-reader' : ''}${daily.proteinBulletin ? ' erh-protein-reader' : ''}${daily.commodityExecutive || daily.mexicoExecutive ? ' erh-commodity-reader' : ''}`}>{blocks.map((block, index) => <section key={block.key} id={prefix + '-' + block.key} className={`erh-document-block erh-block-${block.key}`} aria-labelledby={prefix + '-heading-' + block.key} tabIndex={-1}>
     <header className="erh-block-heading"><span>{block.number || String(index + 1).padStart(2, '0')}</span><h3 id={prefix + '-heading-' + block.key}>{t(block.label)}</h3>{block.count != null && <small>{block.count} {t(block.count === 1 ? 'elemento' : 'elementos')}</small>}</header>
     {content[block.key]}
-  </section>)}</div></>;
+  </section>)}<ReportMlOutlook outlook={report.mlOutlook} prefix={prefix} /></div></>;
 }
 
 export default ReportReader;

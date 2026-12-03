@@ -467,7 +467,8 @@ async function buildPredictiveShowcase({ offlineOnly = false, persistSupabase = 
         try {
             const assessed = assessMultivariateForecast(targetPts, exogMap, { horizon: spec.horizon, now, labelMap });
             if (assessed?.observations >= 32) {
-                multivariateModels.push({ id: spec.id, target: spec.target, label: spec.label, ...assessed });
+                const interval = assets.find(asset => asset.symbol === spec.target)?.interval;
+                multivariateModels.push({ id: spec.id, target: spec.target, label: spec.label, interval, ...assessed });
             }
         } catch { /* serie insuficiente */ }
     }
@@ -587,7 +588,7 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
         if ((/\bgrains?\b|trigo|wheat/.test(folded)) && (sym.includes('zw=f') || sym.includes('wheat'))) return true;
         if ((/\bproteins?\b|cerdo|porcino|hog|prote[ií]na|mx_proteins|mercados|overview/.test(folded)) && sym.includes('he=f')) return true;
         if ((/\bproteins?\b|\bres\b|bovino|cattle|ganado|mx_proteins/.test(folded)) && sym.includes('le=f')) return true;
-        if ((/\benergy|metals?\b|petr[oó]leo|wti|crudo|energ[ií]a|gas|cobre|aluminio|flete/.test(folded)) && (sym.includes('cl=f') || sym.includes('wti') || sym.includes('natgas') || sym.includes('copper'))) return true;
+        if ((/\benergy|metals?\b|petr[oó]leo|wti|crudo|energ[ií]a|gas|cobre|aluminio|aluminum|flete/.test(folded)) && (sym.includes('cl=f') || sym.includes('wti') || sym.includes('natgas') || sym.includes('copper') || sym.includes('aluminum'))) return true;
         if ((/\bequities\b|ipc|bolsa|bmv|mx_bolsa|acci[oó]n|emisora|finanzas/.test(folded)) && (sym.includes('mxx') || sym.includes('grumab'))) return true;
         return /\bloopus\b|\b(?:todos los|inventario de) (?:modelos|pron[oó]sticos)\b/.test(folded);
     }).slice(0, stripNumbers ? 6 : 4);
@@ -628,13 +629,27 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
         `Resumen del laboratorio predictivo (corte ${String(showcase.generatedAt || '').slice(0, 10) || 'sin fecha'}): ${showcase.summary.eligibleModelsCount}/${showcase.summary.totalModelsEvaluated} horizontes tienen objetivo vigente y validación histórica aprobada. Estos resultados históricos no acreditan desempeño prospectivo.`,
     ];
     for (const asset of relevant) {
-        const eligibleList = asset.horizons.filter(h => h.eligible);
-        const top = eligibleList[0] || asset.horizons[0];
-        if (!top) continue;
-        if (top.eligible && top.forecast) {
-            lines.push(`- ${asset.label} (${asset.symbol}, ${asset.interval}, corte ${asset.cutoff}): último=${asset.lastValue} ${asset.unit} -> pronóstico h=${top.horizon}: ${top.forecast.value} ${asset.unit} (${top.forecast.changePct >= 0 ? '+' : ''}${top.forecast.changePct}%, banda fuera de muestra: [${top.forecast.lowerBound}, ${top.forecast.upperBound}] ${asset.unit}). Motor: ${top.selectedStrategy} (MAE ${top.evaluation.modelMae} vs baseline ${top.evaluation.baselineMae}, mejora +${top.evaluation.improvementPct}%, dir. ${top.evaluation.directionAccuracyPct}%). Régimen: ${asset.regime?.regimeLabel}, ${asset.regime?.trendLabel}.`);
-        } else {
+        const eligibleList = asset.horizons.filter(h => h.eligible && h.forecast);
+        if (eligibleList.length) {
+            for (const top of eligibleList.slice(0, 2)) {
+                const target = top.targetDate || top.forecast.targetDate || '';
+                lines.push(`- ${asset.label} (${asset.symbol}, ${asset.interval}, corte ${asset.cutoff}): último=${asset.lastValue} ${asset.unit} -> pronóstico h=${top.horizon}${target ? ` (${target})` : ''}: ${top.forecast.value} ${asset.unit} (${top.forecast.changePct >= 0 ? '+' : ''}${top.forecast.changePct}%, banda fuera de muestra: [${top.forecast.lowerBound}, ${top.forecast.upperBound}] ${asset.unit}). Motor: ${top.selectedStrategy} (MAE ${top.evaluation.modelMae} vs baseline ${top.evaluation.baselineMae}, mejora +${top.evaluation.improvementPct}%, dir. ${top.evaluation.directionAccuracyPct}%). Régimen: ${asset.regime?.regimeLabel}, ${asset.regime?.trendLabel}.`);
+            }
+        } else if (asset.horizons[0]) {
             lines.push(`- ${asset.label} (${asset.symbol}, ${asset.interval}, corte ${asset.cutoff}): sin objetivo vigente aprobado. No extrapolar una predicción vencida ni tratarla como precio actual.`);
+        }
+    }
+    const relevantSymbols = new Set(relevant.map(a => a.symbol));
+    const mvModels = (Array.isArray(showcase.multivariateModels) ? showcase.multivariateModels : [])
+        .filter(mv => relevantSymbols.has(mv.target) && mv.eligible)
+        .slice(0, 3);
+    if (mvModels.length) {
+        lines.push('Modelos multivariables Ridge-ARX activos:');
+        for (const mv of mvModels) {
+            const driverList = Array.isArray(mv.exogenousUsed) && mv.exogenousUsed.length ? mv.exogenousUsed : (mv.exogenousDrivers || []);
+            const rawImp = mv.evaluation?.improvementVsBaselinePct ?? mv.evaluation?.improvementPct;
+            const imp = Number.isFinite(Number(rawImp)) ? `, mejora MAE +${rawImp}%` : '';
+            lines.push(`- ${mv.label || mv.target} (${mv.target}): impulsores ${driverList.join(', ')}${imp}${mv.beatsUnivariate ? ' (supera al univariado)' : ''}.`);
         }
     }
     if (showcase.crossAssetDemo && /ma[ií]z|soya|cerdo|pollo|prote[ií]na|alimento|margen| raci[oó]n|costo/.test(folded)) {

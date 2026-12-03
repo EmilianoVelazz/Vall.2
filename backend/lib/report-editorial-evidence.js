@@ -48,10 +48,30 @@ function editorialEvidence(report={}) {
    date:last?.date||item.date,unit:item.unit,source:item.source,url:item.url,
   });
  });
- (report.structuralReferences||[]).slice(0,40).forEach((item,index)=>add(`structural-${index+1}`,item.label,`${item.label||''}: ${item.value??''}${item.unit?` ${item.unit}`:''}`,{
-  date:item.period,unit:item.unit,source:item.source,url:item.url,
- }));
- return records.slice(0,120);
+ (report.structuralReferences||[]).slice(0,40).forEach((item,index)=>{
+  add(`structural-${index+1}`,item.label,`${item.label||''}: ${item.value??''}${item.unit?` ${item.unit}`:''}`,{
+   date:item.period,unit:item.unit,source:item.source,url:item.url,
+  });
+ });
+ (report.mlOutlook?.forecasts||[]).slice(0,12).forEach((item,index)=>{
+  const band=item.low!=null&&item.high!=null?` [banda ${item.low}-${item.high}]`:'';
+  const prob=item.probUpPct!=null?` · prob. alza ${item.probUpPct}%`:'';
+  const mae=item.maeImprovementPct!=null?` · mejora MAE ${item.maeImprovementPct}%`:'';
+  add(`ml-${index+1}`,`ML ${item.label||item.symbol} (${item.horizonCode})`,`${item.label||item.symbol} (${item.symbol}, horizonte ${item.horizonCode}, objetivo ${item.targetDate}): último ${item.lastValue} -> proyección ${item.projectedValue} ${item.unit||''} (${item.changePct>=0?'+':''}${item.changePct}%)${band}${prob}${mae}`,{
+   date:item.cutoff||item.targetDate,unit:item.unit,source:item.modelVersion||'VALLNews ML',
+  });
+ });
+ (report.mlOutlook?.multivariate||[]).slice(0,4).forEach((item,index)=>{
+  add(`ml-arx-${index+1}`,`Ridge-ARX ${item.label||item.target}`,`${item.label||item.target} (${item.target}): impulsores ${(item.drivers||[]).join(', ')}${item.maeImprovementPct!=null?` · mejora MAE ${item.maeImprovementPct}%`:''}`,{
+   source:'Ridge-ARX VALLNews',
+  });
+ });
+ (report.mlOutlook?.anomalies||[]).slice(0,4).forEach((item,index)=>{
+  add(`ml-anomaly-${index+1}`,`Anomalía ${item.metric}`,item.detail||`${item.metric}: variación ${item.returnPct}% (z-MAD ${item.robustZ})`,{
+   date:item.date,source:'Detector no supervisado VALLNews',
+  });
+ });
+ return records.slice(0,135);
 }
 // The same bounded evidence is used for generation and freshness checks.
 function editorialFacts(report){return {
@@ -63,6 +83,7 @@ function editorialFacts(report){return {
  sources:list(report.sources,8,180),
  tables:(report.tables || []).slice(0,6).map(table=>({kind:table.kind==='guide'?'guide':'data',title:text(table.title,140),note:text(table.note,800),columns:(table.columns || []).slice(0,12),rows:(table.rows || []).slice(0,100)})),
  sourceLinks:(report.sourceLinks || []).slice(0,40),
+ ...(report.mlOutlook ? { mlOutlook: report.mlOutlook } : {}),
  evidence:editorialEvidence(report),
 };}
 const editorialFingerprint=facts=>createHash('sha256').update(JSON.stringify(facts)).digest('hex');

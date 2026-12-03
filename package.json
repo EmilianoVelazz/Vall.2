@@ -16,6 +16,7 @@
     "test:decision-tools": "node scripts/test-feed-cost-scenarios.mjs && node scripts/test-price-unit-conversion.mjs && node scripts/test-cost-scenario-handoff.mjs && node scripts/test-weekly-state-livestock.cjs && node scripts/test-protein-closed-loop-integrity.cjs && node scripts/test-report-changes.mjs",
     "test:decision-tools:ui": "node scripts/test-decision-tools-ui.cjs",
     "test:ml:scope": "node scripts/test-ml-context-scope.cjs",
+    "test:ml:integration": "node scripts/test-ml-reports-and-chat.cjs",
     "audit:ml:local": "node scripts/audit-ml-readiness.cjs --monthly",
     "ml:local:improve": "node --use-system-ca scripts/improve-local-protein-model.cjs",
     "ml:local:review": "node --use-system-ca scripts/improve-local-protein-model.cjs --review-only",

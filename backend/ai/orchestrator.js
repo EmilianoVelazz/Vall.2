@@ -463,6 +463,54 @@ class AIOrchestrator {
                 if (snapshot?.stats) {
                     lines.push(`Modelo ML proteínas (${snapshot.version || 'orion-protein-ml'}): ${snapshot.stats.activeModels || 0} modelos activos de ${snapshot.stats.totalSeriesEvaluated || 0} series · WF promedio ${snapshot.stats.avgWalkForwardDirectionalAccuracyPct ?? '—'}% · mejora MAE ${snapshot.stats.avgMaeImprovementPct ?? '—'}%.`);
                 }
+                const activeProteinSignals = (snapshot?.forecasts || [])
+                    .filter(item => !item?.abstained && (item.horizons || []).some(h => h.eligible))
+                    .flatMap(item => item.horizons.filter(h => h.eligible).slice(0, 1).map(h => ({
+                        label: item.label || item.symbol,
+                        symbol: item.symbol,
+                        region: item.region,
+                        unit: item.unit,
+                        code: h.code,
+                        targetDate: h.targetDate || h.targetAt,
+                        projectedValue: h.projectedValue,
+                        changePct: h.expectedChangePct,
+                        probUpPct: h.probUpPct,
+                        maeImp: Number(h.validation?.maeImprovementPct) || 0,
+                    })))
+                    .sort((a, b) => b.maeImp - a.maeImp)
+                    .slice(0, 6);
+                if (activeProteinSignals.length) {
+                    lines.push('Principales señales ML proteínas validadas (walk-forward sin fuga; no sustituyen plazas sin cobertura):');
+                    for (const sig of activeProteinSignals) {
+                        lines.push(`- ${sig.label} (${sig.symbol}, ${sig.region}, ${sig.code} -> ${sig.targetDate}): objetivo ${sig.projectedValue} ${sig.unit} (${sig.changePct >= 0 ? '+' : ''}${sig.changePct}%, prob. alza ${sig.probUpPct}%, MAE +${sig.maeImp.toFixed(1)}%).`);
+                    }
+                }
+                if (plan.asksExecutiveBrief) {
+                    try {
+                        const { loadCachedPredictiveShowcase } = require('../ml/predictive-showcase');
+                        const showcase = loadCachedPredictiveShowcase();
+                        const topMacro = (showcase?.assets || [])
+                            .flatMap(a => (a.horizons || []).filter(h => h.eligible && h.forecast).slice(0, 1).map(h => ({
+                                symbol: a.symbol, label: a.label, unit: a.unit, interval: a.interval,
+                                h: h.horizon, target: h.targetDate || h.forecast.targetDate,
+                                value: h.forecast.value, changePct: h.forecast.changePct,
+                                imp: Number(h.evaluation?.improvementPct) || 0,
+                            })))
+                            .sort((a, b) => b.imp - a.imp)
+                            .slice(0, 5);
+                        if (topMacro.length) {
+                            lines.push('Señales ML macro/commodities vigentes (Showcase walk-forward):');
+                            for (const m of topMacro) {
+                                lines.push(`- ${m.label} (${m.symbol}, h=${m.h} ${m.interval} -> ${m.target}): ${m.value} ${m.unit} (${m.changePct >= 0 ? '+' : ''}${m.changePct}%, MAE +${m.imp.toFixed(1)}%).`);
+                            }
+                        }
+                        const anomalies = (showcase?.unsupervisedDiagnostics?.anomalies || []).slice(0, 3);
+                        if (anomalies.length) {
+                            lines.push('Anomalías estadísticas activas:');
+                            for (const an of anomalies) lines.push(`- ${an.detail || an.metric}`);
+                        }
+                    } catch { /* showcase opcional */ }
+                }
                 return {
                     available: Boolean(snapshot || margins?.inputs),
                     modelVersion: snapshot?.version || snapshot?.modelVersion || 'orion-protein-ml',

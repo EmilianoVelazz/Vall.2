@@ -15,10 +15,10 @@ function proteinContextScope(query) {
     const explicit = [...text.matchAll(/\b(\d+|un|una|dos|tres|cuatro|seis)\s+(dias?|sesiones?|semanas?|mes(?:es)?)\b/g)].at(-1);
     const count = explicit ? ({ un: 1, una: 1, dos: 2, tres: 3, cuatro: 4, seis: 6 }[explicit[1]] || Number(explicit[1])) : null;
     const steps = request.horizon ?? (explicit ? count * (/^mes/.test(explicit[2]) ? 20 : /^semana/.test(explicit[2]) ? 5 : 1) : null);
-    // Priorizar el horizonte explícito (p. ej. "una semana") sobre menciones históricas ("último trimestre").
+    // Priorizar el horizonte explícito (p. ej. "una semana" o "dos semanas") sobre menciones históricas ("último trimestre").
     const horizonCode = steps != null
-        ? ({ 5: '1w', 20: '1m', 60: '3m', 120: '6m' }[steps] || 'unsupported')
-        : (/\btrimestre\b/.test(text) ? '3m' : null);
+        ? ({ 5: '1w', 10: '2w', 20: '1m', 40: '2m', 60: '3m', 120: '6m' }[steps] || 'unsupported')
+        : (/\bquincena(?:l)?\b/.test(text) ? '2w' : /\btrimestre\b/.test(text) ? '3m' : null);
 
     function matches(item) {
         const label = fold([item.label, item.market, item.basis, item.priceBasis, item.category, item.unit].join(' '));

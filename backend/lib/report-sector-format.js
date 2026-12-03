@@ -4,6 +4,7 @@ const {enrichReportObservations,indexedVisual}=require('./report-observations');
 const {normalizeEquityEvidence}=require('./report-equity-quality');
 const {reportPresentation}=require('./report-presentation');
 const {withDailyEvidence}=require('./report-daily-evidence');
+const {attachReportMlOutlook}=require('./report-ml-signals');
 function equityRegionalVisuals(report,collection) {
     if(report?.userEdition || (report?.baseReport?.key || report?.key)!=='equities' || (report?.baseReport?.collection || collection || report?.collection || 'finance')!=='finance') return report;
     const quotes=report.sourceSnapshot?.equities;
@@ -31,19 +32,19 @@ function sectorFormat(report,collection) {
     return matches.length===1 ? {collection:matches[0][0],key,...matches[0][1][key]} : null;
 }
 function enrichSectorReport(report,collection) {
-    if(require('../../shared/report-panorama.mjs').isPanorama(report) || require('../../shared/report-financial-news.mjs').isFinancialNews(report) || require('../../shared/report-market-news.mjs').isMarketNews(report))return report;
+    if(require('../../shared/report-panorama.mjs').isPanorama(report) || require('../../shared/report-financial-news.mjs').isFinancialNews(report) || require('../../shared/report-market-news.mjs').isMarketNews(report))return attachReportMlOutlook(report,collection);
     const format=sectorFormat(report,collection);
     const heading=format ? 'Información complementaria para '+format.label.toLowerCase() : null;
-    if(heading && report.sections?.some(section=>section.heading===heading)) return report;
+    if(heading && report.sections?.some(section=>section.heading===heading)) return attachReportMlOutlook(report,collection);
     report=withDailyEvidence(report);
-    if(['grains','proteins'].includes(report.baseReport?.key || report.key))return {...report,collection:report.collection || collection};
+    if(['grains','proteins'].includes(report.baseReport?.key || report.key))return attachReportMlOutlook({...report,collection:report.collection || collection},collection);
     report=reportPresentation(report);
     report=normalizeEquityEvidence(report.collection ? report : {...report,collection});
     report=enrichReportObservations(equityRegionalVisuals(report,collection));
-    if(!format) return report;
-    if(report.sections?.some(section=>section.heading===heading)) return report;
+    if(!format) return attachReportMlOutlook(report,collection);
+    if(report.sections?.some(section=>section.heading===heading)) return attachReportMlOutlook(report,collection);
     const section={heading,text:format.topics.map(topic=>topic.heading+': '+topic.question+'\nInformación a contrastar o solicitar: '+topic.inputs+'.').join('\n\n')};
     const table={kind:'guide',title:'Guía sectorial de validación',note:'Campos a contrastar con las fuentes del corte y los datos de la empresa. Esta guía no acredita que todas las variables estén disponibles ni contiene cotizaciones adicionales.',columns:['Frente','Pregunta de decisión','Información necesaria'],rows:format.topics.map(topic=>[topic.heading,topic.question,topic.inputs])};
-    return {...report,collection:format.collection,sections:[...(report.sections || []),section],tables:(report.tables || []).length<6 ? [...(report.tables || []),table] : report.tables};
+    return attachReportMlOutlook({...report,collection:format.collection,sections:[...(report.sections || []),section],tables:(report.tables || []).length<6 ? [...(report.tables || []),table] : report.tables},format.collection);
 }
 module.exports={sectorFormat,enrichSectorReport};

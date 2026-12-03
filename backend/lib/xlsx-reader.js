@@ -1,6 +1,7 @@
 'use strict';
 
 const JSZip = require('jszip');
+const path = require('node:path');
 
 const MAX_SHEET_XML_BYTES = 4 * 1024 * 1024;
 const MAX_SHARED_STRINGS_BYTES = 4 * 1024 * 1024;
@@ -41,6 +42,9 @@ function parseSharedStrings(xml) {
     const siRe = /<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g;
     let siMatch;
     while ((siMatch = siRe.exec(xml))) {
+        if (items.length >= 250000) {
+            throw Object.assign(new Error('El archivo Excel contiene demasiadas cadenas compartidas para procesarse completo.'), { status: 413 });
+        }
         const parts = [];
         const tRe = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
         let tMatch;
@@ -48,7 +52,6 @@ function parseSharedStrings(xml) {
             parts.push(decodeXmlEntities(tMatch[1]));
         }
         items.push(parts.join(''));
-        if (items.length >= 250000) break;
     }
     return items;
 }
@@ -63,7 +66,7 @@ function extractSheetRows(xml, sharedStrings) {
     const rows = [];
     const rowRe = /<row(?:\s[^>]*)?>([\s\S]*?)<\/row>/g;
     let rowMatch;
-    while ((rowMatch = rowRe.exec(xml)) && rows.length < MAX_ROWS_PER_SHEET) {
+    while ((rowMatch = rowRe.exec(xml))) {
         const rowCells = [];
         const cellRe = /<c\b([^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g;
         let cellMatch;
@@ -98,19 +101,56 @@ function extractSheetRows(xml, sharedStrings) {
             rowCells[colIndex] = value;
         }
         while (rowCells.length && rowCells[rowCells.length - 1] === '') rowCells.pop();
-        if (rowCells.some((cell) => cell !== '')) rows.push(rowCells);
+        if (rowCells.some((cell) => cell !== '')) {
+            if (rows.length >= MAX_ROWS_PER_SHEET) return { rows, truncated: true };
+            rows.push(rowCells);
+        }
     }
-    return rows;
+    return { rows, truncated: Boolean(rowMatch) };
 }
 
-function sheetDisplayNames(workbookXml) {
-    const names = [];
-    const sheetRe = /<sheet\b[^>]*name="([^"]+)"[^>]*\/?>/gi;
+function xmlAttributes(source) {
+    const attributes = Object.create(null);
+    const attrRe = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
     let match;
-    while ((match = sheetRe.exec(workbookXml || ''))) {
-        names.push(decodeXmlEntities(match[1]));
+    while ((match = attrRe.exec(source || ''))) {
+        attributes[match[1]] = decodeXmlEntities(match[2] ?? match[3] ?? '');
     }
-    return names;
+    return attributes;
+}
+
+function worksheetEntries(workbookXml, relationshipsXml) {
+    const relationships = new Map();
+    const relationshipRe = /<Relationship\b([^>]*)\/?>/gi;
+    let relationshipMatch;
+    while ((relationshipMatch = relationshipRe.exec(relationshipsXml || ''))) {
+        const attrs = xmlAttributes(relationshipMatch[1]);
+        if (!attrs.Id || !attrs.Target || attrs.TargetMode === 'External') continue;
+        const target = attrs.Target.replace(/\\/g, '/');
+        const resolved = path.posix.normalize(target.startsWith('/') ? target.slice(1) : path.posix.join('xl', target));
+        relationships.set(attrs.Id, {
+            path: resolved,
+            worksheet: /\/worksheet$/i.test(attrs.Type || ''),
+        });
+    }
+
+    const entries = [];
+    const sheetRe = /<sheet\b([^>]*)\/?>/gi;
+    let sheetMatch;
+    while ((sheetMatch = sheetRe.exec(workbookXml || ''))) {
+        const attrs = xmlAttributes(sheetMatch[1]);
+        const relation = relationships.get(attrs['r:id']);
+        if (!relation) {
+            throw Object.assign(new Error('El libro Excel contiene una hoja sin una relación válida.'), { status: 400 });
+        }
+        if (relation.worksheet) {
+            if (!relation.path.startsWith('xl/worksheets/') || relation.path.split('/').includes('..')) {
+                throw Object.assign(new Error('El libro Excel contiene una relación de hoja no válida.'), { status: 400 });
+            }
+            entries.push({ name: attrs.name || '', path: relation.path });
+        }
+    }
+    return entries;
 }
 
 async function readZipTextLimited(zip, entryName, maxBytes) {
@@ -167,34 +207,33 @@ async function xlsxToCsv(buffer) {
         throw Object.assign(new Error('No se pudo abrir el archivo Excel (.xlsx). Verifica que no esté corrupto o protegido con contraseña.'), { status: 400 });
     }
 
-    const sheetPaths = Object.keys(zip.files)
-        .filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(name))
-        .sort((a, b) => {
-            const na = Number(a.match(/(\d+)/)?.[1] || 0);
-            const nb = Number(b.match(/(\d+)/)?.[1] || 0);
-            return na - nb;
-        })
-        .slice(0, MAX_SHEETS);
-
-    if (!sheetPaths.length) {
-        throw Object.assign(new Error('El archivo Excel no contiene hojas de cálculo legibles.'), { status: 400 });
-    }
-
     const sharedXml = await readZipTextLimited(zip, 'xl/sharedStrings.xml', MAX_SHARED_STRINGS_BYTES);
     const sharedStrings = sharedXml ? parseSharedStrings(sharedXml) : [];
     const workbookXml = await readZipTextLimited(zip, 'xl/workbook.xml', 512 * 1024);
-    const workbookNames = sheetDisplayNames(workbookXml);
+    const relationshipsXml = await readZipTextLimited(zip, 'xl/_rels/workbook.xml.rels', 512 * 1024);
+    const worksheets = worksheetEntries(workbookXml, relationshipsXml);
+    if (!worksheets.length) {
+        throw Object.assign(new Error('El archivo Excel no contiene hojas de cálculo legibles.'), { status: 400 });
+    }
+    if (worksheets.length > MAX_SHEETS) {
+        throw Object.assign(new Error(`El archivo Excel tiene más de ${MAX_SHEETS} hojas. Separa el libro y vuelve a subirlo para evitar omitir datos.`), { status: 413 });
+    }
 
     const blocks = [];
     let totalRows = 0;
     let maxCols = 0;
     const usedSheets = [];
 
-    for (let i = 0; i < sheetPaths.length; i++) {
-        const xml = await readZipTextLimited(zip, sheetPaths[i], MAX_SHEET_XML_BYTES);
-        const rows = extractSheetRows(xml, sharedStrings);
+    for (let i = 0; i < worksheets.length; i++) {
+        const { name, path: sheetPath } = worksheets[i];
+        const xml = await readZipTextLimited(zip, sheetPath, MAX_SHEET_XML_BYTES);
+        const parsed = extractSheetRows(xml, sharedStrings);
+        if (parsed.truncated) {
+            throw Object.assign(new Error(`La hoja "${name || `Hoja ${i + 1}`}" supera ${MAX_ROWS_PER_SHEET} filas con datos. Separa la hoja y vuelve a subirla para evitar omitir información.`), { status: 413 });
+        }
+        const rows = parsed.rows;
         if (!rows.length) continue;
-        const label = workbookNames[i] || `Hoja ${i + 1}`;
+        const label = name || `Hoja ${i + 1}`;
         usedSheets.push(label);
         totalRows += rows.length;
         rows.forEach((r) => { if (r.length > maxCols) maxCols = r.length; });

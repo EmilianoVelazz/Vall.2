@@ -1,5 +1,25 @@
 # Datos inteligentes de VALLNews
 
+## Adjuntos temporales de ORION
+
+En Vercel, los adjuntos de ORION se guardan en la tabla privada
+`chat_attachments` para que cualquier instancia pueda recuperarlos durante los
+30 minutos de vigencia. Antes de desplegar esta versión, aplica la migración
+PostgreSQL:
+
+```powershell
+npm run db:migrate:chat-attachments -- --apply
+```
+
+También se puede ejecutar `migrations/028_chat_attachments.sql` en Supabase.
+La tabla solo permite acceso al rol privado `service_role`; el propietario se
+guarda como hash y cada solicitud de análisis vuelve a validar que los
+adjuntos pertenezcan a la cuenta autenticada. En desarrollo local se mantiene
+la caché temporal en memoria. Si un archivo venció o no se puede recuperar, la
+API rechaza la solicitud y pide volver a adjuntarlo; no continúa con un análisis
+sin esos datos. En otros despliegues con varias instancias, configura
+`VALL_CHAT_ATTACHMENT_STORE=database` y usa la misma conexión PostgreSQL/Supabase.
+
 ## Historial de informes en Vercel
 
 La migración `021_report_history_editions.sql` crea el archivo privado e

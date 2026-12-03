@@ -5,11 +5,11 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { verifyToken } = require('./auth');
 const { accountKey, boundedJson } = require('../lib/resource-limits');
-const { AttachmentCache } = require('../lib/attachment-cache');
+const { createChatAttachmentStore } = require('../services/chat-attachment-store');
 const { xlsxToCsv } = require('../lib/xlsx-reader');
 
 const router = express.Router();
-const attachments = new AttachmentCache();
+const attachments = createChatAttachmentStore();
 const MAX_BYTES = 6 * 1024 * 1024;
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const ALLOWED_TYPES = new Set([
@@ -80,20 +80,62 @@ router.post('/chat-attachments', verifyToken, uploadLimiter, boundedJson({ limit
     }
     const id = crypto.randomBytes(18).toString('hex');
     const item = { id, owner: ownerKey(req.user), name, type: storedType, size: storedBytes, base64: storedBase64 };
-    const rejected = attachments.put(item);
-    if (rejected) {
+    let result;
+    try {
+        result = await attachments.put(item);
+    } catch (error) {
+        return res.status(error?.status || 503).json({
+            success: false,
+            error: error?.message || 'No se pudo guardar temporalmente el archivo.',
+        });
+    }
+    if (result?.rejected) {
         res.set('Retry-After', '60');
-        return res.status(rejected === 'owner' ? 429 : 503).json({ success: false, error: 'Se alcanzó el límite temporal de adjuntos. Intenta más tarde.' });
+        return res.status(result.rejected === 'owner' ? 429 : 503).json({ success: false, error: 'Se alcanzó el límite temporal de adjuntos. Intenta más tarde.' });
     }
     res.status(201).json({ success: true, attachment: { id, name, type: storedType, size: storedBytes, expiresInMinutes: 30, ...extra } });
 });
 
-function getAttachments(ids, user) {
+async function getAttachments(ids, user) {
+    if (ids == null) return [];
+    if (!Array.isArray(ids)) {
+        throw Object.assign(new Error('La lista de archivos adjuntos no es válida.'), { status: 400, code: 'CHAT_ATTACHMENTS_INVALID' });
+    }
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length > 5 || uniqueIds.some(id => typeof id !== 'string' || !/^[a-f0-9]{36}$/.test(id))) {
+        throw Object.assign(new Error('La lista de archivos adjuntos no es válida o supera el máximo de cinco archivos.'), {
+            status: 400,
+            code: 'CHAT_ATTACHMENTS_INVALID',
+        });
+    }
     const owner = ownerKey(user);
-    if (!owner) return [];
-    return (Array.isArray(ids) ? ids : []).slice(0, 5).map(id => attachments.get(String(id), owner))
-        .filter(Boolean)
-        .map(({ id, name, type, size, base64 }) => ({ id, name, type, size, base64 }));
+    if (!owner && uniqueIds.length) {
+        throw Object.assign(new Error('Uno o más archivos adjuntos ya no están disponibles. Vuelve a adjuntarlos antes de enviar.'), {
+            status: 409,
+            code: 'CHAT_ATTACHMENT_UNAVAILABLE',
+        });
+    }
+    const found = await Promise.all(uniqueIds.map(id => attachments.get(id, owner)));
+    if (found.some(item => !item)) {
+        throw Object.assign(new Error('Uno o más archivos adjuntos ya no están disponibles. Vuelve a adjuntarlos antes de enviar.'), {
+            status: 409,
+            code: 'CHAT_ATTACHMENT_UNAVAILABLE',
+        });
+    }
+    return found.map(({ id, name, type, size, base64 }) => ({ id, name, type, size, base64 }));
 }
 
-module.exports = { router, getAttachments, ALLOWED_TYPES, MAX_BYTES };
+async function validateChatAttachments(req, res, next) {
+    try {
+        req.chatAttachments = await getAttachments(req.body?.attachmentIds, req.user);
+        next();
+    } catch (error) {
+        res.status(error?.status || 503).json({
+            success: false,
+            code: error?.code || 'CHAT_ATTACHMENTS_UNAVAILABLE',
+            error: error?.message || 'No se pudieron validar los archivos adjuntos.',
+        });
+    }
+}
+
+module.exports = { router, getAttachments, validateChatAttachments, ALLOWED_TYPES, MAX_BYTES };

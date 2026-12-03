@@ -7,7 +7,7 @@ const { genAI, modelForTier } = require('../lib/gemini');
 const { verifyToken } = require('./auth');
 const { orchestrator } = require('../ai/orchestrator');
 const { ragRetriever } = require('../ai/rag-retriever');
-const { getAttachments } = require('./attachments');
+const { validateChatAttachments } = require('./attachments');
 const { selectModelTier } = require('../ai/prompt-builder');
 const { orionModel } = require('../ai/orion-models');
 const { conversationFocus } = require('../ai/conversation-context');
@@ -138,9 +138,9 @@ function publicAiError(err) {
     return { status: err?.status || 500, message: 'Error al procesar la solicitud de IA.' };
 }
 
-function structuredInput(body = {}, user = null) {
+function structuredInput(body = {}, user = null, resolvedAttachments = []) {
     const message = String(body.message || body.prompt || body.query || body.text || '').trim().slice(0, 12000);
-    const attachments = getAttachments(body.attachmentIds, user);
+    const attachments = resolvedAttachments;
     const requestedMode = MODES.has(body.mode) ? body.mode : 'auto';
     const history = Array.isArray(body.history) ? body.history.slice(-24) : [];
     const focus = conversationFocus(message, history);
@@ -165,8 +165,8 @@ function structuredInput(body = {}, user = null) {
     };
 }
 
-async function hydratedInput(body, user, currentProfile = null) {
-    const input = structuredInput(body, user);
+async function hydratedInput(body, user, currentProfile = null, resolvedAttachments = []) {
+    const input = structuredInput(body, user, resolvedAttachments);
     if (currentProfile && typeof currentProfile === 'object') {
         input._profile = currentProfile;
         input.businessProfile = currentProfile.preferences?.businessProfile || null;
@@ -319,10 +319,10 @@ router.post('/ai-live-token', verifyToken, liveTokenLimiter, chatJson, aiWork(as
 // Gemini Live procesa el audio directamente, por lo que la transcripción no
 // pasa por /ai-insight-stream. Este endpoint conserva cada turno de voz en la
 // misma auditoría privada que el chat escrito.
-router.post('/orion-live-turn', verifyToken, liveTurnLimiter, chatJson, async (req, res) => {
+router.post('/orion-live-turn', verifyToken, liveTurnLimiter, chatJson, validateChatAttachments, async (req, res) => {
     const message = String(req.body?.message || '').trim().slice(0, 12000);
     if (!message) return res.status(400).json({ success: false, error: 'Mensaje de voz vacío.' });
-    const input = structuredInput({ ...req.body, message }, req.user);
+    const input = structuredInput({ ...req.body, message }, req.user, req.chatAttachments);
     const scope = domainDecision({ message, history: input.history });
     await persistOrionTurn(req.user, input, {
         text: String(req.body?.response || '').trim().slice(0, 50000),
@@ -338,14 +338,14 @@ function withRequestAbort(res, fn) {
     return Promise.resolve(fn(controller.signal)).finally(() => res.off?.('close', cancel));
 }
 
-router.post('/chat', verifyToken, aiLimiter, chatJson, aiWork(async (req, res) => {
+router.post('/chat', verifyToken, aiLimiter, chatJson, validateChatAttachments, aiWork(async (req, res) => {
     const message = (req.body?.message || '').toString().trim().slice(0, 12000);
     if (!message) return res.status(400).json({ error: 'Mensaje vacío' });
     if (!orchestrator.isConfigured()) return res.status(503).json({ error: 'IA no configurada.' });
 
     try {
         await withRequestAbort(res, async (signal) => {
-            const input = { ...await hydratedInput(req.body, req.user, req.currentProfile), message, signal };
+            const input = { ...await hydratedInput(req.body, req.user, req.currentProfile, req.chatAttachments), message, signal };
             const result = await orchestrator.generateStructured(input);
             if (signal.aborted || res.writableEnded) return;
             await persistOrionTurn(req.user, input, result);
@@ -364,8 +364,8 @@ router.post('/chat', verifyToken, aiLimiter, chatJson, aiWork(async (req, res) =
 }));
 
 // Respuesta rica no transmitida: útil para integraciones, documentos y pruebas.
-router.post('/ai-rich', verifyToken, aiLimiter, chatJson, aiWork(async (req, res) => {
-    const input = await hydratedInput(req.body, req.user, req.currentProfile);
+router.post('/ai-rich', verifyToken, aiLimiter, chatJson, validateChatAttachments, aiWork(async (req, res) => {
+    const input = await hydratedInput(req.body, req.user, req.currentProfile, req.chatAttachments);
     if (!input.message) return res.status(400).json({ success: false, error: 'Mensaje vacío.' });
     if (!orchestrator.isConfigured()) return res.status(503).json({ success: false, error: 'IA no configurada.' });
     try {
@@ -387,10 +387,10 @@ router.post('/ai-rich', verifyToken, aiLimiter, chatJson, aiWork(async (req, res
 
 // Cálculo reproducible e independiente del proveedor generativo. El cliente
 // lo consulta solo si el streaming no entrega los bloques estructurados.
-router.post('/statistical-analysis', verifyToken, statisticsLimiter, chatJson, aiWork(async (req, res) => {
+router.post('/statistical-analysis', verifyToken, statisticsLimiter, chatJson, validateChatAttachments, aiWork(async (req, res) => {
     const message = (req.body?.message || req.body?.prompt || '').toString().trim().slice(0, 12000);
     if (!message) return res.status(400).json({ success: false, error: 'Mensaje vacío.' });
-    const input = structuredInput({ ...req.body, message }, req.user);
+    const input = structuredInput({ ...req.body, message }, req.user, req.chatAttachments);
     const scope = domainDecision({ message, history: input.history });
     if (!scope.allowed) {
         const text = domainRedirectText(scope.reason);
@@ -464,8 +464,8 @@ router.post('/ai-feedback', verifyToken, aiLimiter, chatJson, async (req, res) =
 });
 
 // ── Análisis genérico bajo demanda (migrado al orquestador con RAG) ──────────
-router.post('/ai-insight', verifyToken, aiLimiter, chatJson, aiWork(async (req, res) => {
-    const input = await hydratedInput(req.body, req.user, req.currentProfile);
+router.post('/ai-insight', verifyToken, aiLimiter, chatJson, validateChatAttachments, aiWork(async (req, res) => {
+    const input = await hydratedInput(req.body, req.user, req.currentProfile, req.chatAttachments);
     // Soporte retrocompatible: el campo legacy era 'prompt', el orquestador usa 'message'
     if (!input.message && req.body?.prompt) input.message = String(req.body.prompt).trim().slice(0, 12000);
     if (!input.message) return res.status(400).json({ error: 'Prompt vacío' });
@@ -490,7 +490,7 @@ router.post('/ai-insight', verifyToken, aiLimiter, chatJson, aiWork(async (req, 
 
 // ── Igual que /ai-insight, pero transmite la respuesta por fragmentos (SSE) para
 //    que el chat pueda mostrar el texto llegando en vivo en lugar de esperar el total. ──
-router.post('/ai-insight-stream', verifyToken, aiLimiter, chatJson, aiWork(async (req, res) => {
+router.post('/ai-insight-stream', verifyToken, aiLimiter, chatJson, validateChatAttachments, aiWork(async (req, res) => {
     const prompt       = (req.body?.prompt || req.body?.message || req.body?.query || '').toString().trim().slice(0, 12000);
     const systemPrompt = (req.body?.systemPrompt || '').toString().trim().slice(0, 6000);
     const requestedMode = MODES.has(req.body?.mode) ? req.body.mode : 'auto';
@@ -499,7 +499,7 @@ router.post('/ai-insight-stream', verifyToken, aiLimiter, chatJson, aiWork(async
     // conservar el orquestador y sus presupuestos de salida y cancelación.
     const legacyAdmin = req.user?.role === 'admin' && String(req.user.email || '').toLowerCase() === 'admin@vall.com';
     const wantsStructured = !legacyAdmin || req.body?.structured === true || Boolean(req.body?.message && !req.body?.systemPrompt);
-    const richInput = await hydratedInput(req.body, req.user, req.currentProfile);
+    const richInput = await hydratedInput(req.body, req.user, req.currentProfile, req.chatAttachments);
     if (!(wantsStructured ? richInput.message : prompt)) return res.status(400).json({ error: 'Prompt vacío' });
     if (wantsStructured ? !orchestrator.isConfigured() : !genAI) return res.status(503).json({ error: 'IA no configurada.' });
 

@@ -118,9 +118,23 @@ async function main() {
             assert.equal(r.status, 201);
             const id = JSON.parse(r.body).attachment.id;
             const { getAttachments } = require('../backend/routes/attachments');
-            assert.equal(getAttachments([id], { sub: 'fixture-user' }).length, 1);
-            assert.equal(getAttachments([id], { sub: 'another-user' }).length, 0);
-            assert.equal(getAttachments([id], {}).length, 0);
+            assert.equal((await getAttachments([id], { sub: 'fixture-user' })).length, 1);
+            await assert.rejects(getAttachments([id], { sub: 'another-user' }), error => error.code === 'CHAT_ATTACHMENT_UNAVAILABLE');
+            await assert.rejects(getAttachments([id], {}), error => error.code === 'CHAT_ATTACHMENT_UNAVAILABLE');
+            await assert.rejects(getAttachments(['b'.repeat(36)], { sub: 'fixture-user' }), error => error.code === 'CHAT_ATTACHMENT_UNAVAILABLE');
+            await assert.rejects(getAttachments(Array.from({ length: 6 }, (_, index) => String(index).padStart(36, 'a')), { sub: 'fixture-user' }),
+                error => error.status === 400 && error.code === 'CHAT_ATTACHMENTS_INVALID');
+            await assert.rejects(getAttachments(['not-an-id'], { sub: 'fixture-user' }),
+                error => error.status === 400 && error.code === 'CHAT_ATTACHMENTS_INVALID');
+        });
+        await check('ORION rechaza adjuntos vencidos antes de analizar', async () => {
+            const r = await request('/api/ai-insight-stream', {
+                method: 'POST',
+                headers: auth,
+                body: JSON.stringify({ message: 'Analiza el archivo adjunto', attachmentIds: ['b'.repeat(36)] }),
+            });
+            assert.equal(r.status, 409);
+            assert.match(r.body, /vuelve a adjuntarlos/i);
         });
         await check('Adjuntos: cupos por propietario, totales y liberación por TTL', async () => {
             let now = 0;

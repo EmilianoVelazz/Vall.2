@@ -1,5 +1,5 @@
 import useIdioma from '../lib/idioma.js';
-import {reportText} from '../lib/reportLocale.jsx';
+import {useReportTextFor} from '../lib/reportLocale.jsx';
 import {useAuth} from '../context/AuthContext.jsx';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -23,7 +23,7 @@ const HOJAS = [...ESQUELETO, DARK_PILOT];
 
 export default function Informes() {
   usePageStyles(HOJAS);
-  const [language]=useIdioma(),t=reportText(language);
+  const [language]=useIdioma(),t=useReportTextFor(language);
   const dailyHours=refreshPolicy.dailyHours.map(hour=>String(hour).padStart(2,'0')+':00').join(' · '),weekday=new Intl.DateTimeFormat(t.locale,{weekday:'long',timeZone:'UTC'}).format(new Date(Date.UTC(2023,0,1+refreshPolicy.markets.weekday))),years=reportLibrary.years.toSorted((a,b)=>a-b);
   const auth=useAuth();
   const accountEmail=typeof auth?.user==='string' ? auth.user.trim().toLowerCase() : '';

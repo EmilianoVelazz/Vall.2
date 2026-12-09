@@ -12,10 +12,11 @@ export function AuthProvider({ children }) {
     const check=()=>{controller?.abort();controller=new AbortController();void session.check(controller.signal);};
     const visible=()=>{if(document.visibilityState==='visible')check();};
     check();
+    const keepAliveTimer=window.setInterval(visible,30*60*1000);
     window.addEventListener('focus',check);
     window.addEventListener('vn:session-refresh',check);
     document.addEventListener('visibilitychange',visible);
-    return () => {controller?.abort();window.removeEventListener('focus',check);window.removeEventListener('vn:session-refresh',check);document.removeEventListener('visibilitychange',visible);};
+    return () => {controller?.abort();window.clearInterval(keepAliveTimer);window.removeEventListener('focus',check);window.removeEventListener('vn:session-refresh',check);document.removeEventListener('visibilitychange',visible);};
   }, [session]);
 
   return (

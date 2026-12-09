@@ -1,5 +1,5 @@
 import useIdioma from '../lib/idioma.js';
-import {reportText} from '../lib/reportLocale.jsx';
+import {useReportTextFor} from '../lib/reportLocale.jsx';
 import {useLocalizedReport} from '../lib/useLocalizedReport.js';
 import {useEffect,useMemo,useState,useDeferredValue} from 'react';
 import {reportJsonRequest} from '../lib/reportRequest.js';
@@ -12,7 +12,7 @@ import {useReportExport} from '../lib/useReportExport.js';
 import {foldTableText} from '../lib/reportTableView.js';
 import COLLECTIONS from '../../../shared/report-collections.json';
 export default function ReportAnnexes({initialReport,onAnnual,accountEmail}) {
-  const [language]=useIdioma(),t=useMemo(()=>reportText(language),[language]);
+  const [language]=useIdioma(),t=useReportTextFor(language);
   const [pinned,setPinned]=useState(Boolean(initialReport)),[loadedOwner,setLoadedOwner]=useState(accountEmail);
   const [query,setQuery]=useState(''),deferredQuery=useDeferredValue(query);
   const [scope,setScope]=useState(initialReport?.periodType==='annual' ? String(initialReport.reportYear) : 'daily'),[area,setArea]=useState(initialReport?.collection || 'finance'),[key,setKey]=useState(initialReport?.key || 'equities'),[reports,setReports]=useState(initialReport ? [initialReport] : []),[error,setError]=useState(''),[loading,setLoading]=useState(false),[retry,setRetry]=useState(0);

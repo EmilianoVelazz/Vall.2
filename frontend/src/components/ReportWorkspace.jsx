@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import {ReportLocaleContext,reportText,useReportText} from '../lib/reportLocale.jsx';
+import {ReportLocaleContext,useReportText,useReportTextFor} from '../lib/reportLocale.jsx';
 import ReportAiEditor, { ReportAiGenerateAction } from './ReportAiEditor.jsx';
 import ReportDownloadMenu from './ReportDownloadMenu.jsx';
 import ReportMeetingTools from './ReportMeetingTools.jsx';
@@ -61,7 +61,7 @@ function ReportPdfStage({p,reading,t}){
 
 export default function ReportWorkspace(props) {
   const p = props;
-  const t=useMemo(()=>reportText(p.language),[p.language]);
+  const t=useReportTextFor(p.language);
   const reading=p.localizedReport;
   const outputBlocked=!p.accountEmail || p.localizingReport || Boolean(p.localizationError);
   const observed=new Date(reading?.generatedAt || p.active?.generatedAt);

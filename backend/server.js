@@ -72,7 +72,7 @@ app.use(cors({
     credentials: true,
     methods:      ['GET', 'POST', 'DELETE'],
     allowedHeaders: ['Content-Type', 'x-refresh-secret', 'Authorization', 'X-VALL-Account', 'X-File-Name', 'X-Request-Id'],
-    exposedHeaders: ['X-VALL-Account', 'X-VALL-Data-Status', 'X-Request-Id'],
+    exposedHeaders: ['X-VALL-Account', 'X-VALL-Data-Status', 'X-Request-Id', 'X-VALL-Session-Refreshed'],
 }));
 
 app.use(cookieParser());

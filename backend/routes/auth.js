@@ -328,8 +328,27 @@ router.post('/logout', async (req, res) => {
     res.json({ success: true });
 });
 
+const SLIDING_REFRESH_WINDOW_SECONDS = 2 * 60 * 60;
+
 router.get('/verify-token', verifyToken, (req, res) => {
-    res.json({ success: true, email: req.user.email, role: req.user.role || 'user', userId: req.user.sub || null });
+    const remainingSec = Number(req.user?.exp) - Math.floor(Date.now() / 1000);
+    const shouldRefresh = Boolean(req.cookies?.vn_token)
+        && req.user?.localRecovery !== true
+        && req.currentProfile?.active === true
+        && Number.isFinite(remainingSec)
+        && remainingSec > 0
+        && remainingSec < SLIDING_REFRESH_WINDOW_SECONDS;
+    if (shouldRefresh) {
+        issueSession(req, res, req.currentProfile);
+        res.setHeader('X-VALL-Session-Refreshed', '1');
+    }
+    res.json({
+        success: true,
+        email: req.user.email,
+        role: req.user.role || 'user',
+        userId: req.user.sub || null,
+        ...(shouldRefresh ? { refreshed: true } : {}),
+    });
 });
 
 async function sessionProfile(claims) {

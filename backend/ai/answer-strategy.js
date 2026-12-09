@@ -47,6 +47,143 @@ function forecastRequest(message, history = []) {
     return { requested, horizon, label, assumption, certaintyChallenge, supported: horizon !== null && horizon >= 1 && horizon <= 20 };
 }
 
+function buildContextualFollowUps({ intent = 'analysis', audience = 'general', plan = {} } = {}) {
+    const item = (label, prompt, icon) => ({ label, prompt, icon });
+    if (intent === 'inventory') {
+        return [
+            item('Comparar proteínas globales', 'Compara los últimos precios verificables de cerdo, pollo, huevo y res alrededor del mundo con país, unidad, fecha y fuente.', 'fa-magnifying-glass-plus'),
+            item('Pronósticos ML activos', 'Resume los pronósticos cuantitativos walk-forward vigentes en Loopus y qué activos tienen ventaja validada fuera de muestra.', 'fa-chart-line'),
+            item('Panorama de mercados hoy', 'Dame un panorama ejecutivo de los mercados globales y México hoy, con fechas de corte y fuentes.', 'fa-eye'),
+        ];
+    }
+    if (intent === 'coverage') {
+        return [
+            item('Ver precios disponibles hoy', 'Compara los últimos precios verificables de cerdo, pollo, huevo y res alrededor del mundo disponibles ahorita en los conectores y reportes verificados.', 'fa-magnifying-glass-plus'),
+            item('Precios en México hoy', 'Consulta los precios físicos verificables de cerdo, pollo, huevo y res en México por plaza, unidad y fecha.', 'fa-sliders'),
+            item('Inventario completo en vivo', 'Dime qué datos, informes, fuentes y modelos ML tienes activos ahorita mismo con sus fechas de corte.', 'fa-eye'),
+        ];
+    }
+    if (intent === 'forecast') {
+        return [
+            item('Qué cambiaría el escenario', 'Sobre el análisis anterior, conserva el activo y horizonte e identifica qué datos o eventos invalidarían el escenario base y cómo vigilarlos.', 'fa-sliders'),
+            item('Revisar el pronóstico', 'Revisa el pronóstico anterior: muestra horizonte, corte, error fuera de muestra y comparación con la referencia de último precio. Explica qué no está validado.', 'fa-chart-line'),
+            item('Riesgos y señales', 'Sobre el análisis anterior, prioriza tres riesgos y una señal verificable para cada uno. Conserva mi objetivo y perfil expresados.', 'fa-triangle-exclamation'),
+        ];
+    }
+
+    const isFx = Boolean(plan.needsFxQuote || (plan.topic === 'fx' && !plan.needsProteinPrices));
+    const isEquities = Boolean((plan.topic === 'equities' || plan.proteinIssuers?.length) && !plan.needsProteinPrices);
+    const isProtein = Boolean(plan.needsProteinPrices || (!isEquities && !isFx && plan.proteinProfile?.products?.length));
+    const isMacroRates = Boolean(plan.topic === 'bonds' || plan.topic === 'macro');
+    const isTrade = Boolean(plan.needsTradeResearch);
+
+    if (intent === 'price') {
+        if (isProtein) {
+            return [
+                item('Impacto en margen y costos', 'Explica cómo estas diferencias de precio entre plazas, canal y animal vivo afectan el costo puesto en destino y el margen comercial.', 'fa-diagram-project'),
+                item('Riesgos y brechas', 'Señala los riesgos recientes de mercado o sanitarios y las brechas o rezagos de fecha que debo vigilar en esta comparativa.', 'fa-triangle-exclamation'),
+                item('Fuentes y fechas', 'Resume las fuentes oficiales, unidades originales y fechas de corte que respaldan estas cotizaciones.', 'fa-link'),
+            ];
+        }
+        if (isFx) {
+            return [
+                item('Escenarios de tipo de cambio', 'Sobre el par cambiario consultado, construye escenarios de sensibilidad en moneda local conservando la referencia y el corte vigentes.', 'fa-sliders'),
+                item('Catalizadores Banxico y Fed', '¿Qué próximos comunicados de Banxico, Reserva Federal o inflación podrían mover este tipo de cambio y cómo vigilarlos?', 'fa-eye'),
+                item('Fuentes y corte', 'Resume la fuente oficial, hora de corte y diferencias frente a un tipo de cambio bancario ejecutable.', 'fa-link'),
+            ];
+        }
+        if (isEquities) {
+            return [
+                item('Catalizadores y riesgos', 'Prioriza tres catalizadores y riesgos materiales para la emisora o índice consultado y qué indicador concreto vigilar.', 'fa-triangle-exclamation'),
+                item('Comparar con pares', 'Compara la emisora o índice anterior frente a sus pares o referencia de mercado con unidad y fecha de corte comunes.', 'fa-diagram-project'),
+                item('Fuentes y sesión', 'Resume la fuente, frecuencia de observación y hora de corte de la cotización anterior.', 'fa-link'),
+            ];
+        }
+        if (isMacroRates) {
+            return [
+                item('Impacto en financiamiento', 'Explica cómo la tasa o curva anterior afecta el costo de capital de trabajo, inventarios y coberturas financieras.', 'fa-diagram-project'),
+                item('Agenda Banxico y Fed', 'Muestra los próximos eventos de política monetaria e inflación que pueden mover esta curva de tasas.', 'fa-eye'),
+                item('Fuentes y fechas', 'Resume las fuentes oficiales, plazos y cortes que respaldan estas tasas o rendimientos.', 'fa-link'),
+            ];
+        }
+        return [
+            item('Impacto en costos', 'Explica cómo la cotización anterior se transmite al costo de insumos, logística o ración en la cadena productiva.', 'fa-diagram-project'),
+            item('Riesgos y señales', 'Prioriza los riesgos de oferta o demanda y los próximos catalizadores verificables para este activo.', 'fa-triangle-exclamation'),
+            item('Fuentes y fechas', 'Resume la fuente, contrato o unidad y la fecha de corte que respaldan esta cotización.', 'fa-link'),
+        ];
+    }
+
+    if (intent === 'news') {
+        if (isFx) {
+            return [
+                item('Impacto cambiario', 'Para las noticias anteriores, explica el mecanismo de impacto sobre el tipo de cambio, pagos en divisas y coberturas. Separa hechos de inferencias.', 'fa-diagram-project'),
+                item('Catalizadores Banxico y Fed', 'Sobre estas noticias, qué próximo evento monetario o dato económico vigilar y qué cambiaría la lectura.', 'fa-eye'),
+                item('Fuentes y fechas', 'Muéstrame los enlaces y fechas de publicación o corte que sostienen la respuesta anterior y qué cobertura quedó pendiente.', 'fa-link'),
+            ];
+        }
+        if (isEquities) {
+            return [
+                item('Tesis de emisoras', 'Para las noticias anteriores, explica cómo podrían influir en ingresos, costos y márgenes de las emisoras implicadas.', 'fa-diagram-project'),
+                item('Riesgos y señales', 'Sobre estas noticias, qué señal operativa o próximo reporte trimestral vigilar; no inventes fechas sin fuente.', 'fa-eye'),
+                item('Fuentes y fechas', 'Muéstrame los enlaces y fechas de publicación o corte que sostienen la respuesta anterior y qué cobertura quedó pendiente.', 'fa-link'),
+            ];
+        }
+        if (isMacroRates) {
+            return [
+                item('Transmisión a tasas y costos', 'Para las noticias anteriores, explica cómo transmiten presión a tasas de interés, liquidez y costo financiero.', 'fa-diagram-project'),
+                item('Agenda macro a vigilar', 'Sobre estas noticias, qué próximos comunicados o datos de inflación definen el siguiente movimiento.', 'fa-eye'),
+                item('Fuentes y fechas', 'Muéstrame los enlaces y fechas de publicación o corte que sostienen la respuesta anterior y qué cobertura quedó pendiente.', 'fa-link'),
+            ];
+        }
+        if (isTrade) {
+            return [
+                item('Impacto arancelario y comercial', 'Sobre los anuncios comerciales anteriores, explica qué productos o flujos podrían verse afectados y bajo qué supuestos.', 'fa-diagram-project'),
+                item('Vigencia y brechas', 'Detalla qué medidas están confirmadas como vigentes frente a compromisos en revisión y qué fuente oficial falta contrastar.', 'fa-eye'),
+                item('Fuentes y fechas', 'Muéstrame los enlaces y fechas de publicación o corte que sostienen la respuesta anterior y qué cobertura quedó pendiente.', 'fa-link'),
+            ];
+        }
+        return [
+            item('Impacto en el sector', 'Para las noticias anteriores, explica su mecanismo de impacto en demanda, costos y márgenes. Separa hechos e inferencias y conserva las fechas.', 'fa-diagram-project'),
+            item('Qué vigilar', 'Sobre estas noticias, qué señal o próximo evento debería vigilar y qué cambiaría la conclusión; no inventes fechas sin fuente.', 'fa-eye'),
+            item('Fuentes y fechas', 'Muéstrame los enlaces y fechas de publicación o corte que sostienen la respuesta anterior y qué cobertura quedó pendiente.', 'fa-link'),
+        ];
+    }
+
+    if (isFx) {
+        return [
+            item('Escenarios cambiarios', 'Construye escenarios condicionales sobre el par cambiario anterior conservando horizonte, monto o exposición del hilo.', 'fa-sliders'),
+            item('Riesgos y catalizadores', 'Resume los riesgos materiales y próximos eventos de Banxico, Fed o inflación que cambiarían la lectura.', 'fa-triangle-exclamation'),
+            item('Fuentes y fechas', 'Muéstrame fuentes, fechas de corte y limitaciones de la respuesta anterior.', 'fa-link'),
+        ];
+    }
+    if (isTrade) {
+        return [
+            item('Efecto por producto', 'Desglosa en una tabla los productos, medidas y posibles implicaciones financieras del análisis anterior conservando el periodo.', 'fa-diagram-project'),
+            item('Vigencia y brechas', 'Señala qué medidas tienen fecha de entrada en vigor confirmada, cuáles son anuncios y qué falta verificar.', 'fa-triangle-exclamation'),
+            item('Fuentes y fechas', 'Muéstrame los documentos oficiales, enlaces y fechas de corte que respaldan el análisis anterior.', 'fa-link'),
+        ];
+    }
+    if (isMacroRates) {
+        return [
+            item('Impacto en tesorería y costos', 'Aterriza cómo el escenario de tasas e inflación anterior afecta financiamiento, inventarios y coberturas.', 'fa-diagram-project'),
+            item('Riesgos y agenda', 'Resume los riesgos materiales y los próximos eventos de Banxico, INEGI o Fed que conviene vigilar.', 'fa-triangle-exclamation'),
+            item('Fuentes y fechas', 'Muéstrame fuentes, fechas de corte y limitaciones de la respuesta anterior.', 'fa-link'),
+        ];
+    }
+    if (isProtein) {
+        return [
+            item('Márgenes y paridad MX', 'Profundiza cómo los precios, ración y paridad de importación del análisis anterior afectan costos y márgenes por plaza.', 'fa-diagram-project'),
+            item('Riesgos sanitarios y abasto', 'Resume los riesgos de mercado, bioseguridad y rezagos de cobertura que conviene vigilar en estas proteínas.', 'fa-triangle-exclamation'),
+            item('Fuentes y fechas', 'Muéstrame fuentes oficiales, unidades originales y fechas de corte de la respuesta anterior.', 'fa-link'),
+        ];
+    }
+    return [
+        item(audience === 'investor' || isEquities ? 'Tesis y catalizadores' : 'Profundizar', 'Profundiza en el mismo tema: evidencia decisiva, mecanismo, catalizadores y condición que cambiaría la conclusión. Conserva país, activo y periodo.', 'fa-magnifying-glass-plus'),
+        item('Riesgos', 'Resume los riesgos materiales del análisis anterior y el indicador concreto que permitiría vigilarlos.', 'fa-triangle-exclamation'),
+        item('Fuentes y fechas', 'Muéstrame fuentes, fechas de corte y limitaciones de la respuesta anterior.', 'fa-link'),
+    ];
+}
+
 function buildAnswerStrategy({ message, history = [], plan = {}, includeFormat=true } = {}) {
     const current = normalizeForIntent(message);
     const audienceText = normalizeForIntent([...activeUserContext(message, history), message].join(' '));
@@ -113,32 +250,7 @@ function buildAnswerStrategy({ message, history = [], plan = {}, includeFormat=t
         'No sabemos si el lote está terminado, sigue engordando o requiere alimento adicional. Formula ambas posibilidades con «si»; nunca afirma que todo su costo de alimento ya está devengado o que las variaciones de esta semana no afectan su margen.',
         'Explica dos o tres señales de mercado como influencias condicionales, sin recomendar retener o embarcar animales. Cierra con una sola pregunta sobre una variable, preferentemente su costo completo por kg; no pidas región y precio en la misma pregunta.',
     );
-    const item = (label, prompt, icon) => ({ label, prompt, icon });
-    const followUps = intent === 'inventory' ? [
-        item('Comparar proteínas globales', 'Compara los últimos precios verificables de cerdo, pollo, huevo y res alrededor del mundo con país, unidad, fecha y fuente.', 'fa-magnifying-glass-plus'),
-        item('Pronósticos ML activos', 'Resume los pronósticos cuantitativos walk-forward vigentes en Loopus y qué activos tienen ventaja validada fuera de muestra.', 'fa-chart-line'),
-        item('Panorama de mercados hoy', 'Dame un panorama ejecutivo de los mercados globales y México hoy, con fechas de corte y fuentes.', 'fa-eye'),
-    ] : intent === 'coverage' ? [
-        item('Ver precios disponibles hoy', 'Compara los últimos precios verificables de cerdo, pollo, huevo y res alrededor del mundo disponibles ahorita en los conectores y reportes verificados.', 'fa-magnifying-glass-plus'),
-        item('Precios en México hoy', 'Consulta los precios físicos verificables de cerdo, pollo, huevo y res en México por plaza, unidad y fecha.', 'fa-sliders'),
-        item('Inventario completo en vivo', 'Dime qué datos, informes, fuentes y modelos ML tienes activos ahorita mismo con sus fechas de corte.', 'fa-eye'),
-    ] : intent === 'price' ? [
-        item('Impacto en margen y costos', 'Explica cómo estas diferencias de precio entre plazas, canal y animal vivo afectan el costo puesto en destino y el margen comercial.', 'fa-diagram-project'),
-        item('Riesgos y brechas', 'Señala los riesgos recientes de mercado o sanitarios y las brechas o rezagos de fecha que debo vigilar en esta comparativa.', 'fa-triangle-exclamation'),
-        item('Fuentes y fechas', 'Resume las fuentes oficiales, unidades originales y fechas de corte que respaldan estas cotizaciones.', 'fa-link'),
-    ] : intent === 'forecast' ? [
-        item('Qué cambiaría el escenario', 'Sobre el análisis anterior, conserva el activo y horizonte e identifica qué datos o eventos invalidarían el escenario base y cómo vigilarlos.', 'fa-sliders'),
-        item('Revisar el pronóstico', 'Revisa el pronóstico anterior: muestra horizonte, corte, error fuera de muestra y comparación con la referencia de último precio. Explica qué no está validado.', 'fa-chart-line'),
-        item('Riesgos y señales', 'Sobre el análisis anterior, prioriza tres riesgos y una señal verificable para cada uno. Conserva mi objetivo y perfil expresados.', 'fa-triangle-exclamation'),
-    ] : intent === 'news' ? [
-        item('Impacto en el sector', 'Para las noticias anteriores, explica su mecanismo de impacto en demanda, costos y márgenes. Separa hechos e inferencias y conserva las fechas.', 'fa-diagram-project'),
-        item('Qué vigilar', 'Sobre estas noticias, qué señal o próximo evento debería vigilar y qué cambiaría la conclusión; no inventes fechas sin fuente.', 'fa-eye'),
-        item('Fuentes y fechas', 'Muéstrame los enlaces y fechas de publicación o corte que sostienen la respuesta anterior y qué cobertura quedó pendiente.', 'fa-link'),
-    ] : [
-        item(audience === 'investor' ? 'Tesis y catalizadores' : 'Profundizar', 'Profundiza en el mismo tema: evidencia decisiva, mecanismo, catalizadores y condición que cambiaría la conclusión. Conserva país, activo y periodo.', 'fa-magnifying-glass-plus'),
-        item('Riesgos', 'Resume los riesgos materiales del análisis anterior y el indicador concreto que permitiría vigilarlos.', 'fa-triangle-exclamation'),
-        item('Fuentes y fechas', 'Muéstrame fuentes, fechas de corte y limitaciones de la respuesta anterior.', 'fa-link'),
-    ];
+    const followUps = buildContextualFollowUps({ intent, audience, plan, message });
     return { intent, audience, forecast, guidance: guidance.join('\n'), followUps };
 }
 
@@ -150,4 +262,4 @@ function attachAnswerStrategy(response, input) {
     return response;
 }
 
-module.exports = { activeUserContext, forecastRequest, buildAnswerStrategy, attachAnswerStrategy };
+module.exports = { activeUserContext, forecastRequest, buildAnswerStrategy, buildContextualFollowUps, attachAnswerStrategy };

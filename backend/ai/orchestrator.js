@@ -129,9 +129,97 @@ function evidenceBudget(plan = {}) {
     if (plan.needsProteinPrices || plan.needsProteinResearch && plan.needsLiveNews) return 12_000;
     if (plan.needsTradeResearch || plan.needsRabobank) return 11_000;
     if (plan.needsMercolleida || plan.needsExecutiveReport) return 6000;
-    if (plan.needsLiveNews) return 2600;
-    if (plan.asksAnalysis || plan.asksExecutiveBrief || plan.asksDecision) return 2200;
-    return 1500;
+    if (plan.needsLiveNews) return 6500;
+    if (plan.asksAnalysis || plan.asksExecutiveBrief || plan.asksDecision) return 4500;
+    return 2800;
+}
+
+const CATALYST_TRIGGER_RE = /\b(?:calendario|catalizador(?:es)?|pr[oó]ximos?\s+eventos?|agenda|wasde|cold\s+storage|hogs\s*(?:&|and)\s*pigs|cattle\s+on\s+feed|fomc|banxico|reserva\s+federal|fed|inpc|qu[eé]\s+vigilar|riesgos?\s+de\s+la\s+semana|esta\s+semana)\b/i;
+
+function buildCatalystsContext(message, plan = {}, existingEvidenceContext = '') {
+    if (plan?.providedInputsOnly) return '';
+    if (String(existingEvidenceContext || '').includes('[CALENDARIO DE CATALIZADORES DE MERCADO')) return '';
+    if (!plan?.asksExecutiveBrief && !CATALYST_TRIGGER_RE.test(String(message || ''))) return '';
+    try {
+        const { getUpcomingMarketCatalysts, formatCatalystsForOrion } = require('../services/market-catalysts');
+        const category = plan?.proteinProfile?.products?.length && !plan?.asksExecutiveBrief
+            ? 'proteinas'
+            : ['macro', 'bonds', 'fx'].includes(plan?.topic) && !plan?.asksExecutiveBrief
+                ? 'macro'
+                : 'all';
+        return formatCatalystsForOrion(getUpcomingMarketCatalysts({ daysAhead: 45, category, limit: 6 })) || '';
+    } catch {
+        return '';
+    }
+}
+
+function assembleEnrichedContext({ prioritySections = [], evidenceContext = '', supplementalSections = [] } = {}, maxChars = 46000) {
+    const cleanPriority = (Array.isArray(prioritySections) ? prioritySections : [])
+        .map(item => String(item || '').trim())
+        .filter(Boolean);
+    const cleanEvidence = String(evidenceContext || '').trim();
+    const cleanSupplemental = (Array.isArray(supplementalSections) ? supplementalSections : [])
+        .map(item => String(item || '').trim())
+        .filter(Boolean);
+
+    const chunks = [];
+    let used = 0;
+    const appendChunk = (text) => {
+        if (!text) return;
+        const sep = chunks.length ? 2 : 0;
+        if (used + sep + text.length <= maxChars) {
+            chunks.push(text);
+            used += sep + text.length;
+            return true;
+        }
+        return false;
+    };
+
+    for (const section of cleanPriority) {
+        if (!appendChunk(section)) {
+            const avail = maxChars - used - (chunks.length ? 2 : 0);
+            if (avail > 0) {
+                chunks.push(section.slice(0, avail));
+                used += (chunks.length > 1 ? 2 : 0) + avail;
+            }
+            return chunks.join('\n\n');
+        }
+    }
+
+    const supplementalPreview = cleanSupplemental.join('\n\n');
+    const reservedSupplemental = supplementalPreview
+        ? Math.min(2400, supplementalPreview.length + (chunks.length ? 2 : 0))
+        : 0;
+
+    if (cleanEvidence) {
+        const sep = chunks.length ? 2 : 0;
+        const availEvidence = maxChars - used - sep - reservedSupplemental;
+        const marker = '\n[… evidencia adicional omitida por límite de contexto; conserva únicamente las cifras y fuentes anteriores]';
+        if (cleanEvidence.length <= availEvidence) {
+            chunks.push(cleanEvidence);
+            used += sep + cleanEvidence.length;
+        } else if (availEvidence > marker.length + 120) {
+            const clipped = cleanEvidence.slice(0, availEvidence - marker.length).trimEnd() + marker;
+            chunks.push(clipped);
+            used += sep + clipped.length;
+        }
+    }
+
+    for (const supp of cleanSupplemental) {
+        const sep = chunks.length ? 2 : 0;
+        const avail = maxChars - used - sep;
+        if (avail <= 0) break;
+        if (supp.length <= avail) {
+            chunks.push(supp);
+            used += sep + supp.length;
+        } else if (avail >= 160) {
+            chunks.push(supp.slice(0, avail).trimEnd());
+            used += sep + avail;
+            break;
+        }
+    }
+
+    return chunks.join('\n\n');
 }
 
 function tradeResponseInstructions(built, plan) {
@@ -785,20 +873,27 @@ class AIOrchestrator {
             ? buildDataInventoryContext({ plan, liveData, evidence })
             : '';
         const fewShotContext = await settleWithin(fewShotPromise, '', 1500, 'few_shot');
-        const enrichedContext = [
-            planContext(plan),
-            conversionContext(conversion),
-            forecastAnalysis?.context,
-            proteinMl?.context,
-            inventorySection,
-            evidence.context,
-            coverageContext(plan, evidence),
-            researchInstructions(plan, evidence),
-            decisionContext({ message, history, plan, evidence, forecastAnalysis }),
-            getChatReasoningContext({ message, plan }),
-            fewShotContext,
-            context,
-        ].filter(Boolean).join('\n\n');
+        const catalystsContext = buildCatalystsContext(message, plan, evidence.context);
+        const boundedUserContext = String(context || '').trim().slice(0, 8000);
+        const enrichedContext = assembleEnrichedContext({
+            prioritySections: [
+                planContext(plan),
+                conversionContext(conversion),
+                forecastAnalysis?.context,
+                proteinMl?.context,
+                inventorySection,
+                catalystsContext,
+                coverageContext(plan, evidence),
+                researchInstructions(plan, evidence),
+                decisionContext({ message, history, plan, evidence, forecastAnalysis }),
+                boundedUserContext,
+            ],
+            evidenceContext: evidence.context,
+            supplementalSections: [
+                getChatReasoningContext({ message, plan }),
+                fewShotContext,
+            ],
+        });
         return { evidence, conversion, liveData, statisticalModel, forecastAnalysis, reportEvidence, proteinMl, execution, enrichedContext };
     }
 
@@ -877,6 +972,8 @@ class AIOrchestrator {
         const buffered = process.env.ORION_STREAM_BUFFER_ALL === 'true'
             || plan.needsTradeResearch
             || plan.explicitRabobank
+            || plan.needsProteinPrices
+            || plan.needsLiveQuote
             || /garanti\w*|sin riesgo|certeza/i.test(message);
         const deliver = buffered ? null : onText;
         let { result, tier: usedTier } = await this.streamWithFallback({ ...built, attachments, tools: searchTools,
@@ -1169,4 +1266,5 @@ module.exports = {
     AIOrchestrator, orchestrator, retrievalQuestion, attachEvidence, countVisibleWords,
     canFallbackFromPro, effectiveTier, shouldUseGoogleSearch, mergeGroundingEvidence,
     groundingSourcesMarkdown, describeToolPlan, describeCompletedEvidence,
+    assembleEnrichedContext, evidenceBudget, buildCatalystsContext,
 };

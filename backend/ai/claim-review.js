@@ -22,7 +22,7 @@ function guardMarketClaims(plan={},evidence={},text=''){
    const dates=line.match(/\b\d{4}-\d{2}-\d{2}\b/g) || [],date=String(quote.updatedAt || quote.date).slice(0,10);
    const currencies=[...new Set((line.match(/\b(?:USD|MXN|EUR|GBP|CAD|BRL|JPY)\b/gi) || []).map(currency=>currency.toUpperCase()))];
    const normalizedUnit=String(quote.unit || '').toUpperCase().replace(/\bUS[C¢]\b|¢/g,'USD');
-   const unitOk=percentage?quote.unit==='%':!currencies.length || typeof quote.unit==='string' && currencies.some(currency=>normalizedUnit.includes(currency));
+   const unitOk=percentage?quote.unit==='%':!currencies.length || typeof quote.unit==='string' && currencies.every(currency=>normalizedUnit.includes(currency));
    const tolerance=Math.max(0.01,Math.abs(quote.value)*0.002);
    return named && unitOk && (!dates.length || dates.includes(date)) && (!urls.length || urls.includes(quote.url.replace(/\/$/,''))) && Math.abs(quote.value-value)<=tolerance;
   });

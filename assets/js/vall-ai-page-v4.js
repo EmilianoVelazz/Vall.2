@@ -1350,6 +1350,7 @@
         const label = document.createElement('small'); label.textContent = 'Continuar este hilo'; row.appendChild(label);
         suggestions.forEach(({ icon, label: title, prompt }) => {
             const button = document.createElement('button'); button.type = 'button'; button.className = 'vai-followup-action';
+            button.title = prompt;
             const mark = document.createElement('i'); mark.className = `fas ${icon}`; mark.setAttribute('aria-hidden', 'true');
             button.append(mark, document.createTextNode(title));
             button.addEventListener('click', () => sendMessage(prompt));
@@ -1528,6 +1529,29 @@
         }
         const sources = buildSourcesPanel(message);
         if (sources) {
+            const redundantHeading = Array.from(content.querySelectorAll('h2, h3')).find((heading) => {
+                const norm = heading.textContent.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toLowerCase();
+                return norm === 'fuentes de investigacion web';
+            });
+            if (redundantHeading) {
+                const nextSibling = redundantHeading.nextElementSibling;
+                if (nextSibling && (nextSibling.tagName === 'UL' || nextSibling.tagName === 'OL')) {
+                    nextSibling.remove();
+                }
+                redundantHeading.remove();
+                const nav = content.querySelector('.vai-answer-map');
+                if (nav) {
+                    const remainingButtons = Array.from(nav.querySelectorAll('button')).filter((btn) => {
+                        const norm = btn.textContent.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toLowerCase();
+                        if (norm === 'fuentes de investigacion web') {
+                            btn.remove();
+                            return false;
+                        }
+                        return true;
+                    });
+                    if (remainingButtons.length < 2) nav.remove();
+                }
+            }
             const followups = bubble.querySelector(':scope > .vai-followups');
             if (followups) bubble.insertBefore(sources, followups); else bubble.appendChild(sources);
         }

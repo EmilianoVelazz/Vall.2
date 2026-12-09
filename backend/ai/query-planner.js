@@ -23,7 +23,7 @@ const TOPICS = Object.freeze({
     news: /\b(?:noticias?|titulares?|qu[eé] pas[oó]|[uú]ltima hora|actualidad|evento(?:s)?)\b/i,
 });
 
-const FRESHNESS = /\b(?:hoy|ahora|actual(?:es)?|actualizad[oa]s?|en vivo|[uú]ltim[oa]s?|reciente(?:s)?|cierre|cotiza(?:ci[oó]n)?|precio(?:s)?|cu[aá]nto (?:vale|est[aá]|equivale))\b/i;
+const FRESHNESS = /\b(?:hoy|ahora|actual(?:es)?|actualizad[oa]s?|en vivo|[uú]ltim[oa]s?|reciente(?:s)?|cierre|cerr[oó]|abri[oó]|cotiza(?:ci[oó]n)?|precio(?:s)?|cu[aá]nto (?:vale|est[aá]|equivale)|en\s+cu[aá]nto\s+(?:est[aá]|anda|cerr[oó]|abri[oó]))\b/i;
 const TRADE_DEFINITION = /\b(?:qu[eé]\s+(?:es|significa)|define|definici[oó]n)\b/i;
 const COMPLEX = /\b(?:analiza|analisis|margen|costos?|logistica|vigilar|verific(?:ar|o)|necesito|cierra|compare|risks?|supply|informe|reporte|panorama|perspectiva|escenario(?:s)?|estrategia|recomendaci[oó]n|riesgo(?:s)?|compar(?:a|aci[oó]n)|proyecci[oó]n|impact(?:o|a|an|ar)|implicaci[oó]n|cobertura|qu[eé]\s+(?:esta|est[aá])\s+pasando|por\s+qu[eé]|factores?\s+principales?|regre[sc]i[oó]n|modelo\s+lineal|m[ií]nimos\s+cuadrados|an[aá]lisis\s+estad[ií]stic[oa])\b/i;
 const COMPARISON = /\b(?:compara|comparaci[oó]n|comparativ[oa]s?|versus|vs\.?|frente\s+a|diferencia(?:s)?|mejor entre|matriz)\b/i;
@@ -138,9 +138,11 @@ function planQuery({ message = '', history = [], mode = 'auto' } = {}) {
         || /\b(?:precios?|cotizaciones?)\b/.test(externalText) && proteinProfile(message).countries.length > 0
             && !/\b(?:no busques|no consultes|supuestos?|hipotetico|ejercicio)\b/.test(text)
         || /\b(?:precio(?:s)? actual(?:es)?|cotizacion(?:es)? actual(?:es)?|tipo de cambio actual|noticias? de hoy)\b/.test(externalText);
-    const providedInputsOnly = !externalRequest && /\d/.test(scenarioText)
+    const restrictedContext = /\b(?:usa|utiliza|usando|utilizando|trabaja|responde|analiza|explica)\s+(?:unicamente|solo|exclusivamente)\s+(?:con\s+)?(?:(?:estos|mis)\s+(?:datos|cifras|supuestos)|(?:los\s+)?(?:datos|cifras|documentos|supuestos)\s+(?:proporcionados|adjuntos))\b/.test(scenarioText)
+        || /\bno (?:busques|consultes) (?:fuentes|datos|informacion) extern[ao]s?\b/.test(scenarioText);
+    const providedInputsOnly = !externalRequest && (restrictedContext || /\d/.test(scenarioText)
         && /\b(?:supuestos?|hipotetico|ejercicio)\b/.test(scenarioText)
-        && /\b(?:no busques|no consultes|usa (?:unicamente|solo) (?:estos|mis|los) (?:supuestos|datos|cifras))\b/.test(scenarioText);
+        && /\b(?:no busques|no consultes|usa (?:unicamente|solo) (?:estos|mis|los) (?:supuestos|datos|cifras))\b/.test(scenarioText));
     const proteinIssuers = requestedProteinIssuers(marketQuery);
     if (!proteinIssuers.length && topics.includes('equities') && protein.products.length && (asksNews || asksAnalysis || asksExecutiveBrief)) proteinIssuers.push(...PROTEIN_ISSUERS);
     const instruments = requestedInstruments(marketQuery, { limit: 8 });
@@ -165,7 +167,8 @@ function planQuery({ message = '', history = [], mode = 'auto' } = {}) {
         && (asksAnalysis || asksExecutiveBrief || asksNews || needsTradeResearch));
     const explicitFx = /\b(?:tipo de cambio|divisas?|forex|convierte|conversion|dolar(?:es)?|usd\s*\/\s*mxn)\b|\b[a-z]{3}\s*\/\s*[a-z]{3}\b/i.test(text);
     const asksRateOrBenchmark = /\b(?:tipo de cambio|usd\s*\/\s*mxn|eur\s*\/\s*mxn|cetes|tiie|treasury|bonos?\s+del\s+tesoro|bonos?\s+soberanos?|tasa\s+de\s+referencia|rendimiento|s&p|ipc|bmv|nasdaq|dow|wti|brent|gas\s+natural|oro|cobre|maiz|soya|comportamiento\s+reciente|desempeno\s+reciente|matriz\s+comparativa|mercados?\s+globales?)\b/i.test(text);
-    const asksQuote = /\b(?:cotizacion(?:es)?|cotiza(?:n)?|precios?|cierre|cuanto (?:vale|esta|equivale)|valor actual|rendimiento actual)\b/i.test(text)
+    const asksQuote = /\b(?:cotizacion(?:es)?|cotiza(?:n)?|precios?|cierre|cerr[oó]|abri[oó]|cuanto (?:vale|esta|equivale)|en cuanto (?:esta|anda|cerro|abrio)|valor actual|rendimiento actual)\b/i.test(text)
+        || (/\bc[oó]mo\s+(?:est[aá]n?|va(?:n)?|anda(?:n)?|cerr[oó]|abri[oó])\b/i.test(text) && (explicitFx || asksRateOrBenchmark || instruments.length > 0) && !asksNews && !localPhysicalPrice)
         || asksCurrentData && !asksNews && !asksAnalysis
         || (asksCurrentData || asksComparison) && (explicitFx || asksRateOrBenchmark) && !asksNews;
     const quoteEquities = asksQuote && (!/\b(?:futuros?|cme|cbot)\b/i.test(text) || /\b(?:acciones?|accion|bursatil|ticker)\b/i.test(text));
@@ -194,6 +197,7 @@ function planQuery({ message = '', history = [], mode = 'auto' } = {}) {
         || asksExecutiveBrief
         || (topics.length >= 2 && (asksComparison || asksCurrentData || asksDecision || /\b(?:matriz|global(?:es)?|mundo|mercados?\s+globales?|esta\s+semana|riesgos?)\b/i.test(text)))
         || /\b(?:cetes|tiie|embig|riesgo\s+pais|bonos?\s+soberanos?|\bvix\b|inpc|inflacion|banxico|remesas)\b/i.test(text)
+        || ((asksAnalysis || asksExecutiveBrief || asksDecision) && /\b(?:fed|fomc|tasas?\s+de\s+inter[eé]s|pol[ií]tica\s+monetaria)\b/i.test(text))
         || /\b(?:riesgos?\s+(?:macro|sanitari|energ|de\s+la\s+semana)|vigilar\s+esta\s+semana|esta\s+semana\s+que\s+puedan)\b/i.test(text)
     );
     const needsVallProteinasML = !providedInputsOnly && (

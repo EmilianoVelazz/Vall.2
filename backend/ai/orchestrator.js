@@ -773,6 +773,35 @@ class AIOrchestrator {
         return { ...best, warnings: [`El proveedor no logró alcanzar el mínimo después de tres revisiones (${bestWords}/${REPORT_MIN_WORDS} palabras). Se entrega el borrador más completo disponible sin inventar contenido.`] };
     }
 
+    async prepareEvidenceContext({ message, history, context, plan, retrievalQuery, userKeyHash, directConversion, signal, onToolComplete = null }) {
+        const fewShotPromise = getDynamicFewShotContext({ message: retrievalQuery || message, plan }).catch(() => '');
+        const { values: [baseEvidence, conversion, liveData, statisticalModel, forecastAnalysis, reportEvidence, proteinMl], execution } = await this.collectEvidence({
+            plan, retrievalQuery, userKeyHash, directConversion, signal,
+            ...(onToolComplete ? { onToolComplete } : {}),
+        });
+        const evidence = scopeTradeEvidence(plan, mergeStatisticalEvidence(mergeEvidence(mergeEvidence(baseEvidence, liveData), reportEvidence), statisticalModel));
+        evidence.toolExecution = execution;
+        const inventorySection = (plan.needsDataInventory || plan.asksCoverageExplanation || plan.asksDataInventory || (plan.needsProteinPrices && !liveData?.proteinPrices?.available))
+            ? buildDataInventoryContext({ plan, liveData, evidence })
+            : '';
+        const fewShotContext = await settleWithin(fewShotPromise, '', 1500, 'few_shot');
+        const enrichedContext = [
+            planContext(plan),
+            conversionContext(conversion),
+            forecastAnalysis?.context,
+            proteinMl?.context,
+            inventorySection,
+            evidence.context,
+            coverageContext(plan, evidence),
+            researchInstructions(plan, evidence),
+            decisionContext({ message, history, plan, evidence, forecastAnalysis }),
+            getChatReasoningContext({ message, plan }),
+            fewShotContext,
+            context,
+        ].filter(Boolean).join('\n\n');
+        return { evidence, conversion, liveData, statisticalModel, forecastAnalysis, reportEvidence, proteinMl, execution, enrichedContext };
+    }
+
     async streamInternal({ message, history, context, mode = 'auto', tier = 'auto', modelProfile = null, onText, onStatus, attachments = [], userKeyHash = null, signal = null }) {
         const started = Date.now();
         const scope = domainDecision({ message, history, attachments });
@@ -813,9 +842,8 @@ class AIOrchestrator {
         // turno y el primer fragmento esperaba varias llamadas de red ajenas a
         // una pregunta sencilla. El límite permite iniciar la respuesta con la
         // evidencia disponible sin inventar datos ni bloquear la conversación.
-        const fewShotPromise = getDynamicFewShotContext({ message: retrievalQuery || message, plan }).catch(() => '');
-        const { values: [baseEvidence, conversion, liveData, statisticalModel, forecastAnalysis, reportEvidence, proteinMl], execution } = await this.collectEvidence({
-            plan, retrievalQuery, userKeyHash, directConversion, signal,
+        let { evidence, liveData, statisticalModel, forecastAnalysis, execution, enrichedContext } = await this.prepareEvidenceContext({
+            message, history, context, plan, retrievalQuery, userKeyHash, directConversion, signal,
             onToolComplete(slot) {
                 if (!toolProgress.tools.length) return;
                 toolLabelsForSlot(slot, plan).forEach((label) => completedLabels.add(label));
@@ -829,13 +857,6 @@ class AIOrchestrator {
                 }
             },
         });
-        let evidence = scopeTradeEvidence(plan, mergeStatisticalEvidence(mergeEvidence(mergeEvidence(baseEvidence, liveData), reportEvidence), statisticalModel));
-        evidence.toolExecution = execution;
-        const inventorySection = (plan.needsDataInventory || plan.asksCoverageExplanation || plan.asksDataInventory || (plan.needsProteinPrices && !liveData?.proteinPrices?.available))
-            ? buildDataInventoryContext({ plan, liveData, evidence })
-            : '';
-        const fewShotContext = await settleWithin(fewShotPromise, '', 1500, 'few_shot');
-        const enrichedContext = [planContext(plan), conversionContext(conversion), forecastAnalysis?.context, proteinMl?.context, inventorySection, evidence.context, coverageContext(plan, evidence), researchInstructions(plan, evidence), decisionContext({message,history,plan,evidence,forecastAnalysis}), getChatReasoningContext({ message, plan }), fewShotContext, context].filter(Boolean).join('\n\n');
         const searchTools = googleSearchTools(shouldUseGoogleSearch(plan));
         const built = tradeResponseInstructions(buildPrompt({ message, history, context: enrichedContext, mode, responseFormat: 'markdown', attachments, webGrounding: Boolean(searchTools), plan }), plan);
         built.modelProfile = modelProfile;
@@ -965,15 +986,9 @@ class AIOrchestrator {
             return { response, text, tier: 'flash', mode: 'quick', model: 'vall-fx-reference', evidenceCount: 1, citations: [], retrievalStrategy: 'live_fx_reference' };
         }
         const retrievalQuery = retrievalQuestion(message, history, scope.reason);
-        const fewShotPromise = getDynamicFewShotContext({ message: retrievalQuery || message, plan }).catch(() => '');
-        const { values: [baseEvidence, conversion, liveData, statisticalModel, forecastAnalysis, reportEvidence, proteinMl], execution } = await this.collectEvidence({ plan, retrievalQuery, userKeyHash, directConversion, signal });
-        let evidence = scopeTradeEvidence(plan, mergeStatisticalEvidence(mergeEvidence(mergeEvidence(baseEvidence, liveData), reportEvidence), statisticalModel));
-        evidence.toolExecution = execution;
-        const inventorySection = (plan.needsDataInventory || plan.asksCoverageExplanation || plan.asksDataInventory || (plan.needsProteinPrices && !liveData?.proteinPrices?.available))
-            ? buildDataInventoryContext({ plan, liveData, evidence })
-            : '';
-        const fewShotContext = await settleWithin(fewShotPromise, '', 1500, 'few_shot');
-        const enrichedContext = [planContext(plan), conversionContext(conversion), forecastAnalysis?.context, proteinMl?.context, inventorySection, evidence.context, coverageContext(plan, evidence), researchInstructions(plan, evidence), decisionContext({message,history,plan,evidence,forecastAnalysis}), getChatReasoningContext({ message, plan }), fewShotContext, context].filter(Boolean).join('\n\n');
+        let { evidence, liveData, statisticalModel, forecastAnalysis, enrichedContext } = await this.prepareEvidenceContext({
+            message, history, context, plan, retrievalQuery, userKeyHash, directConversion, signal,
+        });
         const searchTools = googleSearchTools(shouldUseGoogleSearch(plan));
         // Grounding con Search y `responseMimeType: application/json` tarda
         // innecesariamente con algunos proveedores. Para investigaciones se

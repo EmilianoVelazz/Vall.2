@@ -2567,6 +2567,16 @@
     async function uploadFiles(files, signal = null) {
         const uploaded = [];
         for (const item of files) {
+            if (typeof window.VNOrionUploadAttachment === 'function') {
+                const attachment = await window.VNOrionUploadAttachment({
+                    file: item.file,
+                    type: item.type,
+                    signal,
+                    fetchImpl: fetch,
+                });
+                uploaded.push(attachment);
+                continue;
+            }
             let dataUrl = await fileToDataUrl(item.file);
             if (dataUrl.startsWith('data:')) {
                 dataUrl = dataUrl.replace(/^data:[^;,]*;base64,/i, `data:${item.type};base64,`);

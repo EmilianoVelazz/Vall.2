@@ -9,6 +9,7 @@ import {useAuth} from '../context/AuthContext.jsx';
 import {createOrionSession} from '../lib/orionSession.js';
 import {consumeOrionReportHandoff} from '../lib/orionHandoff.js';
 import {streamOrionAnswer} from '../lib/orionStreamClient.js';
+import {uploadOrionAttachment} from '../lib/orionAttachmentsClient.js';
 
 /*
  * VALL AI en React (antes pages/vall-ai.html).
@@ -199,11 +200,13 @@ function OrionWorkspace({user}) {
     window.VNInspectPdf = inspectPdf;
     window.VNConsumeOrionHandoff = consumeHandoff;
     window.VNOrionStream = streamOrionAnswer;
+    window.VNOrionUploadAttachment = uploadOrionAttachment;
     return () => {
       if (window.VNGeminiLive === bridge) delete window.VNGeminiLive;
       if (window.VNInspectPdf === inspectPdf) delete window.VNInspectPdf;
       if (window.VNConsumeOrionHandoff === consumeHandoff) delete window.VNConsumeOrionHandoff;
       if (window.VNOrionStream === streamOrionAnswer) delete window.VNOrionStream;
+      if (window.VNOrionUploadAttachment === uploadOrionAttachment) delete window.VNOrionUploadAttachment;
     };
   }, [user]);
 

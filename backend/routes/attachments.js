@@ -27,7 +27,7 @@ const uploadLimiter = rateLimit({
     legacyHeaders: false,
     message: { success: false, error: 'Demasiados archivos. Intenta nuevamente en unos minutos.' },
 });
-// calajo si esta medio raor todos esos datos la verdad es quue si se siente la diferencia
+
 function ownerKey(user) {
     return String(user?.sub || user?.id || user?.email || '');
 }
@@ -36,29 +36,82 @@ function safeName(value) {
     return String(value || 'archivo').replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_').trim().slice(0, 120) || 'archivo';
 }
 
-router.post('/chat-attachments', verifyToken, uploadLimiter, boundedJson({ limit: '9mb' }), async (req, res) => {
-    const name = safeName(req.body?.name);
-    const type = String(req.body?.type || '').toLowerCase().split(';')[0];
-    const dataUrl = String(req.body?.dataUrl || '');
-    const match = dataUrl.match(/^data:([^;,]+);base64,([A-Za-z0-9+/=\r\n]+)$/);
-    if (!ALLOWED_TYPES.has(type) || !match || match[1].toLowerCase() !== type) {
-        return res.status(400).json({ success: false, error: 'Tipo de archivo no permitido.' });
+const jsonAttachmentBody = boundedJson({ limit: '9mb' });
+const rawAttachmentBody = express.raw({ type: () => true, limit: MAX_BYTES });
+
+function parseAttachmentBody(req, res, next) {
+    const contentType = String(req.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
+    if (contentType === 'application/json') {
+        return jsonAttachmentBody(req, res, next);
     }
-    const base64 = match[2].replace(/\s/g, '');
-    if (base64.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
-        return res.status(400).json({ success: false, error: 'Contenido de archivo inválido.' });
+    if (ALLOWED_TYPES.has(contentType)) {
+        return rawAttachmentBody(req, res, (err) => {
+            if (err) {
+                if (err.type === 'entity.too.large' || err.status === 413) {
+                    return res.status(413).json({ success: false, error: 'El archivo debe pesar menos de 6 MB.' });
+                }
+                return res.status(err.status || 400).json({ success: false, error: 'Contenido de archivo inválido.' });
+            }
+            req._binaryAttachment = { type: contentType };
+            return next();
+        });
     }
-    const bytes = Buffer.byteLength(base64, 'base64');
-    if (!bytes || bytes > MAX_BYTES) {
-        return res.status(413).json({ success: false, error: 'El archivo debe pesar menos de 6 MB.' });
+    return res.status(400).json({ success: false, error: 'Tipo de archivo no permitido.' });
+}
+
+function decodeAttachmentHeaderName(rawHeader) {
+    if (!rawHeader) return 'archivo';
+    try {
+        return safeName(decodeURIComponent(String(rawHeader)));
+    } catch {
+        return safeName(rawHeader);
     }
+}
+
+router.post('/chat-attachments', verifyToken, uploadLimiter, parseAttachmentBody, async (req, res) => {
+    let name;
+    let type;
+    let base64;
+    let bytes;
+    let rawBuffer = null;
+
+    if (req._binaryAttachment) {
+        type = req._binaryAttachment.type;
+        name = decodeAttachmentHeaderName(req.get('x-file-name'));
+        if (!Buffer.isBuffer(req.body) || !req.body.length) {
+            return res.status(400).json({ success: false, error: 'Contenido de archivo inválido.' });
+        }
+        bytes = req.body.length;
+        if (bytes > MAX_BYTES) {
+            return res.status(413).json({ success: false, error: 'El archivo debe pesar menos de 6 MB.' });
+        }
+        rawBuffer = req.body;
+        base64 = rawBuffer.toString('base64');
+    } else {
+        name = safeName(req.body?.name);
+        type = String(req.body?.type || '').toLowerCase().split(';')[0];
+        const dataUrl = String(req.body?.dataUrl || '');
+        const match = dataUrl.match(/^data:([^;,]+);base64,([A-Za-z0-9+/=\r\n]+)$/);
+        if (!ALLOWED_TYPES.has(type) || !match || match[1].toLowerCase() !== type) {
+            return res.status(400).json({ success: false, error: 'Tipo de archivo no permitido.' });
+        }
+        base64 = match[2].replace(/\s/g, '');
+        if (base64.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
+            return res.status(400).json({ success: false, error: 'Contenido de archivo inválido.' });
+        }
+        bytes = Buffer.byteLength(base64, 'base64');
+        if (!bytes || bytes > MAX_BYTES) {
+            return res.status(413).json({ success: false, error: 'El archivo debe pesar menos de 6 MB.' });
+        }
+    }
+
     let storedType = type;
     let storedBase64 = base64;
     let storedBytes = bytes;
     let extra = {};
     if (type === XLSX_MIME) {
         try {
-            const converted = await xlsxToCsv(Buffer.from(base64, 'base64'));
+            const converted = await xlsxToCsv(rawBuffer || Buffer.from(base64, 'base64'));
             storedType = 'text/csv';
             storedBase64 = Buffer.from(converted.csv, 'utf8').toString('base64');
             storedBytes = Buffer.byteLength(storedBase64, 'base64');

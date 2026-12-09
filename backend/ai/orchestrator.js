@@ -417,20 +417,34 @@ class AIOrchestrator {
         const budget = evidenceBudget(plan);
         const handlers = {};
         let marketWork;
+        const marketResearchEnabled = Boolean(plan.needsIssuerResearch || plan.needsProteinPrices || plan.needsRabobank || plan.needsTradeResearch || plan.needsMercolleida || plan.needsLiveQuote || plan.needsLiveNews);
         if (!plan.providedInputsOnly && !plan.needsTradeResearch && !plan.explicitRabobank) {
-            handlers.knowledge_search = () => this.retriever.retrieve(retrievalQuery, userKeyHash);
+            handlers.knowledge_search = ({ signal: toolSignal } = {}) => {
+                if (toolSignal?.aborted || signal?.aborted) return null;
+                if (plan.needsLiveNews && marketResearchEnabled) {
+                    return this.retriever.retrieve(retrievalQuery, userKeyHash, { includeLiveNews: false });
+                }
+                return this.retriever.retrieve(retrievalQuery, userKeyHash);
+            };
         }
-        if (plan.needsIssuerResearch || plan.needsProteinPrices || plan.needsRabobank || plan.needsTradeResearch || plan.needsMercolleida || plan.needsLiveQuote || plan.needsLiveNews) {
-            handlers.market_research = ({ signal: toolSignal }) => {
-                const effectiveSignal = signal && toolSignal
-                    ? AbortSignal.any([signal, toolSignal])
-                    : (signal || toolSignal);
-                return marketWork ||= Promise.resolve(this.liveDataGrounder(plan, retrievalQuery, { signal: effectiveSignal })).then(async data=>{
+        if (marketResearchEnabled) {
+            handlers.market_research = ({ signal: toolSignal } = {}) => {
+                const sharedWork = (marketWork ||= Promise.resolve(this.liveDataGrounder(plan, retrievalQuery, { signal })).then(async data => {
                     if (data?.proteinPriceRecords?.length && this.priceArchive) {
-                        try { data.proteinHistory={status:'saved',series:await this.priceArchive.observe(data.proteinPriceRecords)}; }
-                        catch { data.proteinHistory={status:'unavailable'}; }
+                        try { data.proteinHistory = { status: 'saved', series: await this.priceArchive.observe(data.proteinPriceRecords) }; }
+                        catch { data.proteinHistory = { status: 'unavailable' }; }
                     }
                     return data;
+                }));
+                if (!toolSignal) return sharedWork;
+                if (toolSignal.aborted) return Promise.reject(Object.assign(new Error('Consulta cancelada.'), { code: 'MCP_CANCELLED' }));
+                return new Promise((resolve, reject) => {
+                    const onAbort = () => reject(Object.assign(new Error('Consulta cancelada.'), { code: 'MCP_CANCELLED' }));
+                    toolSignal.addEventListener('abort', onAbort, { once: true });
+                    sharedWork.then(
+                        value => { toolSignal.removeEventListener('abort', onAbort); resolve(value); },
+                        err => { toolSignal.removeEventListener('abort', onAbort); reject(err); },
+                    );
                 });
             };
         }
@@ -452,12 +466,15 @@ class AIOrchestrator {
                 if (margins?.inputs) {
                     const inp = margins.inputs;
                     lines.push(`[MÁRGENES PECUARIOS, RACIÓN Y PARIDAD DE IMPORTACIÓN · VALLNEWS]`);
-                    lines.push(`Insumos de referencia vigentes: USD/MXN ${inp.usdMxn ?? '—'} · Maíz $${inp.cornUsdTon ?? '—'} USD/t · Pasta de soya $${inp.soyUsdTon ?? '—'} USD/t.`);
+                    lines.push(`Insumos de referencia vigentes: USD/MXN ${inp.usdMxn ?? '—'} · Maíz $${inp.cornUsdTon ?? '—'} USD/t · Soya grano (CBOT ZS=F) $${inp.soyUsdTon ?? '—'} USD/t.`);
                     for (const sp of Object.values(margins.bySpecies || {})) {
                         const arb = sp.arbitrage
                             ? ` | Paridad ${sp.arbitrage.originCountry} puesta $${sp.arbitrage.landedMxnKg} MXN/kg (${sp.arbitrage.spreadPct > 0 ? '+' : ''}${sp.arbitrage.spreadPct}%, ${sp.arbitrage.signal})`
                             : '';
-                        lines.push(`- ${sp.label}: SNIIM MX $${sp.mexicoPriceMxnKg ?? '—'} MXN/kg${sp.feedCostMxnKg != null ? ` · costo ración est. $${sp.feedCostMxnKg} MXN/kg` : ''}${arb}${sp.playbook?.label ? ` · Postura: ${sp.playbook.label}` : ''}.`);
+                        const feedMeta = sp.feedCostPerKgMeatMxn != null
+                            ? ` · costo ración est. $${sp.feedCostPerKgMeatMxn} MXN/kg carne${sp.balancedFeedMxnKg != null ? ` (alimento $${sp.balancedFeedMxnKg} MXN/kg)` : ''}`
+                            : '';
+                        lines.push(`- ${sp.label}: SNIIM MX $${sp.mexicoPriceMxnKg ?? '—'} MXN/kg${feedMeta}${arb}${sp.playbook?.label ? ` · Postura: ${sp.playbook.label}` : ''}.`);
                     }
                 }
                 if (snapshot?.stats) {
@@ -817,7 +834,7 @@ class AIOrchestrator {
         const inventorySection = (plan.needsDataInventory || plan.asksCoverageExplanation || plan.asksDataInventory || (plan.needsProteinPrices && !liveData?.proteinPrices?.available))
             ? buildDataInventoryContext({ plan, liveData, evidence })
             : '';
-        const fewShotContext = await fewShotPromise;
+        const fewShotContext = await settleWithin(fewShotPromise, '', 1500, 'few_shot');
         const enrichedContext = [planContext(plan), conversionContext(conversion), forecastAnalysis?.context, proteinMl?.context, inventorySection, evidence.context, coverageContext(plan, evidence), researchInstructions(plan, evidence), decisionContext({message,history,plan,evidence,forecastAnalysis}), getChatReasoningContext({ message, plan }), fewShotContext, context].filter(Boolean).join('\n\n');
         const searchTools = googleSearchTools(shouldUseGoogleSearch(plan));
         const built = tradeResponseInstructions(buildPrompt({ message, history, context: enrichedContext, mode, responseFormat: 'markdown', attachments, webGrounding: Boolean(searchTools), plan }), plan);
@@ -833,7 +850,13 @@ class AIOrchestrator {
         // una sola palabra y prácticamente duplicaba la latencia en modo Pro.
         // Los anuncios comerciales se comprueban antes de mostrar texto. Un
         // aviso al final no retira una afirmación falsa ya transmitida.
-        const buffered = plan.needsTradeResearch || plan.asksNews || plan.asksForecast || plan.needsProteinPrices || plan.needsLiveQuote || plan.asksDecision || plan.explicitRabobank || plan.topics?.some(topic=>['fx','bonds','equities'].includes(topic)) || /garanti\w*|sin riesgo|certeza/i.test(message);
+        // Los anuncios comerciales/regulatorios y afirmaciones de certeza se
+        // comprueban antes de mostrar texto; el resto transmite en streaming real
+        // y reconcilia la versión autoritativa en el evento final `done`.
+        const buffered = process.env.ORION_STREAM_BUFFER_ALL === 'true'
+            || plan.needsTradeResearch
+            || plan.explicitRabobank
+            || /garanti\w*|sin riesgo|certeza/i.test(message);
         const deliver = buffered ? null : onText;
         let { result, tier: usedTier } = await this.streamWithFallback({ ...built, attachments, tools: searchTools,
             maxOutputTokens: plan.asksAnalysis || plan.asksNews || plan.needsTradeResearch ? 8192 : 4096 }, resolvedTier, deliver);
@@ -856,9 +879,11 @@ class AIOrchestrator {
         if (quality.replacement || quality.disclosure) {
             const previousText = result.text;
             result = { ...result, text: appendDisclosure(result.text, quality) };
-            // El chat ya recibió el cuerpo por streaming. Se entrega el control
-            // de calidad como último fragmento, sin reescribir lo mostrado.
-            if (!buffered) onText?.(result.text.slice(previousText.length), result.text);
+            // Sólo transmitir el sufijo incremental si se añadió aviso al final sin reescribir el cuerpo.
+            // Cuando la guardia reemplaza el texto completo, el evento final `done` entrega la versión autoritativa.
+            if (!buffered && !quality.replacement && result.text.startsWith(previousText)) {
+                onText?.(result.text.slice(previousText.length), result.text);
+            }
         }
         const reportQuality = tradeCheck.blocked || tradeCheck.needsRevision || evidence.researchAudit?.fallbackUsed
             ? { result, tier: usedTier, warnings: [evidence.researchAudit?.fallbackUsed ? 'Se conserva la evidencia disponible sin ampliaciones no verificadas.' : tradeCheck.needsRevision ? 'Se sustituyó una negación incompatible con documentos oficiales recuperados.' : 'No se obtuvo evidencia web para verificar los acuerdos comerciales.'] }
@@ -896,15 +921,18 @@ class AIOrchestrator {
         // no debe convertir una respuesta terminada en un error visible.
         let queryId = null;
         try {
-            queryId = await this.retriever.recordQuery({
+            queryId = await settleWithin(this.retriever.recordQuery({
                 userKeyHash, message, intent: built.taskType, domainAllowed: true,
                 retrievalQuery, retrievalStrategy: evidence.retrievalStrategy,
                 retrievedChunks: evidence.retrievedChunks, evidenceCount: evidence.evidenceCount,
                 retrievalLatencyMs: evidence.retrievalLatencyMs,
                 sourceCodes: evidence.sourceCodes, model: result.model, responseText: text,
                 latencyMs: Date.now() - started,
-            });
-            await this.retriever.recordEvidence(queryId, evidence.evidenceRecords, text);
+            }), null, 1500, 'record_query');
+            if (queryId) {
+                void Promise.resolve(this.retriever.recordEvidence(queryId, evidence.evidenceRecords, text))
+                    .catch((error) => console.warn('[Orchestrator] No se pudo guardar evidencia del chat:', error.message));
+            }
         } catch (error) {
             console.warn('[Orchestrator] No se pudo guardar la auditoría del chat:', error.message);
         }
@@ -944,7 +972,7 @@ class AIOrchestrator {
         const inventorySection = (plan.needsDataInventory || plan.asksCoverageExplanation || plan.asksDataInventory || (plan.needsProteinPrices && !liveData?.proteinPrices?.available))
             ? buildDataInventoryContext({ plan, liveData, evidence })
             : '';
-        const fewShotContext = await fewShotPromise;
+        const fewShotContext = await settleWithin(fewShotPromise, '', 1500, 'few_shot');
         const enrichedContext = [planContext(plan), conversionContext(conversion), forecastAnalysis?.context, proteinMl?.context, inventorySection, evidence.context, coverageContext(plan, evidence), researchInstructions(plan, evidence), decisionContext({message,history,plan,evidence,forecastAnalysis}), getChatReasoningContext({ message, plan }), fewShotContext, context].filter(Boolean).join('\n\n');
         const searchTools = googleSearchTools(shouldUseGoogleSearch(plan));
         // Grounding con Search y `responseMimeType: application/json` tarda
@@ -976,6 +1004,7 @@ class AIOrchestrator {
         result = validated.result;
         evidence = validated.evidence;
         usedTier = validated.tier;
+        const tradeCheck = validated.check;
         let parsed;
         let cleanText = result.text.trim();
         if (cleanText.startsWith('```')) {
@@ -983,15 +1012,46 @@ class AIOrchestrator {
         }
         try { parsed = JSON.parse(cleanText); }
         catch {
+            const newsCheck = guardNewsCoverage(plan, result.text);
+            result = { ...result, text: newsCheck.text };
             const quality = auditResponse({ text: result.text, plan, liveData, evidence });
             if (quality.priceCitations) evidence = { ...evidence, citations: quality.priceCitations, evidenceCount: quality.priceCitations.length };
+            if (newsCheck.changed) quality.warnings.push('Se corrigió una conclusión de ausencia que la cobertura parcial de noticias no permite demostrar.');
+            if (result.finishReason === 'MAX_TOKENS') {
+                quality.warnings.push('El proveedor alcanzó el límite de salida; la respuesta quedó incompleta.');
+                quality.disclosure = [quality.disclosure, '> **Respuesta incompleta:** el proveedor alcanzó el límite de salida. Las partes faltantes requieren una continuación; no se presentan como evaluadas.'].filter(Boolean).join('\n\n');
+            }
             result = { ...result, text: appendDisclosure(result.text, quality) };
+            const reportQuality = tradeCheck.blocked || tradeCheck.needsRevision || evidence.researchAudit?.fallbackUsed
+                ? { result, tier: usedTier, warnings: [evidence.researchAudit?.fallbackUsed ? 'Se conserva la evidencia disponible sin ampliaciones no verificadas.' : tradeCheck.needsRevision ? 'Se sustituyó una negación incompatible con documentos oficiales recuperados.' : 'No se obtuvo evidencia web para verificar los acuerdos comerciales.'] }
+                : await this.enforceReportMinimum(built, result, usedTier);
+            result = reportQuality.result;
+            usedTier = reportQuality.tier;
+            const expandedAudit = auditResearchAnswer(plan, evidence, result.text);
+            if (expandedAudit.needed) {
+                result = { ...result, text: verifiedResearchFallback(expandedAudit.ledger) };
+                evidence.researchAudit = { ...evidence.researchAudit, issues: expandedAudit.issues, fallbackUsed: true };
+            }
+            if (process.env.NODE_ENV !== 'test' && (tradeCheck.blocked || expandedAudit.needed || quality.replacement)) {
+                void recordFeedbackEvent({
+                    queryText: message,
+                    responseText: result.text,
+                    correctionText: tradeCheck.blocked
+                        ? 'Bloqueo de respaldo comercial/evidencia'
+                        : expandedAudit.needed
+                            ? 'Fallo de auditoría de fuentes verificadas'
+                            : 'Corrección de guardia de calidad de precios',
+                    category: built.taskType || 'quality_guard',
+                    sourceKind: 'quality_guard',
+                    userKeyHash,
+                }).catch(() => {});
+            }
             let response = markdownToRichResponse(result.text, {
                 mode: built.mode, taskType: built.taskType, provider: this.provider.name,
                 model: result.model, latencyMs: Date.now() - started,
                 warnings: [groundedMarkdown
                     ? 'La respuesta fundamentada se convirtió a componentes compatibles.'
-                    : 'El JSON del modelo no fue válido; se aplicó el modo compatible.', ...quality.warnings],
+                    : 'El JSON del modelo no fue válido; se aplicó el modo compatible.', ...reportQuality.warnings, ...quality.warnings],
             });
             response = ensureRequestedChart(response, message);
             response = ensureRequestedTable(response, message);
@@ -1018,10 +1078,17 @@ class AIOrchestrator {
             mode: built.mode, taskType: built.taskType, provider: this.provider.name,
             model: result.model, latencyMs: Date.now() - started, warnings: checked.errors,
         });
-        const quality = auditResponse({ text: toLegacyMarkdown(response), plan, liveData, evidence });
+        const baseMarkdown = toLegacyMarkdown(response);
+        const newsCheck = guardNewsCoverage(plan, baseMarkdown);
+        const quality = auditResponse({ text: newsCheck.text, plan, liveData, evidence });
         if (quality.priceCitations) evidence = { ...evidence, citations: quality.priceCitations, evidenceCount: quality.priceCitations.length };
-        if (quality.replacement || quality.disclosure) {
-            const revised = appendDisclosure(toLegacyMarkdown(response), quality);
+        if (newsCheck.changed) quality.warnings.push('Se corrigió una conclusión de ausencia que la cobertura parcial de noticias no permite demostrar.');
+        if (result.finishReason === 'MAX_TOKENS') {
+            quality.warnings.push('El proveedor alcanzó el límite de salida; la respuesta quedó incompleta.');
+            quality.disclosure = [quality.disclosure, '> **Respuesta incompleta:** el proveedor alcanzó el límite de salida. Las partes faltantes requieren una continuación; no se presentan como evaluadas.'].filter(Boolean).join('\n\n');
+        }
+        if (newsCheck.changed || quality.replacement || quality.disclosure) {
+            const revised = appendDisclosure(newsCheck.text, quality);
             response = markdownToRichResponse(revised, {
                 mode: built.mode, taskType: built.taskType, provider: this.provider.name,
                 model: result.model, latencyMs: Date.now() - started, warnings: quality.warnings,

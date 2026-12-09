@@ -4,9 +4,47 @@
 // Separado de routes/auth.js para mantener backend/auth-server.js ligero
 // en Vercel (/api/auth.js) y evitar acoplar sesiones con motores ML.
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const { verifyToken, requireProfileAdmin } = require('./auth');
+const { accountKey, createWorkGate } = require('../lib/resource-limits');
+
+const adminMlHeavyLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    keyGenerator: accountKey,
+    skip: () => process.env.NODE_ENV === 'test',
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, error: 'Demasiadas ejecuciones pesadas de ML. Espera unos minutos.' },
+});
+const adminTrainGate = createWorkGate({ maxActive: 1, maxPerUser: 1 }).wrap;
+const adminReindexGate = createWorkGate({ maxActive: 1, maxPerUser: 1 }).wrap;
 
 const router = express.Router();
+
+router.get('/admin/ml-operations', verifyToken, requireProfileAdmin, (_req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try { res.json({ success: true, ...require('../ml/ml-health').loadMlOperations() }); }
+    catch { res.status(503).json({ success: false, error: 'No se pudo verificar el estado de los modelos. Se conserva el historial.' }); }
+});
+
+router.post('/admin/ml-lab/:action', verifyToken, requireProfileAdmin, express.json({ limit: '4kb' }), (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+        const { mlOperationsStore: store } = require('../ml/ml-operations-store');
+        if (req.params.action === 'review') store.review();
+        else if (['activate', 'rollback'].includes(req.params.action)) {
+            if (!['protein', 'general'].includes(req.body?.family) || !/^[a-f0-9]{64}$/.test(req.body?.expectedRevision || '')) {
+                return res.status(400).json({ success: false, error: 'Selecciona un modelo válido y actualiza su estado.' });
+            }
+            store.swap({ family: req.body.family, expectedRevision: req.body.expectedRevision, rollback: req.params.action === 'rollback' });
+        } else return res.status(404).json({ success: false, error: 'Acción no disponible.' });
+        res.json({ success: true, ...require('../ml/ml-health').loadMlOperations() });
+    } catch (error) {
+        const status = [400, 403, 409].includes(error.status) ? error.status : error.code === 'ML_LOCAL_BUSY' ? 409 : 503;
+        res.status(status).json({ success: false, error: status < 500 ? error.message : 'No se completó la acción. Se conserva el historial para su revisión.' });
+    }
+});
 
 router.get('/admin/loopus-proposals', verifyToken, requireProfileAdmin, async (req, res) => {
     try {
@@ -69,13 +107,19 @@ router.get('/admin/loopus-predictions', verifyToken, requireProfileAdmin, async 
     }
 });
 
-router.post('/admin/loopus-predictions/train', verifyToken, requireProfileAdmin, express.json({ limit: '4kb' }), async (req, res) => {
+router.post('/admin/loopus-predictions/train', verifyToken, requireProfileAdmin, adminMlHeavyLimiter, express.json({ limit: '4kb' }), adminTrainGate(async (req, res) => {
     try {
         const offlineOnly = req.body?.offlineOnly === true || process.env.NODE_ENV === 'test';
         const { buildPredictiveShowcase, distillPredictiveRulesFromShowcase } = require('../ml/predictive-showcase');
         const { updateReasoningPlaybook } = require('../ai/loopus-knowledge');
         const { persistRuleProposals } = require('../ai/ml-persistence');
-        const showcase = await buildPredictiveShowcase({ offlineOnly, persistSupabase: !offlineOnly });
+        const localLab = process.env.VALL_ML_LOCAL_ONLY === 'true';
+        const showcase = await buildPredictiveShowcase({ offlineOnly, persistSupabase: !offlineOnly && !localLab, persistCache: !localLab });
+        if (localLab) {
+            require('../ml/ml-operations-store').mlOperationsStore.registerCandidate('general', showcase);
+            return res.json({ success: true, staged: true, showcase: require('../ml/predictive-showcase').loadCachedPredictiveShowcase(),
+                rulesDistilled: 0, playbookAdded: 0, persistedRules: 0, message: 'Candidato registrado en el laboratorio local. El modelo actual se conserva.' });
+        }
         const rules = distillPredictiveRulesFromShowcase(showcase);
         const playbookAdded = updateReasoningPlaybook(rules);
         let persistedRules = 0;
@@ -100,7 +144,7 @@ router.post('/admin/loopus-predictions/train', verifyToken, requireProfileAdmin,
         console.error('/api/admin/loopus-predictions/train:', error?.message);
         res.status(503).json({ success: false, error: 'No se pudo completar el re-entrenamiento predictivo.' });
     }
-});
+}));
 
 router.get('/admin/loopus-intelligence', verifyToken, requireProfileAdmin, async (_req, res) => {
     try {
@@ -137,7 +181,7 @@ router.get('/admin/loopus-intelligence', verifyToken, requireProfileAdmin, async
     }
 });
 
-router.post('/admin/loopus-knowledge/reindex', verifyToken, requireProfileAdmin, express.json({ limit: '4kb' }), async (req, res) => {
+router.post('/admin/loopus-knowledge/reindex', verifyToken, requireProfileAdmin, adminMlHeavyLimiter, express.json({ limit: '4kb' }), adminReindexGate(async (req, res) => {
     try {
         const offlineOnly = req.body?.offlineOnly === true || process.env.NODE_ENV === 'test';
         const { GeminiProvider } = require('../ai/providers/gemini-provider');
@@ -173,7 +217,7 @@ router.post('/admin/loopus-knowledge/reindex', verifyToken, requireProfileAdmin,
         console.error('/api/admin/loopus-knowledge/reindex:', error?.message);
         res.status(503).json({ success: false, error: 'No se pudo re-indexar la base vectorial.' });
     }
-});
+}));
 
 router.get('/admin/loopus-sft-export', verifyToken, requireProfileAdmin, async (req, res) => {
     try {
@@ -275,7 +319,7 @@ router.get(['/admin/marranas/health', '/admin/vall-proteinas/health'], verifyTok
     }
 });
 
-router.post(['/admin/marranas/retrain', '/admin/vall-proteinas/retrain'], verifyToken, requireProfileAdmin, express.json({ limit: '4kb' }), async (req, res) => {
+router.post(['/admin/marranas/retrain', '/admin/vall-proteinas/retrain'], verifyToken, requireProfileAdmin, adminMlHeavyLimiter, express.json({ limit: '4kb' }), async (req, res) => {
     try {
         const mode = String(req.body?.mode || 'full').trim().toLowerCase();
         if (!['full', 'audit', 'nlp'].includes(mode)) {

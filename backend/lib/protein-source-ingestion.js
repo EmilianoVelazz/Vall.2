@@ -122,12 +122,13 @@ function connectionSummary(connections) {
     };
 }
 
+const { writeJsonAtomicSync } = require('./atomic-json');
+
 function writeCache(connections) {
-    fs.mkdirSync(path.dirname(CACHE_FILE), { recursive: true });
-    fs.writeFileSync(CACHE_FILE, JSON.stringify({
+    writeJsonAtomicSync(CACHE_FILE, {
         generated_at: new Date().toISOString(),
         connections,
-    }, null, 2), 'utf8');
+    });
 }
 
 async function probeOfficialSource(source) {

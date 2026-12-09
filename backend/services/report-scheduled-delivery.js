@@ -4,6 +4,7 @@ const {normalizeRecipient}=require('../lib/report-email-recipient');
 const {normalizePreferenceOverrides}=require('../lib/report-preference-overrides');
 const {latestReportCutAt,latestMarketReportCutAt}=require('../lib/report-schedule');
 const {createScheduledBundleDelivery}=require('./report-scheduled-bundles');
+const {scheduledReportEdition}=require('../lib/report-scheduled-edition');
 const {normalizeDataQualityPolicy,reportHealthSummary,reportHealthBlocksDelivery}=require('../lib/report-data-quality-policy');
 
 function normalizeAiCustomization(input) {
@@ -17,9 +18,9 @@ function normalizeAiCustomization(input) {
     return { enabled: true, instructions: instructions.trim(), tone: ['professional', 'simple', 'technical'].includes(input.tone) ? input.tone : 'professional',...(input.mode==='instructions' ? {mode:'instructions'} : {}),...(preferenceOverrides.length ? {preferenceOverrides} : {}) };
 }
 
-function createScheduledReportDelivery({ store, collections, loadSnapshot, generate, personalize, prepare, deliver, deliverBundle, enabled = () => true, now = Date.now, maxDurationMs = 180000, concurrency=2 }) {
+function createScheduledReportDelivery({ store, collections, loadSnapshot, generate, personalize, prepare, deliver, deliverBundle, createTransport = null, enabled = () => true, now = Date.now, maxDurationMs = 180000, concurrency=2 }) {
     let running;
-    const bundled=deliverBundle&&createScheduledBundleDelivery({store,collections,loadSnapshot,generate,personalize,prepare,deliverBundle,normalizeAiCustomization,now,maxDurationMs,concurrency});
+    const bundled=deliverBundle&&createScheduledBundleDelivery({store,collections,loadSnapshot,generate,personalize,prepare,deliverBundle,createTransport,normalizeAiCustomization,now,maxDurationMs,concurrency});
     function run() {
         if (!enabled()) return Promise.resolve({ due: 0, sent: 0, errors: 0, deferred: 0, paused: true });
         if (running) return running;
@@ -29,6 +30,7 @@ function createScheduledReportDelivery({ store, collections, loadSnapshot, gener
             let sent = 0, errors = 0, deferred = 0;
             const started = now();
             let cursor=0;
+            const sharedTransport = due.length > 1 && typeof createTransport === 'function' ? createTransport() : null;
             async function processSchedule(schedule) {
                 // Deja margen para completar una generación y su PDF antes de
                 // iniciar otra; los pendientes conservan su próxima ejecución.
@@ -48,7 +50,7 @@ function createScheduledReportDelivery({ store, collections, loadSnapshot, gener
                     }
                     const original = snapshot?.reports?.find(report => report.key === schedule.reportKey);
                     if(expectedCut && original && !(Date.parse(original.generatedAt)>=expectedCut.getTime()))throw Object.assign(Error('El informe conserva un corte anterior; se reintentará cuando esté actualizado.'),{code:'REPORT_CUT_NOT_READY'});
-                    const base = original && enrichSectorReport(original,schedule.area);
+                    const base = original && enrichSectorReport(scheduledReportEdition(original,schedule),schedule.area);
                     if (!base) throw Error('No existe el informe en el corte vigente.');
                     const health=reportHealthSummary(base,now());
                     if(normalizeDataQualityPolicy(schedule.preferences?.dataQualityPolicy)==='block'&&reportHealthBlocksDelivery(health)) {
@@ -60,7 +62,7 @@ function createScheduledReportDelivery({ store, collections, loadSnapshot, gener
                         : personalize(base, schedule.preferences);
                     const beforeSend=()=>store.isCurrent ? store.isCurrent(schedule) : Promise.resolve(true);
                     if(!(await beforeSend())) {deferred++;return;}
-                    const delivery=await deliver({ recipient, title: `VALLNEWS · ${collections[schedule.area].label} · ${report.title}`, executive: prepare(report),health,language:schedule.preferences?.language || 'es',owner:schedule.ownerEmail,beforeSend });
+                    const delivery=await deliver({ recipient, title: `VALLNEWS · ${collections[schedule.area].label} · ${report.title}`, executive: prepare(report),health,language:schedule.preferences?.language || 'es',owner:schedule.ownerEmail,beforeSend,...(sharedTransport ? { transport: sharedTransport } : {}) });
                     if(delivery?.skipped){deferred++;return;}
                     accepted=true;
                     const acceptedAt=new Date(now()).toISOString();
@@ -77,7 +79,11 @@ function createScheduledReportDelivery({ store, collections, loadSnapshot, gener
                 }
             }
             const workers=Math.min(due.length,Math.max(1,Math.min(4,Math.floor(Number(concurrency))||2)));
-            await Promise.all(Array.from({length:workers},async()=>{while(cursor<due.length){const schedule=due[cursor++];await processSchedule(schedule);}}));
+            try {
+                await Promise.all(Array.from({length:workers},async()=>{while(cursor<due.length){const schedule=due[cursor++];await processSchedule(schedule);}}));
+            } finally {
+                try { sharedTransport?.close?.(); } catch { /* ignorar */ }
+            }
             return { due: due.length, sent, errors, deferred };
         })().finally(() => { running = null; });
         return running;

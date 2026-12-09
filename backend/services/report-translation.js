@@ -41,15 +41,35 @@ function retainedSpanish(source,target) {
 }
 function createReportTranslator({provider=new GeminiProvider(),timeoutMs=90000,now=Date.now,onDiagnostic=()=>{}}={}) {
     const cache=new Map(),pending=new Map();
-    async function translate(strings,labels,{owner='',signal}={}) {
-        const key=crypto.createHash('sha256').update(JSON.stringify([owner.toLowerCase(),labels.language,strings])).digest('hex');
-        const saved=cache.get(key);if(saved && saved.expires>now()) return saved.values;
-        if(pending.has(key)) return pending.get(key);
+    function awaitWithCallerSignal(promise, signal) {
+        if (!signal) return promise;
+        if (signal.aborted) return Promise.reject(signal.reason || failure('REPORT_TRANSLATION_CANCELLED', 499));
+        return new Promise((resolve, reject) => {
+            const onAbort = () => reject(signal.reason || failure('REPORT_TRANSLATION_CANCELLED', 499));
+            signal.addEventListener('abort', onAbort, { once: true });
+            promise.then(
+                value => { signal.removeEventListener('abort', onAbort); resolve(value); },
+                error => { signal.removeEventListener('abort', onAbort); reject(error); },
+            );
+        });
+    }
+    async function translate(strings,labels,{owner='',shared=false,signal}={}) {
+        const scope=shared ? '__official__' : owner.toLowerCase();
+        const key=crypto.createHash('sha256').update(JSON.stringify([scope,labels.language,strings])).digest('hex');
+        const saved=cache.get(key);
+        if(saved && saved.expires>now()) {cache.delete(key);cache.set(key,saved);return saved.values;}
+        if(saved) cache.delete(key);
+        if(pending.has(key)) return awaitWithCallerSignal(pending.get(key), signal);
         if(!provider.isConfigured()) throw failure('REPORT_TRANSLATION_UNAVAILABLE',503);
         if(pending.size>=8) throw failure('REPORT_TRANSLATION_BUSY',429);
         const work=(async()=>{
+            // En traducciones compartidas (`shared: true`) no propagamos la cancelación
+            // de un cliente individual al controller compartido para no abortar a otros
+            // consumidores acoplados al mismo `pending`.
             const controller=new AbortController(),cancel=()=>controller.abort(signal.reason);
-            if(signal?.aborted) cancel();else signal?.addEventListener('abort',cancel,{once:true});
+            if(!shared) {
+                if(signal?.aborted) cancel();else signal?.addEventListener('abort',cancel,{once:true});
+            }
             const timer=setTimeout(()=>controller.abort(failure('REPORT_TRANSLATION_TIMEOUT',504)),timeoutMs);
             let abortListener;
             try {
@@ -98,12 +118,15 @@ function createReportTranslator({provider=new GeminiProvider(),timeoutMs=90000,n
                 const aborted=new Promise((resolve,reject)=>{abortListener=()=>reject(controller.signal.reason || failure('REPORT_TRANSLATION_TIMEOUT',504));if(controller.signal.aborted) abortListener();else controller.signal.addEventListener('abort',abortListener,{once:true});});
                 await Promise.race([Promise.all([worker(),worker()]),aborted]);
                 if(values.size!==strings.length) throw failure();
-                if(cache.size>=16) cache.delete(cache.keys().next().value);
-                cache.set(key,{values,expires:now()+300000});return values;
+                const currentNow=now();
+                for(const [cachedKey,entry] of cache) if(entry.expires<=currentNow) cache.delete(cachedKey);
+                if(cache.size>=32) cache.delete(cache.keys().next().value);
+                cache.set(key,{values,expires:currentNow+600000});return values;
             } catch(error) {controller.abort();if(typeof error?.code==='string' && error.code.startsWith('REPORT_TRANSLATION_')) throw error;if(error?.code==='AI_RATE_LIMIT') throw failure('REPORT_TRANSLATION_BUSY',429);if(['AI_AUTH','AI_NOT_CONFIGURED'].includes(error?.code)) throw failure('REPORT_TRANSLATION_UNAVAILABLE',503);if(error?.code==='AI_TIMEOUT') throw failure('REPORT_TRANSLATION_TIMEOUT',504);throw failure();}
-            finally {clearTimeout(timer);signal?.removeEventListener('abort',cancel);if(abortListener) controller.signal.removeEventListener('abort',abortListener);}
+            finally {clearTimeout(timer);if(!shared) signal?.removeEventListener('abort',cancel);if(abortListener) controller.signal.removeEventListener('abort',abortListener);}
         })();pending.set(key,work);
-        try {return await work;} finally {if(pending.get(key)===work) pending.delete(key);}
+        work.finally(() => { if (pending.get(key) === work) pending.delete(key); }).catch(() => {});
+        return await (shared ? awaitWithCallerSignal(work, signal) : work);
     }
     async function localize({report,title='',content='',language='es'},options={}) {
         const labels=reportLabels(language),copy=report ? structuredClone(report) : null;

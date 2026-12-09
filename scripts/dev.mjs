@@ -15,7 +15,7 @@
  * Vite se lanza con `node frontend/node_modules/vite/bin/vite.js` y NO con
  * npm.cmd: spawn de npm.cmd falla con EINVAL en Node moderno sobre Windows.
  */
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -30,14 +30,26 @@ const HOST_WEB = process.env.VN_WEB_HOST || '127.0.0.1';
 /* Avisa ANTES de lanzar nada. Si no, Express muere con un EADDRINUSE enterrado
    entre el ruido de arranque y Vite se queda solo, sirviendo una app cuyo proxy
    no responde: parece un fallo del codigo y es un puerto ocupado. */
-async function ocupado(puerto) {
-    const net = await import('net');
+async function puertoEnUsoEnHost(net, puerto, host) {
     return new Promise(resolve => {
         const s = net.createServer();
-        s.once('error', err => resolve(err.code === 'EADDRINUSE'));
+        s.once('error', err => {
+            if (err.code === 'EADDRINUSE') return resolve(true);
+            // Ignora hosts no soportados en esta máquina (ej. IPv6 deshabilitado)
+            resolve(false);
+        });
         s.once('listening', () => s.close(() => resolve(false)));
-        s.listen(puerto, '127.0.0.1');
+        if (host) s.listen(puerto, host);
+        else s.listen(puerto);
     });
+}
+
+async function ocupado(puerto) {
+    const net = await import('net');
+    for (const host of ['127.0.0.1', '::', '0.0.0.0']) {
+        if (await puertoEnUsoEnHost(net, puerto, host)) return true;
+    }
+    return false;
 }
 
 if (!fs.existsSync(VITE)) {
@@ -68,8 +80,10 @@ function lanzar(nombre, args, cwd, env) {
         cerrar(1);
     });
     p.on('exit', (code) => {
-        console.log(`${marca}terminado (codigo ${code})`);
-        cerrar(code || 1);
+        if (!cerrando) {
+            console.log(`${marca}terminado (codigo ${code})`);
+            cerrar(code || 1);
+        }
     });
     hijos.push(p);
     return p;
@@ -79,8 +93,35 @@ let cerrando = false;
 function cerrar(code = 0) {
     if (cerrando) return;
     cerrando = true;
-    for (const p of hijos) { try { p.kill(); } catch { /* ya murio */ } }
-    process.exit(code);
+    const vivos = hijos.filter(p => p && p.exitCode === null && !p.killed);
+    for (const p of vivos) {
+        try { p.kill('SIGTERM'); } catch { /* ya murio */ }
+    }
+    if (!vivos.length) {
+        process.exit(code);
+        return;
+    }
+    const esperas = vivos.map(p => new Promise(resolve => {
+        if (p.exitCode !== null) return resolve();
+        p.once('exit', () => resolve());
+    }));
+    const limite = new Promise(resolve => setTimeout(resolve, 2500));
+    Promise.race([Promise.all(esperas), limite]).then(() => {
+        if (process.platform === 'win32') {
+            for (const p of vivos) {
+                if (p.exitCode === null && p.pid) {
+                    try { spawnSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* ignorar */ }
+                }
+            }
+        } else {
+            for (const p of vivos) {
+                if (p.exitCode === null) {
+                    try { p.kill('SIGKILL'); } catch { /* ignorar */ }
+                }
+            }
+        }
+        process.exit(code);
+    });
 }
 process.on('SIGINT', () => cerrar());
 process.on('SIGTERM', () => cerrar());
@@ -97,15 +138,17 @@ for (const [puerto, quien] of [[PUERTO_API, 'backend'], [PUERTO_WEB, 'React']]) 
 /* SPA_ORIGIN es a donde el backend redirige /finanzas y demas rutas de la SPA.
    Su valor por defecto vive en server.js y no conoce estos puertos, asi que hay
    que pasarselo: sin esto, esas redirecciones mandan al puerto de otro proyecto. */
+const SPA_HOST = HOST_WEB === '0.0.0.0' ? 'localhost' : HOST_WEB;
 lanzar('backend', [path.join(ROOT, 'backend', 'server.js')], ROOT, {
     PORT: String(PUERTO_API),
-    SPA_ORIGIN: `http://localhost:${PUERTO_WEB}`,
+    SPA_ORIGIN: process.env.SPA_ORIGIN || `http://${SPA_HOST}:${PUERTO_WEB}`,
     // La instancia local sirve la interfaz y las consultas. El entrenamiento y
     // la actualización programada se ejecutan en producción; activar aquí sólo
     // cuando se quiera probar esos trabajos expresamente.
     RUN_BACKGROUND_JOBS: process.env.RUN_BACKGROUND_JOBS || 'false',
     VALL_REPORT_STORAGE_LOCAL_ONLY: process.env.VALL_REPORT_STORAGE_LOCAL_ONLY || 'true',
     PROTEIN_ML_LOCAL_ONLY: process.env.PROTEIN_ML_LOCAL_ONLY || 'true',
+    VALL_ML_LOCAL_ONLY: process.env.VALL_ML_LOCAL_ONLY || 'true',
 });
 lanzar('react', [VITE, '--host', HOST_WEB, '--port', String(PUERTO_WEB)], path.join(ROOT, 'frontend'), {
     VN_WEB_PORT: String(PUERTO_WEB),

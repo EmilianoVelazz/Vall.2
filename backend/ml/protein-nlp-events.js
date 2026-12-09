@@ -313,10 +313,11 @@ function summarizeClassifiedEvents(events, { now = Date.now(), fetchedRawCount =
     };
 }
 
+const { writeJsonAtomicSync } = require('../lib/atomic-json');
+
 function saveNlpEventsCache(snapshot) {
     try {
-        fs.mkdirSync(path.dirname(NLP_EVENTS_CACHE_FILE), { recursive: true });
-        fs.writeFileSync(NLP_EVENTS_CACHE_FILE, JSON.stringify(snapshot, null, 2), 'utf8');
+        writeJsonAtomicSync(NLP_EVENTS_CACHE_FILE, snapshot);
     } catch { /* ignore cache write failures */ }
 }
 

@@ -15,8 +15,18 @@ function ownerHash(owner) {
     return crypto.createHash('sha256').update(String(owner)).digest('hex');
 }
 
+function defaultAttachmentStoreMode() {
+    if (process.env.VALL_CHAT_ATTACHMENT_STORE) return process.env.VALL_CHAT_ATTACHMENT_STORE;
+    if (process.env.NODE_ENV === 'test') return 'memory';
+    if (process.env.VERCEL) return 'database';
+    if (process.env.NODE_ENV === 'production' && (process.env.DATABASE_URL || process.env.SUPABASE_DATABASE_URL)) {
+        return 'database';
+    }
+    return 'memory';
+}
+
 function createChatAttachmentStore({
-    mode = process.env.VALL_CHAT_ATTACHMENT_STORE || (process.env.VERCEL && process.env.NODE_ENV !== 'test' ? 'database' : 'memory'),
+    mode = defaultAttachmentStoreMode(),
     connect = connectDatabase,
     rest = serverSupabase,
     cache = new AttachmentCache(),
@@ -95,24 +105,18 @@ function createChatAttachmentStore({
                 throw error;
             }
         }, async client => {
-            await client.from(TABLE).delete().lte('expires_at', createdAt);
-            const { data: ownerRows, error: ownerError } = await client.from(TABLE)
-                .select('stored_bytes').eq('owner_hash', owner).gt('expires_at', createdAt).limit(PER_OWNER_ITEMS);
-            if (ownerError) throw ownerError;
-            const ownerBytes = (ownerRows || []).reduce((sum, row) => sum + Number(row.stored_bytes || 0), 0);
-            if ((ownerRows || []).length >= PER_OWNER_ITEMS || ownerBytes + storedBytes > PER_OWNER_BYTES) return { rejected: 'owner' };
-            const { data: allRows, error: allError } = await client.from(TABLE)
-                .select('stored_bytes').gt('expires_at', createdAt).limit(MAX_ITEMS);
-            if (allError) throw allError;
-            const allBytes = (allRows || []).reduce((sum, row) => sum + Number(row.stored_bytes || 0), 0);
-            if ((allRows || []).length >= MAX_ITEMS || allBytes + storedBytes > MAX_BYTES) return { rejected: 'capacity' };
-            const { error } = await client.from(TABLE).insert({
-                id: item.id, owner_hash: owner, name: item.name, type: item.type,
-                size_bytes: item.size, stored_bytes: storedBytes, content_base64: item.base64,
-                expires_at: expiresAt,
-            });
+            const { data, error } = await client.rpc('vall_chat_attachment_put', {
+                p_id: item.id,
+                p_owner_hash: owner,
+                p_name: item.name,
+                p_type: item.type,
+                p_size_bytes: item.size,
+                p_content_base64: item.base64,
+            }).abortSignal(AbortSignal.timeout(7000));
             if (error) throw error;
-            return null;
+            if (data === 'stored') return null;
+            if (data === 'owner' || data === 'capacity') return { rejected: data };
+            throw new Error('La reserva de almacenamiento devolvió un resultado no válido.');
         });
     }
 

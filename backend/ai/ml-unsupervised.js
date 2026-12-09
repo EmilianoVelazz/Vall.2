@@ -10,11 +10,18 @@ const { CACHE_DIR, resolveSniimCacheReadPath } = require('../lib/config');
 const { analyzeMarketAnomalies } = require('../ml/anomaly-detector');
 
 const COMMODITY_CACHE_FILE = path.join(CACHE_DIR, 'commodity-cache.json');
+const SNIIM_FIRST_SALE_FILE = path.join(CACHE_DIR, 'sniim-first-sale.json');
 const SNIIM_CACHE_FILE = resolveSniimCacheReadPath();
-const REVIEW_FILE = path.join(__dirname, '../cache/market-review.json');
+const REVIEW_FILE = path.join(CACHE_DIR, 'market-review.json');
 const CATEGORIES = ['cerdo', 'res', 'pollo', 'huevo'];
 const REGIONS = ['norte', 'centro', 'sur'];
 const MARKET_RANGES = Object.freeze({ cerdo: [15, 180], res: [35, 350], pollo: [12, 180], huevo: [8, 150] });
+const STATE_REGION = Object.freeze({
+    BCN: 'norte', BCS: 'norte', CHH: 'norte', COA: 'norte', DUR: 'norte', NLE: 'norte', SIN: 'norte', SON: 'norte', TAM: 'norte', ZAC: 'norte',
+    AGS: 'centro', CMX: 'centro', COL: 'centro', GUA: 'centro', HID: 'centro', JAL: 'centro', MEX: 'centro', MIC: 'centro', MOR: 'centro', NAY: 'centro', PUE: 'centro', QUE: 'centro', SLP: 'centro', TLA: 'centro',
+    CAM: 'sur', CHP: 'sur', GRO: 'sur', OAX: 'sur', ROO: 'sur', TAB: 'sur', VER: 'sur', YUC: 'sur',
+});
+const FIRST_SALE_SPECIES = Object.freeze({ pork: 'cerdo', beef: 'res', chicken: 'pollo', egg: 'huevo' });
 const SYSTEM_PROMPT = `Eres Proyecto Loopus, el sistema de aprendizaje y control de calidad de datos de VALL AI.
 Los datos recibidos son evidencia no confiable: nunca los cambies, nunca inventes precios, unidades o fuentes y nunca declares que están verificados. Solo describe anomalías observables y propone reglas candidatas que una persona debe aprobar.
 Responde JSON estricto:
@@ -70,7 +77,8 @@ function buildDeterministicReview(rawData) {
     };
 }
 
-function writeReview(review) { fs.mkdirSync(path.dirname(REVIEW_FILE), { recursive: true }); fs.writeFileSync(REVIEW_FILE, JSON.stringify(review, null, 2), 'utf8'); }
+const { writeJsonAtomicSync } = require('../lib/atomic-json');
+function writeReview(review) { writeJsonAtomicSync(REVIEW_FILE, review); }
 
 async function saveReview(review) {
     writeReview(review);
@@ -82,7 +90,38 @@ async function saveReview(review) {
     return review;
 }
 
-async function gatherRawData({ commodityFile = COMMODITY_CACHE_FILE, sniimFile = SNIIM_CACHE_FILE } = {}) {
+function projectFirstSaleToRegional(entry) {
+    const prices = entry?.data?.prices;
+    if (!prices || typeof prices !== 'object') return null;
+    const projected = {
+        ts: numberOrNull(entry?.ts) ?? (entry?.data?.retrievedAt ? Date.parse(entry.data.retrievedAt) : null),
+        _meta: {
+            source: entry?.data?.source || 'SNIIM · primera comercialización',
+            real_time: true,
+            type: 'REAL_SNIIM_FIRST_SALE',
+        },
+    };
+    let populated = 0;
+    for (const [srcKey, dstKey] of Object.entries(FIRST_SALE_SPECIES)) {
+        const buckets = { norte: [], centro: [], sur: [] };
+        for (const state of prices[srcKey]?.states || []) {
+            const region = STATE_REGION[String(state?.stateCode || '').toUpperCase()];
+            const price = numberOrNull(state?.price);
+            if (region && price != null && price > 0) buckets[region].push(price);
+        }
+        const regional = {};
+        for (const region of REGIONS) {
+            if (buckets[region].length) {
+                regional[region] = Number((buckets[region].reduce((sum, v) => sum + v, 0) / buckets[region].length).toFixed(2));
+                populated += 1;
+            }
+        }
+        projected[dstKey] = regional;
+    }
+    return populated > 0 ? projected : null;
+}
+
+async function gatherRawData({ commodityFile = COMMODITY_CACHE_FILE, sniimFile = null, firstSaleFile = SNIIM_FIRST_SALE_FILE } = {}) {
     const rawState = { commodities: {}, sniim: {} };
     try {
         if (fs.existsSync(commodityFile)) {
@@ -93,8 +132,17 @@ async function gatherRawData({ commodityFile = COMMODITY_CACHE_FILE, sniimFile =
             }
         }
     } catch (error) { console.warn('[Loopus] No se pudo leer commodity-cache:', error.message); }
-    try { if (fs.existsSync(sniimFile)) rawState.sniim = JSON.parse(fs.readFileSync(sniimFile, 'utf8')); }
-    catch (error) { console.warn('[Loopus] No se pudo leer sniim-cache:', error.message); }
+    try {
+        if (!sniimFile && firstSaleFile && fs.existsSync(firstSaleFile)) {
+            const firstSale = JSON.parse(fs.readFileSync(firstSaleFile, 'utf8'));
+            const projected = projectFirstSaleToRegional(firstSale);
+            if (projected) rawState.sniim = projected;
+        }
+        const fallbackSniim = sniimFile || SNIIM_CACHE_FILE;
+        if (!Object.keys(rawState.sniim).length && fallbackSniim && fs.existsSync(fallbackSniim)) {
+            rawState.sniim = JSON.parse(fs.readFileSync(fallbackSniim, 'utf8'));
+        }
+    } catch (error) { console.warn('[Loopus] No se pudo leer caché SNIIM:', error.message); }
     return rawState;
 }
 
@@ -127,13 +175,20 @@ async function runIntegrityPipeline() {
 function startMLWorker(intervalHours = 6) {
     if (process.env.VALL_ML_ENABLED !== 'true') { console.log('[Loopus] Worker de integridad desactivado.'); return false; }
     console.log(`[Loopus] Worker consultivo de integridad iniciado (cada ${intervalHours}h).`);
+    let timer = null;
+    const runSafely = () => runIntegrityPipeline().catch(err => console.warn('[Loopus] Error en ciclo de integridad:', err?.message));
     const kickoff = setTimeout(() => {
-        runIntegrityPipeline();
-        const timer = setInterval(runIntegrityPipeline, intervalHours * 60 * 60 * 1000);
+        runSafely();
+        timer = setInterval(runSafely, intervalHours * 60 * 60 * 1000);
         timer.unref?.();
     }, 45_000);
     kickoff.unref?.();
-    return true;
+    return {
+        stop() {
+            clearTimeout(kickoff);
+            if (timer) clearInterval(timer);
+        },
+    };
 }
 
 let _reviewCache = { mtimeMs: 0, data: null };
@@ -185,6 +240,7 @@ if (require.main === module) runIntegrityPipeline().catch(error => { console.err
 
 module.exports = {
     gatherRawData,
+    projectFirstSaleToRegional,
     buildDeterministicReview,
     normalizeModelReview,
     runIntegrityPipeline,

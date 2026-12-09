@@ -48,7 +48,7 @@ if (process.env.TRUST_PROXY) {
 }
 app.use(securityHeaders);
 
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:3001')
+const configuredAllowedOrigins = (process.env.ALLOWED_ORIGINS || '')
     .split(',')
     .map(o => o.trim())
     .filter(Boolean);
@@ -283,65 +283,40 @@ if (SIRVE_SPA) {
  
 app.use(safeErrorHandler);
 
-// ── Commodity warmer ──────────────────────────────────────────────────────────
-// Pasa true si server.js se ejecuta directamente (no como módulo serverless)
-const RUN_BACKGROUND_JOBS = String(process.env.RUN_BACKGROUND_JOBS || 'true').toLowerCase() !== 'false'; // false en réplicas que solo sirven HTTP
-if (require.main === module) require('./ml/protein-ml-engine').installBundledProteinModel();
-initCommodityWarmer({
-    runBackgroundJobs: require.main === module && RUN_BACKGROUND_JOBS,
-    isServerless: Boolean(process.env.VERCEL),
-});
-// ── SNIIM warmer ──────────────────────────────────────────────────────────────
-if (require.main === module && RUN_BACKGROUND_JOBS) {
-    // Persistent cuts can predate the newly deployed content schema.
-    void require('./lib/report-content-upgrade').upgradeReportContent({
-        loadMarkets:()=>require('./services/market-report-store').load(),
-        refreshNews:snapshot=>require('./routes/market').ensureMarketNewsCoverage(snapshot,{force:true}),
-        loadMexico:()=>require('./services/mexico-report-store').load(),
-        refreshMexico:()=>mexicoReports.refresh(),
-    }).then(result=>console.log('[report-content-upgrade]',JSON.stringify(result))).catch(()=>console.warn('[report-content-upgrade] Se revisará en el siguiente corte.'));
-    finanzasRouter.startExecutiveReportsScheduler?.();
-    startMarketExecutiveReportsScheduler?.();
-    exportRouter.startReportEmailScheduler?.();
-    finanzasRouter.initDailyNewsWarmer?.();
-    require('./lib/report-schedule').scheduleDailyReport(()=>mexicoReports.refresh(),'mexico-reports');
-    require('./lib/report-schedule').scheduleDailyReport(()=>require('./ml/forecast-review-job').runForecastReview(),'orion-forecast-review');
-    require('./lib/report-schedule').scheduleDailyReport(()=>require('./ml/protein-ml-closed-loop').runProteinClosedLoopCycle({retrain:true}),'marranas-ml-closed-loop');
-    setTimeout(() => {
-        require('./ml/protein-ml-closed-loop').runProteinClosedLoopCycle({ retrain: false }).catch(() => {});
-    }, 90_000).unref?.();
-    require('./ml/protein-ml-jobs').startProteinRetrainJobWorker();
-    setInterval(()=>require('./ml/protein-nlp-events').fetchAndClassifyProteinNlpEvents().catch(()=>{}), 6 * 60 * 60 * 1000).unref?.();
-    setInterval(()=>require('./services/proactive-alerts-service').dispatchProactiveAlerts().catch(()=>{}), 2 * 60 * 60 * 1000).unref?.();
-    const { initSNIIMWarmer } = require('./lib/sniim-service');
-    initSNIIMWarmer();
-    const { initProteinSourceIngestion } = require('./lib/protein-source-ingestion');
-    initProteinSourceIngestion(true);
-    const { initGeminiWholesalePriceWarmer } = require('./lib/gemini-wholesale-price-service');
-    initGeminiWholesalePriceWarmer();
-    const { initWeeklyStateLivestockWarmer } = require('./lib/weekly-state-livestock-service');
-    initWeeklyStateLivestockWarmer();
-}
-
-// ── Proyecto Loopus · aprendizaje continuo y control de integridad ────────────
-if (require.main === module && RUN_BACKGROUND_JOBS) {
-    try {
-        const brainWorker = require('./ai/brain-worker');
-        brainWorker.startWorker(); // Inicia el ciclo de aprendizaje autónomo
-    } catch (e) {
-        console.warn('  [Loopus] No se pudo iniciar el worker supervisado:', e.message);
+// ── Commodity warmer y trabajos en segundo plano ──────────────────────────────
+// Pasa true si server.js se ejecuta directamente (no como módulo serverless).
+// En producción multi-réplica se puede usar RUN_BACKGROUND_JOBS=false en HTTP y
+// ejecutar `npm run start:worker` en un contenedor dedicado.
+const RUN_BACKGROUND_JOBS = String(process.env.RUN_BACKGROUND_JOBS || 'true').toLowerCase() !== 'false';
+let backgroundJobs = null;
+if (require.main === module) {
+    if (RUN_BACKGROUND_JOBS) {
+        backgroundJobs = require('./lib/background-jobs').startBackgroundJobs({
+            finanzasRouter,
+            startMarketExecutiveReportsScheduler,
+            exportRouter,
+            mexicoReports,
+            initCommodityWarmer,
+            isServerless: Boolean(process.env.VERCEL),
+        });
+    } else {
+        require('./ml/protein-ml-engine').installBundledProteinModel();
+        initCommodityWarmer({
+            runBackgroundJobs: false,
+            isServerless: Boolean(process.env.VERCEL),
+        });
     }
-    try {
-        const mlWorker = require('./ai/ml-unsupervised');
-        mlWorker.startMLWorker(6); // Inicia el pipeline no supervisado (cada 6h)
-    } catch (e) {
-        console.warn('  [Loopus] No se pudo iniciar el motor no supervisado:', e.message);
-    }
+} else {
+    initCommodityWarmer({
+        runBackgroundJobs: false,
+        isServerless: Boolean(process.env.VERCEL),
+    });
 }
 
 // ── Inicio del servidor ───────────────────────────────────────────────────────
 if (require.main === module) {
     const localObserver = (RUN_BACKGROUND_JOBS || process.env.PROTEIN_ML_LOCAL_OBSERVER === 'true') && process.env.PROTEIN_ML_LOCAL_ONLY === 'true' && process.env.VALL_REPORT_STORAGE_LOCAL_ONLY === 'true' ? require('./ml/local-protein-observer').startLocalProteinObserver() : null;
+    const mlLabMonitor = require('./ml/ml-operations-store').startLocalMlLabMonitor();
     const server = app.listen(PORT, () => {
         // These public brand assets are identical for every report. Preparing
         // them once at startup keeps image decoding out of the first preview.
@@ -349,7 +324,7 @@ if (require.main === module) {
         console.log(`\n  VALLNEWS Backend · http://localhost:${PORT}`);
         console.log(`   GET  /api/finanzas          → Datos Finanzas (caché 24h)`);
         console.log(`   POST /api/finanzas/refresh   → Forzar actualización (requiere x-refresh-secret)`);
-        console.log(`   GET  /api/noticias           → Noticias genéricas`);
+        console.log(`   GET  /api/daily-news         → Noticias financieras verificadas`);
         console.log(`   GET  /api/bmv-market         → Datos BMV en tiempo real`);
         console.log(`   GET  /api/banxico/:serie     → Proxy BANXICO SIE (sin CORS)`);
         console.log(`   GET  /api/gdelt              → Proxy GDELT (sin CORS, caché 6h)`);
@@ -359,7 +334,7 @@ if (require.main === module) {
         console.log(`   POST /api/chat               → ORION (Gemini)`);
         console.log(`   POST /api/ai-rich            → Respuesta estructurada ORION`);
         console.log(`   POST /api/ai-insight-stream  → Streaming SSE compatible/rico`);
-        console.log(`   Orígenes CORS: ${allowedOrigins.join(', ')}\n`);
+        console.log(`   Orígenes CORS: ${configuredAllowedOrigins.length ? configuredAllowedOrigins.join(', ') : 'política dinámica (local + orígenes confiables)'}\n`);
     });
     server.headersTimeout = 10000;
     server.requestTimeout = 210000;
@@ -370,7 +345,9 @@ if (require.main === module) {
     const gracefulShutdown = signal => {
         if (shuttingDown) return;
         shuttingDown = true;
+        backgroundJobs?.stop?.();
         localObserver?.stop?.();
+        mlLabMonitor?.stop?.();
         console.log(`\n  [shutdown] Recibida señal ${signal}; cerrando conexiones activas...`);
         server.close(() => {
             console.log('  [shutdown] Servidor HTTP cerrado limpiamente.');

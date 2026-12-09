@@ -18,7 +18,6 @@ const { REJECT_UNAUTHORIZED } = require('../lib/http');
 const { createTrainingRun, updateTrainingRunProgress, finishTrainingRun, persistRuleProposals, persistTrainingEvent } = require('./ml-persistence');
 const { evaluateQueries } = require('./brain-worker');
 const { runIntegrityPipeline } = require('./ml-unsupervised');
-const { updateReasoningPlaybook } = require('./loopus-knowledge');
 const { distillClosedLoopProposals } = require('./closed-loop-feedback');
 
 const DEFAULT_TRAINING_MINUTES = 60;
@@ -494,10 +493,8 @@ async function runTrainingLoop() {
                     collected_at: new Date().toISOString(),
                 });
                 proposals += saved.length;
-                playbookAdded += updateReasoningPlaybook(saved.map(item => ({
-                    ...item,
-                    topic: `${spec.collection}_${spec.reportKey}`,
-                })));
+                // Las propuestas generadas por el ciclo automático quedan pendientes de revisión humana
+                // y no se promueven directamente al playbook activo sin aprobación explícita.
 
                 event = {
                     event_key: `${runKey}-attempt-${attempts}`,
@@ -581,8 +578,7 @@ async function runTrainingLoop() {
         errors,
         resources: ['gemini-pro-report-flash', 'wikipedia-es-en', 'vallnews-executive-reports', 'protein-commodity-snapshots', 'market-integrity', 'chat-feedback'],
     };
-    fs.mkdirSync(path.dirname(SUMMARY_FILE), { recursive: true });
-    fs.writeFileSync(SUMMARY_FILE, JSON.stringify(summary, null, 2), 'utf8');
+    require('../lib/atomic-json').writeJsonAtomicSync(SUMMARY_FILE, summary);
     console.log(`[Loopus] Completado. Intentos: ${attempts}; propuestas nuevas: ${proposals}; reglas de raciocinio activas en playbook: +${playbookAdded}.`);
     return summary;
 }

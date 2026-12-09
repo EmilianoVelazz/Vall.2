@@ -10,6 +10,8 @@ import {reportPresentation,REPORT_PRESENTATION_VERSION} from '../lib/reportPrese
 import { requestReportPdf,requestReportFile } from '../lib/reportPdf.js';
 import {createReportPdfCache} from '../lib/reportPdfCache.js';
 import {reportDownloadName} from '../../../shared/report-download-name.mjs';
+import {usesPanoramaVolumes,PANORAMA_PDF_VERSION} from '../../../shared/report-panorama-edition.mjs';
+import {reportVolumeArchiveName} from '../../../shared/report-volumes.mjs';
 import useIdioma,{leerIdioma,IDIOMAS} from '../lib/idioma.js';
 import {useLocalizedReport} from '../lib/useLocalizedReport.js';
 import {reportEmailState} from '../lib/reportEmailState.js';
@@ -24,39 +26,19 @@ import { createReportDraft } from '../lib/reportCreation.js';
 import REPORT_COLLECTIONS from '../../../shared/report-collections.json';
 import CREATION_FIELDS from '../../../shared/report-creation-fields.json';
 import { readReportDraft, writeReportDraft, discardReportDraft } from '../lib/reportDraftSession.js';
+import {
+  DEFAULT_DELIVERY,
+  DELIVERY_FREQUENCIES,
+  DELIVERY_DAYS,
+  DELIVERY_HOURS,
+  deliveryDraft,
+  deliveryDescription,
+} from '../lib/reportDeliveryConfig.js';
+import { useReportMailStatus } from '../lib/useReportMailStatus.js';
 
 export { ReportReader };
 
 const AREAS = REPORT_COLLECTIONS;
-
-const DEFAULT_DELIVERY = Object.freeze({ enabled: false, frequency: 'daily', time: '08:00', weekday: 1, dataQualityPolicy: 'warn' });
-const DELIVERY_FREQUENCIES = [
-  ['twice_daily', 'Con cada corte disponible (06:00 y 14:00)'],
-  ['daily', 'Todos los días'],
-  ['weekdays', 'De lunes a viernes'],
-  ['weekly', 'Una vez por semana'],
-];
-const DELIVERY_DAYS = [
-  [1, 'Lunes'], [2, 'Martes'], [3, 'Miércoles'], [4, 'Jueves'], [5, 'Viernes'], [6, 'Sábado'], [0, 'Domingo'],
-];
-const DELIVERY_HOURS = Array.from({ length: 24 }, (_, hour) => {
-  const value = `${String(hour).padStart(2, '0')}:00`;
-  return [value, value];
-});
-
-function deliveryDraft(schedule) {
-  return { ...DEFAULT_DELIVERY, ...(schedule?.delivery || {}), dataQualityPolicy: schedule?.preferences?.dataQualityPolicy === 'block' ? 'block' : 'warn', enabled: Boolean(schedule?.delivery) };
-}
-
-function deliveryDescription(delivery) {
-  if (!delivery?.enabled) return 'No recibirás envíos automáticos de este informe.';
-  if (delivery.frequency === 'twice_daily') return 'Se prepara una edición nueva al terminar cada corte: 06:00 y 14:00.';
-  const frequency = DELIVERY_FREQUENCIES.find(([key]) => key === delivery.frequency)?.[1] || 'Todos los días';
-  const day = delivery.frequency === 'weekly'
-    ? ` · ${DELIVERY_DAYS.find(([key]) => key === Number(delivery.weekday))?.[1] || 'Lunes'}`
-    : '';
-  return `${frequency}${day} a las ${delivery.time} (hora de Ciudad de México).`;
-}
 
 function ReportOrigin({report}) {
   const t=useReportText();
@@ -64,7 +46,7 @@ function ReportOrigin({report}) {
 }
 
 export default function ExecutiveReportsHub({onAnnex, visible = true}) {
-  const presentationVersion=REPORT_PRESENTATION_VERSION;
+  const presentationVersion=REPORT_PRESENTATION_VERSION+'-panorama-pdf-'+PANORAMA_PDF_VERSION;
   const [language]=useIdioma();
   const [requestedEdition] = useState(() => new URLSearchParams(window.location.search).get('informe') || '');
   const [resumeSelection,setResumeSelection]=useState(null),[readingOwner,setReadingOwner]=useState('');
@@ -92,18 +74,11 @@ export default function ExecutiveReportsHub({onAnnex, visible = true}) {
   const [creationOpen, setCreationOpen] = useState(false);
   const [deliveryOpen,setDeliveryOpen]=useState(false);
   const [deliveryFeedback,setDeliveryFeedback]=useState({kind:'',message:''});
-  const [mailStatus,setMailStatus]=useState(null);
-  const [mailStatusLoading,setMailStatusLoading]=useState(false);
-  const [mailStatusReload,setMailStatusReload]=useState(0);
-  const [scheduleLoading,setScheduleLoading]=useState(false);
-  const [scheduleLoadError,setScheduleLoadError]=useState('');
-  const [scheduleReload,setScheduleReload]=useState(0);
   const [deleteTarget,setDeleteTarget]=useState(null);
   const [deletingReport,setDeletingReport]=useState(false);
   const [deleteError,setDeleteError]=useState('');
   const { preferences, ready: preferencesHydrated, email: accountEmail, setPreferences } = useReportPreferences();
   const [sendingEmail, setSendingEmail] = useState(false);
-  const [emailSchedules, setEmailSchedules] = useState([]);
   const [schedulingEmail, setSchedulingEmail] = useState(false);
   const [delivery, setDelivery] = useState(() => ({ ...DEFAULT_DELIVERY }));
   const [deliveryCategory,setDeliveryCategory]=useState('finance');
@@ -126,6 +101,19 @@ export default function ExecutiveReportsHub({onAnnex, visible = true}) {
   const loadedDraftOwner = useRef('');
   const deliveryRequest = useRef(null);
   const deliveryChangeVersion=useRef(0);
+  const {
+    mailStatus, setMailStatus, mailStatusLoading, setMailStatusLoading, setMailStatusReload,
+    scheduleLoading, scheduleLoadError, setScheduleReload, emailSchedules, setEmailSchedules,
+  } = useReportMailStatus({
+    accountEmail,
+    deliveryOpen,
+    deliveryChangeVersion,
+    onAccountChanged: () => setSaveIssue('account'),
+    onMailConfigured: () => {
+      setDeliveryFeedback(current => current.code === 'REPORT_EMAIL_NOT_CONFIGURED' || current.message === 'El envío por correo aún no está configurado en el servidor.' ? { kind: '', message: '' } : current);
+      setStatus(current => current === 'El envío por correo aún no está configurado en el servidor.' || current.startsWith('El servidor no tiene configurado el correo:') ? 'Configuración de correo comprobada.' : current);
+    },
+  });
   const deliveryDraftSignature=useRef('');
   const previewRequest = useRef(null);
   const downloadRequest = useRef(null);
@@ -279,60 +267,6 @@ export default function ExecutiveReportsHub({onAnnex, visible = true}) {
   useEffect(() => () => { reader?.stop?.().catch(() => {}); }, [reader]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => () => { if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl); }, [pdfPreviewUrl]);
-
-  useEffect(() => {
-    setEmailSchedules([]);setScheduleLoadError('');
-    if(!accountEmail) {setScheduleLoading(false);return undefined;}
-    const controller = new AbortController();
-    setScheduleLoading(true);
-    reportJsonRequest('/api/report-email-schedules',{signal:controller.signal},{expectedOwner:accountEmail,errorMessage:'No pudimos consultar tus programaciones.'})
-      .then(payload=>{if(!Array.isArray(payload.data)) throw Error('La lista de programaciones está incompleta.');if(!controller.signal.aborted) setEmailSchedules(payload.data);})
-      .catch(error=>{if(!controller.signal.aborted) {if(error.code==='REPORT_ACCOUNT_CHANGED') setSaveIssue('account');setScheduleLoadError(error.message);}})
-      .finally(()=>{if(!controller.signal.aborted) setScheduleLoading(false);});
-    return () => controller.abort();
-  }, [accountEmail,scheduleReload]);
-
-  useEffect(() => {
-    if (!deliveryOpen || !accountEmail) return undefined;
-    const controller=new AbortController();
-    setMailStatusLoading(true);setMailStatus(null);
-    reportJsonRequest('/api/report-email/status',{signal:controller.signal},{expectedOwner:accountEmail,timeoutMs:10000,errorMessage:'No pudimos comprobar el servidor de correo.'})
-      .then(payload=>{
-        if(typeof payload.mail?.configured!=='boolean') throw Error('El servidor no dispone de la comprobación de correo actualizada.');
-        if(controller.signal.aborted) return;
-        setMailStatus(payload.mail);
-        if(payload.mail.configured) {
-          setDeliveryFeedback(current=>current.code==='REPORT_EMAIL_NOT_CONFIGURED' || current.message==='El envío por correo aún no está configurado en el servidor.' ? {kind:'',message:''} : current);
-          setStatus(current=>current==='El envío por correo aún no está configurado en el servidor.' || current.startsWith('El servidor no tiene configurado el correo:') ? 'Configuración de correo comprobada.' : current);
-        }
-      })
-      .catch(error=>{if(!controller.signal.aborted) {if(error.code==='REPORT_ACCOUNT_CHANGED') setSaveIssue('account');setMailStatus({configured:null,message:error.message});}})
-      .finally(()=>{if(!controller.signal.aborted) setMailStatusLoading(false);});
-    return ()=>controller.abort();
-  },[deliveryOpen,accountEmail,mailStatusReload]);
-
-  useEffect(()=>{
-    if(!deliveryOpen || !accountEmail) return undefined;
-    const controller=new AbortController();let timer,running=false;
-    const refresh=async()=>{
-      if(running || controller.signal.aborted) return;
-      running=true;clearTimeout(timer);
-      const version=deliveryChangeVersion.current;
-      try {
-        const [scheduled,mail]=await Promise.all([
-          reportJsonRequest('/api/report-email-schedules',{signal:controller.signal},{expectedOwner:accountEmail,timeoutMs:10000,errorMessage:'No pudimos consultar tus programaciones.'}),
-          reportJsonRequest('/api/report-email/status',{signal:controller.signal},{expectedOwner:accountEmail,timeoutMs:10000,errorMessage:'No pudimos comprobar el servidor de correo.'}),
-        ]);
-        if(!controller.signal.aborted && version===deliveryChangeVersion.current) {
-          if(Array.isArray(scheduled.data)) {setEmailSchedules(scheduled.data);setScheduleLoadError('');}
-          if(typeof mail.mail?.configured==='boolean') setMailStatus(mail.mail);
-        }
-      } catch(error) {if(!controller.signal.aborted && error.code==='REPORT_ACCOUNT_CHANGED') setSaveIssue('account');}
-      finally {running=false;if(!controller.signal.aborted) timer=setTimeout(refresh,30000);}
-    };
-    timer=setTimeout(refresh,30000);window.addEventListener('focus',refresh);
-    return ()=>{controller.abort();clearTimeout(timer);window.removeEventListener('focus',refresh);};
-  },[deliveryOpen,accountEmail]);
 
   useEffect(()=>{
     if(!deliveryOpen || !accountEmail) return undefined;
@@ -714,17 +648,17 @@ export default function ExecutiveReportsHub({onAnnex, visible = true}) {
     try {
       // Se descarga exactamente la edición revisada, sin sustituirla por otro
       // corte entre la vista previa y el clic. El visor y la descarga comparten bytes.
-      const reportToExport=active,edition=currentEdition.current;
+      const reportToExport=active,edition=currentEdition.current,volumes=usesPanoramaVolumes({...active,collection:area});
       const cached=pdfArtifact.current || pdfCache.get(owner,edition,language);
       if(cached)await verifyReportOwner(owner,controller.signal);
       if(edition!==currentEdition.current || language!==leerIdioma()) return;
-      const blob=cached?.language===language && cached.edition===edition ? cached.blob : await requestReportPdf(reportToExport,outputTitle,'',fetch,{signal:controller.signal,expectedOwner:owner,language});
+      const blob=volumes ? await requestReportFile(reportToExport,outputTitle,'','pdf-volumes',fetch,{signal:controller.signal,expectedOwner:owner,language}) : cached?.language===language && cached.edition===edition ? cached.blob : await requestReportPdf(reportToExport,outputTitle,'',fetch,{signal:controller.signal,expectedOwner:owner,language});
       if (!mounted.current || controller.signal.aborted || reportAccount.current!==owner || language!==leerIdioma() || edition!==currentEdition.current) return;
-      pdfArtifact.current={blob,language,edition};
-      pdfCache.set(owner,edition,language,blob);
+      if(!volumes){pdfArtifact.current={blob,language,edition};pdfCache.set(owner,edition,language,blob);}
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      link.href = url; link.download = reportDownloadName(reportToExport,'pdf',{language,title:localized.report?.title});
+      const baseName=reportDownloadName(reportToExport,'pdf',{language,title:localized.report?.title});
+      link.href = url; link.download = blob.downloadName || (volumes && blob.type==='application/zip' ? reportVolumeArchiveName(baseName) : baseName);
       document.body.append(link); link.click(); link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setStatus('PDF listo para descargar.');
@@ -762,13 +696,17 @@ export default function ExecutiveReportsHub({onAnnex, visible = true}) {
     try {
       const session = await startGeminiLive({
         captureMicrophone: false,
-        onState: state => setStatus({ connecting: 'Conectando con ORION…', listening: 'ORION está listo para leer el informe.', speaking: 'ORION está leyendo el informe…' }[state] || 'Lectura finalizada.'),
-        onError: message => { setReader(null); setStatus(`Lectura no disponible: ${message}`); },
+        onState: state => { if (mounted.current) setStatus({ connecting: 'Conectando con ORION…', listening: 'ORION está listo para leer el informe.', speaking: 'ORION está leyendo el informe…' }[state] || 'Lectura finalizada.'); },
+        onError: message => { if (mounted.current) { setReader(null); setStatus(`Lectura no disponible: ${message}`); } },
       });
+      if (!mounted.current) {
+        await session?.stop?.().catch(() => {});
+        return;
+      }
       setReader(session);
       session.speak(`Lee en voz alta este informe ejecutivo de ${AREAS[area].label} de manera clara, natural y profesional. No agregues cifras, fuentes o consejos que no estén en el texto. ${reportText(active)}`);
-    } catch (error) { setStatus(error.message || 'No se pudo iniciar ORION.'); }
-    finally { button.disabled = false; }
+    } catch (error) { if (mounted.current) setStatus(error.message || 'No se pudo iniciar ORION.'); }
+    finally { if (mounted.current) button.disabled = false; }
   };
 
   const retryReports = () => {

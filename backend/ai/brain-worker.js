@@ -51,9 +51,8 @@ function saveRuleProposal(rule) {
     try {
         let proposals = [];
         try { proposals = JSON.parse(fs.readFileSync(output, 'utf8')); } catch { /* primera propuesta */ }
-        fs.mkdirSync(path.dirname(output), { recursive: true });
         proposals.push({ ...rule, status: 'pending_human_review', created_at: new Date().toISOString() });
-        fs.writeFileSync(output, JSON.stringify(proposals.slice(-200), null, 2), 'utf8');
+        require('../lib/atomic-json').writeJsonAtomicSync(output, proposals.slice(-200));
     } catch { /* escritura local opcional en entornos solo lectura */ }
 }
 
@@ -80,7 +79,10 @@ async function evaluateQueries() {
                 const ai = new GeminiProvider();
                 if (ai.isConfigured()) {
                     for (const query of queries) {
-                        const prompt = `[PREGUNTA DEL USUARIO]\n${query.question_text}\n\n[RESPUESTA DE LA IA]\n${query.response_text}\n\n${query.correction_text ? `[CORRECCIÓN DEL USUARIO]\n${query.correction_text}\n` : ''}\nEvalúa y extrae una propuesta si es necesaria.`;
+                        const escapeFence = value => String(value || '')
+                            .replace(/\[(?:\s*(?:PREGUNTA DEL USUARIO|RESPUESTA DE LA IA|CORRECCI[ÓO]N DEL USUARIO)[^\]]*)\]/gi, '(etiqueta omitida)')
+                            .slice(0, 6000);
+                        const prompt = `[PREGUNTA DEL USUARIO]\n${escapeFence(query.question_text)}\n\n[RESPUESTA DE LA IA]\n${escapeFence(query.response_text)}\n\n${query.correction_text ? `[CORRECCIÓN DEL USUARIO]\n${escapeFence(query.correction_text)}\n` : ''}\nEvalúa y extrae una propuesta si es necesaria.`;
                         let evaluated = false;
                         try {
                             const response = await ai.generate({ prompt, systemInstruction: SYSTEM_INSTRUCTION, tier: 'flash', json: true });
@@ -144,13 +146,20 @@ function startWorker(intervalMs = 600000) {
         return false;
     }
     console.log('[Loopus] Worker consultivo iniciado.');
+    let timer = null;
     const kickoff = setTimeout(() => {
         evaluateQueries();
-        const timer = setInterval(evaluateQueries, intervalMs);
+        timer = setInterval(evaluateQueries, intervalMs);
         timer.unref?.();
     }, 30000);
     kickoff.unref?.();
-    return true;
+    return {
+        stop() {
+            clearTimeout(kickoff);
+            if (timer) clearInterval(timer);
+            try { pool?.end?.().catch?.(() => {}); } catch { /* ignorar */ }
+        },
+    };
 }
 
 module.exports = { evaluateQueries, startWorker };

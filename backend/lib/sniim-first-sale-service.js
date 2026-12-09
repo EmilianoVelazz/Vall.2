@@ -9,9 +9,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { externalGet } = require('./http');
+const { CACHE_DIR } = require('./config');
+const { writeJsonAtomicSync } = require('./atomic-json');
 const { getWeeklyStateLivestockPrices } = require('./weekly-state-livestock-service');
 
-const DISK_CACHE_FILE = path.resolve(__dirname, '../cache/sniim-first-sale.json');
+const DISK_CACHE_FILE = path.join(CACHE_DIR, 'sniim-first-sale.json');
 let pendingFetch = null;
 
 function readDiskCache() {
@@ -24,8 +26,7 @@ function readDiskCache() {
 
 function writeDiskCache(entry) {
     try {
-        fs.mkdirSync(path.dirname(DISK_CACHE_FILE), { recursive: true });
-        fs.writeFileSync(DISK_CACHE_FILE, JSON.stringify({...entry,schemaVersion:2}), 'utf8');
+        writeJsonAtomicSync(DISK_CACHE_FILE, { ...entry, schemaVersion: 2 }, { spaces: 0 });
     } catch { /* degradación silenciosa en entornos read-only */ }
 }
 
@@ -238,7 +239,8 @@ async function fetchPorciculturaPork() {
             ...location,
             price,
             observations: 1,
-            markets: ['Referencia estatal · Porcicultura.com'],
+            markets: ['Referencia estatal'],
+            source: 'Porcicultura.com',
             date: latest.fecha,
             cadence: 'daily',
         };
@@ -450,6 +452,11 @@ async function fetchFirstSalePricesFresh() {
     ]);
 
     const completedPork = mergeStateCoverage(porkResult, sniimPorkDaily);
+    const porkPrice = completedPork.price ?? sniimPorkDaily.price ?? mean((completedPork.states || []).map((s) => s.price));
+    const hasPorkData = (completedPork.states || []).length > 0 || porkPrice != null;
+    const porkLevel = hasPorkData && (!completedPork.level || completedPork.level === PORK_UNAVAILABLE.level)
+        ? 'Ganado en pie · LAB rastro / referencia estatal'
+        : completedPork.level;
     const beefMonthly = { states: aggregateMarkets([...beefToroMonthly.states || [], ...beefCowMonthly.states || []].map((state) => ({ ...state, market: state.markets?.join(', ') || state.state }))) };
     const beef = mergeStateCoverage(beefDaily, beefMonthly);
     const chicken = mergeStateCoverage(chickenDaily, chickenPreviousYear, chickenMonthly);
@@ -469,7 +476,8 @@ async function fetchFirstSalePricesFresh() {
         prices: {
             pork: {
                 ...completedPork,
-                price: completedPork.price ?? sniimPorkDaily.price ?? mean((completedPork.states || []).map((s) => s.price)),
+                level: porkLevel,
+                price: porkPrice,
                 date: completedPork.date || sniimPorkDaily.date || null,
             },
             beef: { ...completedBeef, source:'SNIIM', sourceUrl:'https://www.economia-sniim.gob.mx/nuevo/', label: 'Bovino vivo · rastro', unit: 'MXN/kg vivo', level: 'Ganado en pie; mezcla de tipos publicados' },
@@ -497,8 +505,8 @@ async function getFirstSalePrices({force=false}={}) {
     if (!force && cache?.data) {
         if (!pendingFetch) {
             pendingFetch = fetchFirstSalePricesFresh()
-                .catch(() => {})
                 .finally(() => { pendingFetch = null; });
+            pendingFetch.catch(() => {});
         }
         return cache.data;
     }

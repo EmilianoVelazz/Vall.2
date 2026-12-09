@@ -402,7 +402,7 @@ const PROTEIN_EVIDENCE_PROVIDERS = Object.freeze({
 });
 router.get('/proteinas/evidencia/:source', async (req, res) => {
     const source = String(req.params.source || '').toLowerCase();
-    const provider = PROTEIN_EVIDENCE_PROVIDERS[source];
+    const provider = Object.hasOwn(PROTEIN_EVIDENCE_PROVIDERS, source) ? PROTEIN_EVIDENCE_PROVIDERS[source] : null;
     if (!provider) return res.status(404).json({ error: 'Fuente de evidencia no disponible.' });
     const hit = _proteinEvidenceCache.get(source);
     const fresh = hit?.data && Date.now() - hit.ts < PROTEIN_EVIDENCE_TTL;
@@ -642,9 +642,11 @@ try {
     console.log(`[commodity] Loaded ${_avComCache.size} cached entries from disk`);
 } catch {}
 
+const { writeJsonAtomicSync } = require('../lib/atomic-json');
+
 function _comCacheSave() {
     try {
-        fs.writeFileSync(COM_CACHE_FILE, JSON.stringify(Object.fromEntries(_avComCache.entries())), 'utf8');
+        writeJsonAtomicSync(COM_CACHE_FILE, Object.fromEntries(_avComCache.entries()), { spaces: 0 });
     } catch (e) { console.error('[commodity] cache save error:', e.message); }
 }
 
@@ -1333,7 +1335,7 @@ async function refreshMarketExecutiveReports(previousSnapshot,{force=false}={}) 
         const newsIndex=reports.findIndex(report=>report.key==='market_news'),priorNews=previous?.reports?.find(report=>report.key==='market_news');
         if(newsIndex>=0 && !reports[newsIndex].marketNews?.length && priorNews)reports[newsIndex]=require('../lib/report-market-news').buildMarketNewsReport({stories:priorNews.marketNews || priorNews.headlines || [],generatedAt,status:'unavailable'});
         const {withPreviousDailyEvidence}=require('../lib/report-daily-evidence');
-        for(let index=0;index<reports.length;index++) if(reports[index].key!=='market_news') reports[index]=withPreviousDailyEvidence(reports[index],previous?.reports?.find(item=>item.key===reports[index].key));
+        for(let index=0;index<reports.length;index++) if(reports[index].key!=='market_news') reports[index]=withPreviousDailyEvidence(reports[index],previous?.reports?.find(item=>item.key===reports[index].key),{appendUnmatched:reports[index].key!=='grains'});
         const {loadReportDerivatives,attachReportDerivatives}=require('../lib/report-commodity-derivatives');
         const derivatives=await loadReportDerivatives({refresh:true});
         const completedAt=new Date(Math.max(Date.parse(generatedAt),Date.parse(derivatives.checkedAt) || 0)).toISOString();
@@ -1433,7 +1435,8 @@ router.get('/market-executive-reports', verifyToken, async (req, res) => {
         if(!snapshot?.reports?.length)snapshot=await refreshMarketReadSnapshot(snapshot);
         else if(marketReportRefreshDue(snapshot))refreshMarketReadSnapshot(snapshot).catch(()=>console.warn('[market-reports] Actualización pendiente; el último corte sigue disponible.'));
         // Reading a weekly edition must not refresh news, proteins or derivatives.
-        snapshot=require('../lib/report-market-overview').composeMarketOverview(snapshot);
+        const financeSnapshot=await require('../services/finance-report-store').load().catch(()=>null);
+        snapshot=require('../lib/report-market-overview').composeMarketOverview(snapshot,{financeSnapshot});
         res.set('Cache-Control', 'private, no-store');
         res.json({ success: true, data: snapshot.reports.map(report=>enrichSectorReport(report,'markets')), generatedAt: snapshot.generatedAt, nextRefreshAt: nextMarketReportRefreshAt().toISOString(), refreshPolicy:require('../../shared/report-refresh-policy.json').markets, persistence: snapshot.persistence, refreshing:Boolean(_marketReadRefresh), stale:marketReportRefreshDue(snapshot) });
     } catch (error) {

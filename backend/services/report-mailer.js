@@ -61,11 +61,18 @@ function resendTransport({ apiKey }, fetchImpl = fetch) {
         close() {},
     };
 }
-function mailTransport(env = process.env) {
+function mailTransport(env = process.env, { pool = false } = {}) {
     if (!reportMailStatus(env).configured) return null;
     const resend = resendConfig(env);
     if (resend) return resendTransport(resend);
-    return nodemailer.createTransport({ service: 'gmail', auth: credentials(env), connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 45000 });
+    return nodemailer.createTransport({
+        service: 'gmail',
+        ...(pool ? { pool: true, maxConnections: 3, maxMessages: 50 } : {}),
+        auth: credentials(env),
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 45000,
+    });
 }
 function mailFailure(error, env = process.env) {
     const { missing } = reportMailStatus(env), provider = resendConfig(env) ? 'resend' : 'gmail';

@@ -1,6 +1,7 @@
 'use strict';
 const {normalizeRecipient}=require('../lib/report-email-recipient');
 const {enrichSectorReport}=require('../lib/report-sector-format');
+const {scheduledReportEdition}=require('../lib/report-scheduled-edition');
 const {latestReportCutAt,latestMarketReportCutAt}=require('../lib/report-schedule');
 const {normalizeDataQualityPolicy,reportHealthSummary,reportHealthBlocksDelivery}=require('../lib/report-data-quality-policy');
 function slot(schedule){const value=schedule.scheduledFor||schedule.preferences?._deliveryRunAt||schedule.preferences?._deliveryLease?.scheduledFor||schedule.nextRunAt;return Number.isFinite(Date.parse(value))?new Date(value).toISOString():String(value||'');}
@@ -14,11 +15,12 @@ function failureDiagnostic(error,stage){
  return {stage,code:/^[A-Za-z0-9_]{1,60}$/.test(code)?code:'Error',locations};
 }
 
-function createScheduledBundleDelivery({store,collections,loadSnapshot,generate,personalize,prepare,deliverBundle,normalizeAiCustomization,now,maxDurationMs,concurrency}){
+function createScheduledBundleDelivery({store,collections,loadSnapshot,generate,personalize,prepare,deliverBundle,createTransport=null,normalizeAiCustomization,now,maxDurationMs,concurrency}){
  return async function runBundles(due){
   if(['list','claim','isCurrent'].some(method=>typeof store[method]!=='function'))throw Error('El envío agrupado requiere consultar, reclamar y validar las programaciones del propietario.');
   const started=now(),owners=new Map(),snapshots=new Map(),seen=new Set(),groups=[];
   let sent=0,emails=0,errors=0,deferred=0,cursor=0;
+  let sharedTransport=null;
   for(const seed of due){
    let key;try{key=bundleKey(seed);}catch{key='invalid:'+seed.id;}
    if(seen.has(key))continue;seen.add(key);
@@ -56,7 +58,7 @@ function createScheduledBundleDelivery({store,collections,loadSnapshot,generate,
      if(cut&&(!(Date.parse(snapshot?.generatedAt)>=cut.getTime())||original&&!(Date.parse(original.generatedAt)>=cut.getTime())))throw Object.assign(Error('El corte programado aún no está listo; se reintentará el paquete completo.'),{code:'REPORT_CUT_NOT_READY'});
      if(!original)throw Error('No existe el informe en el corte vigente.');
      stage='prepare_report';
-     const base=enrichSectorReport(original,schedule.area),ai=normalizeAiCustomization(schedule.preferences?.aiCustomization);
+     const base=enrichSectorReport(scheduledReportEdition(original,schedule),schedule.area),ai=normalizeAiCustomization(schedule.preferences?.aiCustomization);
      const health=reportHealthSummary(base,now());
      if(normalizeDataQualityPolicy(schedule.preferences?.dataQualityPolicy)==='block'&&reportHealthBlocksDelivery(health))throw Object.assign(Error(`El informe no cumple el control de calidad (${health.label}); se reintentará el paquete completo sin enviarlo.`),{code:'REPORT_HEALTH_BLOCKED',status:409});
      const report=ai.enabled?await generate({report:{...base,collection:schedule.area},preferences:schedule.preferences,instructions:ai.instructions,options:{tone:ai.tone,...(ai.mode?{mode:ai.mode}:{}),...(ai.preferenceOverrides?.length?{preferenceOverrides:ai.preferenceOverrides}:{})}},{ownerEmail:schedule.ownerEmail}):personalize(base,schedule.preferences);
@@ -65,7 +67,7 @@ function createScheduledBundleDelivery({store,collections,loadSnapshot,generate,
     const beforeSend=async()=>!store.isCurrent||(await Promise.all(members.map(schedule=>store.isCurrent(schedule)))).every(Boolean);
     if(!(await beforeSend())){deferred+=members.length;await releaseGroup(claimed);return;}
     stage='render_and_deliver';
-    const delivery=await deliverBundle({recipient,language,owner:first.ownerEmail,reports:ready.map(({area,title,executive,health})=>({area,title,executive,health})),beforeSend});
+    const delivery=await deliverBundle({recipient,language,owner:first.ownerEmail,reports:ready.map(({area,title,executive,health})=>({area,title,executive,health})),beforeSend,...(sharedTransport?{transport:sharedTransport}:{})});
     if(delivery?.skipped){deferred+=members.length;await releaseGroup(claimed);return;}
     accepted=true;emails++;sent+=members.length;
     const acceptedAt=new Date(now()).toISOString();
@@ -84,7 +86,12 @@ function createScheduledBundleDelivery({store,collections,loadSnapshot,generate,
    }
   }
   const workers=Math.min(groups.length,Math.max(1,Math.min(4,Math.floor(Number(concurrency))||2)));
-  await Promise.all(Array.from({length:workers},async()=>{while(cursor<groups.length)await processGroup(groups[cursor++]);}));
+  sharedTransport=groups.length>1&&typeof createTransport==='function'?createTransport():null;
+  try{
+   await Promise.all(Array.from({length:workers},async()=>{while(cursor<groups.length)await processGroup(groups[cursor++]);}));
+  }finally{
+   try{sharedTransport?.close?.();}catch{/* ignorar */}
+  }
   return {due:Math.max(due.length,groups.reduce((sum,group)=>sum+group.length,0)),sent,emails,errors,deferred};
  };
 }

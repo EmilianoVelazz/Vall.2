@@ -3,7 +3,6 @@ const crypto = require('crypto');
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { GoogleGenAI } = require('@google/genai');
-const { genAI, modelForTier } = require('../lib/gemini');
 const { verifyToken } = require('./auth');
 const { orchestrator } = require('../ai/orchestrator');
 const { ragRetriever } = require('../ai/rag-retriever');
@@ -338,7 +337,7 @@ function withRequestAbort(res, fn) {
     return Promise.resolve(fn(controller.signal)).finally(() => res.off?.('close', cancel));
 }
 
-router.post('/chat', verifyToken, aiLimiter, chatJson, validateChatAttachments, aiWork(async (req, res) => {
+router.post('/chat', verifyToken, aiLimiter, chatCredits.admission, chatJson, validateChatAttachments, aiWork(async (req, res) => {
     const message = (req.body?.message || '').toString().trim().slice(0, 12000);
     if (!message) return res.status(400).json({ error: 'Mensaje vacío' });
     if (!orchestrator.isConfigured()) return res.status(503).json({ error: 'IA no configurada.' });
@@ -364,7 +363,7 @@ router.post('/chat', verifyToken, aiLimiter, chatJson, validateChatAttachments, 
 }));
 
 // Respuesta rica no transmitida: útil para integraciones, documentos y pruebas.
-router.post('/ai-rich', verifyToken, aiLimiter, chatJson, validateChatAttachments, aiWork(async (req, res) => {
+router.post('/ai-rich', verifyToken, aiLimiter, chatCredits.admission, chatJson, validateChatAttachments, aiWork(async (req, res) => {
     const input = await hydratedInput(req.body, req.user, req.currentProfile, req.chatAttachments);
     if (!input.message) return res.status(400).json({ success: false, error: 'Mensaje vacío.' });
     if (!orchestrator.isConfigured()) return res.status(503).json({ success: false, error: 'IA no configurada.' });
@@ -464,7 +463,7 @@ router.post('/ai-feedback', verifyToken, aiLimiter, chatJson, async (req, res) =
 });
 
 // ── Análisis genérico bajo demanda (migrado al orquestador con RAG) ──────────
-router.post('/ai-insight', verifyToken, aiLimiter, chatJson, validateChatAttachments, aiWork(async (req, res) => {
+router.post('/ai-insight', verifyToken, aiLimiter, chatCredits.admission, chatJson, validateChatAttachments, aiWork(async (req, res) => {
     const input = await hydratedInput(req.body, req.user, req.currentProfile, req.chatAttachments);
     // Soporte retrocompatible: el campo legacy era 'prompt', el orquestador usa 'message'
     if (!input.message && req.body?.prompt) input.message = String(req.body.prompt).trim().slice(0, 12000);
@@ -490,18 +489,10 @@ router.post('/ai-insight', verifyToken, aiLimiter, chatJson, validateChatAttachm
 
 // ── Igual que /ai-insight, pero transmite la respuesta por fragmentos (SSE) para
 //    que el chat pueda mostrar el texto llegando en vivo en lugar de esperar el total. ──
-router.post('/ai-insight-stream', verifyToken, aiLimiter, chatJson, validateChatAttachments, aiWork(async (req, res) => {
-    const prompt       = (req.body?.prompt || req.body?.message || req.body?.query || '').toString().trim().slice(0, 12000);
-    const systemPrompt = (req.body?.systemPrompt || '').toString().trim().slice(0, 6000);
-    const requestedMode = MODES.has(req.body?.mode) ? req.body.mode : 'auto';
-    const tier          = selectModelTier({ message: prompt, mode: requestedMode });
-    // Quitar los créditos no debe enviar cuentas normales al SDK heredado:
-    // conservar el orquestador y sus presupuestos de salida y cancelación.
-    const legacyAdmin = req.user?.role === 'admin' && String(req.user.email || '').toLowerCase() === 'admin@vall.com';
-    const wantsStructured = !legacyAdmin || req.body?.structured === true || Boolean(req.body?.message && !req.body?.systemPrompt);
+router.post('/ai-insight-stream', verifyToken, aiLimiter, chatCredits.admission, chatJson, validateChatAttachments, aiWork(async (req, res) => {
     const richInput = await hydratedInput(req.body, req.user, req.currentProfile, req.chatAttachments);
-    if (!(wantsStructured ? richInput.message : prompt)) return res.status(400).json({ error: 'Prompt vacío' });
-    if (wantsStructured ? !orchestrator.isConfigured() : !genAI) return res.status(503).json({ error: 'IA no configurada.' });
+    if (!richInput.message) return res.status(400).json({ error: 'Prompt vacío' });
+    if (!orchestrator.isConfigured()) return res.status(503).json({ error: 'IA no configurada.' });
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -510,93 +501,54 @@ router.post('/ai-insight-stream', verifyToken, aiLimiter, chatJson, validateChat
 
     const send = (obj) => { if (!res.destroyed && !res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`); };
 
-    if (wantsStructured) {
-        const generationController = new AbortController();
-        const cancelGeneration = () => { if (!res.writableEnded) generationController.abort(); };
-        res.once('close', cancelGeneration);
-        const heartbeat = setInterval(() => {
-            if (!res.destroyed && !res.writableEnded) res.write(': ping\n\n');
-        }, 4500);
-        heartbeat.unref?.();
-        let sentText = false;
+    const generationController = new AbortController();
+    const cancelGeneration = () => { if (!res.writableEnded) generationController.abort(); };
+    res.once('close', cancelGeneration);
+    const heartbeat = setInterval(() => {
+        if (!res.destroyed && !res.writableEnded) res.write(': ping\n\n');
+    }, 4500);
+    heartbeat.unref?.();
+    let sentText = false;
+    try {
+        send({ status: 'analyzing', mode: richInput.mode });
+        let result;
         try {
-            send({ status: 'analyzing', mode: richInput.mode });
-            let result;
-            try {
+            result = await orchestrator.stream({
+                ...richInput, signal: generationController.signal,
+                onText(part, full) { sentText = true; send({ text: part, partialLength: full.length }); },
+                onStatus(status, meta) { send(meta ? { status, ...meta } : { status }); },
+            });
+        } catch (err) {
+            if (richInput.tier === 'pro' && orchestrator.provider?.name !== 'gemini' && err.code === 'AI_RATE_LIMIT' && !sentText) {
+                send({ status: 'fallback', tier: 'flash', detail: 'Cambiando a ruta rápida para mantener la continuidad…' });
                 result = await orchestrator.stream({
-                    ...richInput, signal: generationController.signal,
+                    ...richInput, tier: 'flash', signal: generationController.signal,
                     onText(part, full) { sentText = true; send({ text: part, partialLength: full.length }); },
                     onStatus(status, meta) { send(meta ? { status, ...meta } : { status }); },
                 });
-            } catch (err) {
-                if (richInput.tier === 'pro' && orchestrator.provider?.name !== 'gemini' && err.code === 'AI_RATE_LIMIT' && !sentText) {
-                    send({ status: 'fallback', tier: 'flash', detail: 'Cambiando a ruta rápida para mantener la continuidad…' });
-                    result = await orchestrator.stream({
-                        ...richInput, tier: 'flash', signal: generationController.signal,
-                        onText(part, full) { sentText = true; send({ text: part, partialLength: full.length }); },
-                        onStatus(status, meta) { send(meta ? { status, ...meta } : { status }); },
-                    });
-                    result.modelFallback = true;
-                } else throw err;
-            }
-            if (generationController.signal.aborted) return;
-            await persistOrionTurn(req.user, richInput, result);
-            await persistTrainingTurn(req.user, richInput, result);
-            send({ response: result.response, done: true, tier: result.tier, mode: result.mode,
-                model: result.model, modelProfile: richInput.modelProfile, modelFallback: !!result.modelFallback,
-                queryId: result.queryId, evidenceCount: result.evidenceCount,
-                citations: result.citations, retrievalStrategy: result.retrievalStrategy,
-                finalText: result.text });
-        } catch (err) {
-            if (generationController.signal.aborted) return;
-            console.error('/api/ai-insight-stream structured error:', err.message);
-            // Si ya hubo texto en pantalla, conservarlo es preferible a
-            // reemplazar una respuesta útil por un fallo de cierre/persistencia.
-            if (sentText) send({ done: true, tier: richInput.tier, mode: richInput.mode, warning: publicAiError(err).message });
-            else send({ error: publicAiError(err).message, code: err.code || 'AI_ERROR' });
-        } finally {
-            clearInterval(heartbeat);
-            res.removeListener('close', cancelGeneration);
-            res.end();
+                result.modelFallback = true;
+            } else throw err;
         }
-        return;
-    }
-
-    async function streamWith(modelId, tracker) {
-        const model  = genAI.getGenerativeModel(
-            systemPrompt ? { model: modelId, systemInstruction: systemPrompt } : { model: modelId }
-        );
-        const result = await model.generateContentStream(prompt);
-        for await (const chunk of result.stream) {
-            const t = chunk.text();
-            if (t) { send({ text: t }); tracker.sent = true; }
-        }
-    }
-
-    try {
-        let usedTier = tier;
-        const tracker = { sent: false };
-        try {
-            await streamWith(modelForTier(tier), tracker);
-        } catch (err) {
-            const isQuota = err.message?.includes('429') || err.message?.includes('quota');
-            // El nivel Pro gratuito de Gemini tiene cuota muy baja (~2 RPM). Si se agota antes
-            // de emitir texto, caemos a Flash en vez de dejar el chat inutilizable.
-            if (tier === 'pro' && isQuota && !tracker.sent) {
-                usedTier = 'flash';
-                await streamWith(modelForTier('flash'), tracker);
-            } else {
-                throw err;
-            }
-        }
-        send({ done: true, tier: usedTier });
+        if (generationController.signal.aborted) return;
+        send({ response: result.response, done: true, tier: result.tier, mode: result.mode,
+            model: result.model, modelProfile: richInput.modelProfile, modelFallback: !!result.modelFallback,
+            queryId: result.queryId, evidenceCount: result.evidenceCount,
+            citations: result.citations, retrievalStrategy: result.retrievalStrategy,
+            finalText: result.text });
+        await Promise.allSettled([
+            persistOrionTurn(req.user, richInput, result),
+            persistTrainingTurn(req.user, richInput, result),
+        ]);
     } catch (err) {
-        console.error('/api/ai-insight-stream error:', err.message);
-        const msg = (err.message?.includes('429') || err.message?.includes('quota'))
-            ? 'Cuota de API agotada. Intenta más tarde.'
-            : 'Error al generar el análisis.';
-        send({ error: msg });
+        if (generationController.signal.aborted) return;
+        console.error('/api/ai-insight-stream structured error:', err.message);
+        // Si ya hubo texto en pantalla, conservarlo es preferible a
+        // reemplazar una respuesta útil por un fallo de cierre/persistencia.
+        if (sentText) send({ done: true, tier: richInput.tier, mode: richInput.mode, warning: publicAiError(err).message });
+        else send({ error: publicAiError(err).message, code: err.code || 'AI_ERROR' });
     } finally {
+        clearInterval(heartbeat);
+        res.removeListener('close', cancelGeneration);
         res.end();
     }
 }));

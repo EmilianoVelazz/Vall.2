@@ -30,23 +30,40 @@ function quotaError(state,code='CHAT_CREDITS_EXHAUSTED') {
     const date=reset ? new Date(reset).toLocaleString('es-MX',{timeZone:'America/Mexico_City',dateStyle:'medium',timeStyle:'short'}) : '';
     return Object.assign(Error(pending ? 'Tienes una consulta en curso con saldo reservado. Espera a que termine para volver a enviar.' : `No tienes créditos de chat disponibles para esta consulta.${date ? ' Tu cupo se recarga el '+date+' (hora de Ciudad de México).' : ''} Los informes siguen disponibles.`),{code:pending ? 'CHAT_CREDITS_RESERVED' : code,status:pending ? 409 : 429,usage:current,resetsAt:reset});
 }
-function createChatCredits({store=chatCreditStore,now=Date.now,onDiagnostic=code=>console.warn('[chat-credits]',code)}={}) {
-    // El chat no aplica cupos de créditos a ninguna cuenta. La autenticación,
-    // los límites de solicitudes y el presupuesto por respuesta viven aparte.
-    async function status(){return {enabled:false,exempt:true,blocked:false,currency:'MXN',windows:[],realtimeVoice:true};}
-    // Conservar el adaptador para las herramientas de auditoría histórica;
-    // ninguna ruta del chat instala este contador ni consulta el saldo.
-    function meter(user){
+function createChatCredits({
+    store = chatCreditStore,
+    now = Date.now,
+    enabled = String(process.env.CHAT_CREDITS_ENABLED || '').trim().toLowerCase() === 'true',
+    onDiagnostic = code => console.warn('[chat-credits]', code),
+} = {}) {
+    async function status(user) {
+        if (!enabled || !user?.sub) {
+            return { enabled: false, exempt: true, blocked: false, currency: 'MXN', windows: [], realtimeVoice: true };
+        }
+        const state = await store.state(user.sub);
+        return { enabled: true, exempt: false, ...publicState(state) };
+    }
+    // Conservar el adaptador para las herramientas de auditoría histórica y
+    // activación opcional mediante CHAT_CREDITS_ENABLED=true.
+    function meter(user) {
         return {async reserve(model,{countTokens,maxOutputTokens=4096,hasTools=false,audio=false}){
             let state=await store.state(user.sub),rate=pricing(model,0,now());
             const counted=await countTokens(),input=count(counted?.totalTokens);
             if(!Number.isSafeInteger(counted?.totalTokens) || counted.totalTokens<0 || input>1000000)throw Object.assign(Error('No se pudo comprobar el tamaño de la consulta.'),{code:'CHAT_TOKEN_COUNT_UNAVAILABLE',status:503});
             const toolAllowance=hasTools ? 16384 : 0;
             rate=pricing(model,input+toolAllowance,now());
-            const available=Math.min(...state.windows.map(window=>window.remainingMicros)),fx=Number(state.mxnPerUsd);
+            const windows=Array.isArray(state?.windows) ? state.windows : [];
+            const fx=Number(state?.mxnPerUsd);
+            if(!windows.length)throw quotaError(state,'CHAT_CREDITS_INSUFFICIENT');
+            if(!Number.isFinite(fx) || fx<=0 || !Number.isFinite(rate?.output) || rate.output<=0) {
+                throw Object.assign(Error('No se pudo calcular el costo de la consulta.'),{code:'CHAT_CREDIT_CONFIG_INVALID',status:503});
+            }
+            const remaining=windows.map(window=>Number(window?.remainingMicros));
+            if(remaining.some(val=>!Number.isFinite(val)))throw quotaError(state,'CHAT_CREDITS_INSUFFICIENT');
+            const available=Math.min(...remaining);
             const inputCost=tokenCost({inputTokens:input+toolAllowance,outputTokens:0,thinkingTokens:0,audioInputTokens:audio ? input : 0},rate,fx);
             const outputLimit=Math.min(maxOutputTokens,Math.floor((available-inputCost)/(rate.output*fx)));
-            if(outputLimit<128)throw quotaError(state,'CHAT_CREDITS_INSUFFICIENT');
+            if(!Number.isFinite(outputLimit) || outputLimit<128)throw quotaError(state,'CHAT_CREDITS_INSUFFICIENT');
             const amount=inputCost+Math.ceil(outputLimit*rate.output*fx),id=crypto.randomUUID();
             const reserved=await store.reserve(user.sub,id,amount,model);
             if(!reserved.allowed)throw quotaError(reserved.state);
@@ -55,12 +72,26 @@ function createChatCredits({store=chatCreditStore,now=Date.now,onDiagnostic=code
                 if(settled)return;settled=true;
                 const usage=tokenUsage(metadata),estimated=!usage && !release;
                 const cost=release ? 0 : usage ? tokenCost(usage,pricing(model,usage.inputTokens,now()),fx) : amount;
-                try{await store.settle(user.sub,id,cost,usage || {pricingVersion:prices.version,estimated},estimated);}catch(error){onDiagnostic(error.code || 'SETTLEMENT_PENDING');}
+                try{await store.settle(user.sub,id,cost,usage || {pricingVersion:prices.version,estimated},estimated);}catch(error){onDiagnostic(error?.code || 'SETTLEMENT_PENDING');}
             }
-            return {maxOutputTokens:outputLimit,finish,fail:error=>finish(null,{release:['AI_AUTH','AI_NOT_CONFIGURED','AI_RATE_LIMIT','CHAT_MODEL_PRICE_MISSING'].includes(error.code) || [400,401,403,404,429].includes(error.providerStatus)})};
+            return {maxOutputTokens:outputLimit,finish,fail:error=>finish(null,{release:['AI_AUTH','AI_NOT_CONFIGURED','AI_RATE_LIMIT','CHAT_MODEL_PRICE_MISSING'].includes(error?.code) || [400,401,403,404,429].includes(error?.providerStatus)})};
         }};
     }
-    function admission(_req,_res,next){return next();}
+    async function admission(req, res, next) {
+        if (!enabled || !req?.user?.sub) return next();
+        try {
+            const current = await store.state(req.user.sub);
+            const summary = publicState(current);
+            if (summary.blocked) {
+                const err = quotaError(current);
+                return res.status(err.status).json({ error: err.message, code: err.code, usage: err.usage, resetsAt: err.resetsAt });
+            }
+            return next();
+        } catch (error) {
+            onDiagnostic(error?.code || 'ADMISSION_CHECK_FAILED');
+            return next();
+        }
+    }
     return {status,admission,meter};
 }
 module.exports={createChatCredits,chatCredits:createChatCredits(),pricing,tokenUsage,tokenCost,publicState};

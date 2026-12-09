@@ -1,11 +1,13 @@
 const fs = require('fs');
 const { SNIIM_CACHE_FILE, resolveSniimCacheReadPath } = require('./config');
+const { writeJsonAtomicSync } = require('./atomic-json');
 const { scrapeSNIIM } = require('./sniim-scraper');
 
 const CACHE_FILE = SNIIM_CACHE_FILE;
 const CACHE_TTL = 12 * 60 * 60 * 1000; // 12 horas
 
 let inMemoryCache = null;
+let pendingFetch = null;
 
 function hasUsablePrices(entry) {
     if (!entry || entry._meta?.type === 'ERROR_FALLBACK') return false;
@@ -14,7 +16,7 @@ function hasUsablePrices(entry) {
 }
 
 /**
- * Carga o actualiza los datos del SNIIM.
+ * Carga o actualiza los datos del SNIIM (con single-flight ante concurrencia).
  */
 async function getSNIIMData() {
     // 1. Revisar memoria
@@ -36,22 +38,28 @@ async function getSNIIMData() {
         console.error('[SNIIM Service] Error leyendo caché de disco:', err.message);
     }
 
-    // 3. Obtener frescos vía scraper
+    // 3. Obtener frescos vía scraper (single-flight)
+    if (pendingFetch) return pendingFetch;
     console.log('[SNIIM Service] Caché expirada o vacía. Ejecutando scraper...');
-    try {
-        const freshData = await scrapeSNIIM();
-        inMemoryCache = freshData;
-        fs.writeFileSync(CACHE_FILE, JSON.stringify(freshData, null, 2));
-        return freshData;
-    } catch (err) {
-        console.error('[SNIIM Service] Error haciendo scraping, intentando usar caché vieja:', err.message);
-        if (inMemoryCache) return inMemoryCache;
-        const fallbackFile = resolveSniimCacheReadPath();
-        if (fs.existsSync(fallbackFile)) {
-            return JSON.parse(fs.readFileSync(fallbackFile, 'utf8'));
+    pendingFetch = (async () => {
+        try {
+            const freshData = await scrapeSNIIM();
+            inMemoryCache = freshData;
+            writeJsonAtomicSync(CACHE_FILE, freshData);
+            return freshData;
+        } catch (err) {
+            console.error('[SNIIM Service] Error haciendo scraping, intentando usar caché vieja:', err.message);
+            if (inMemoryCache) return inMemoryCache;
+            const fallbackFile = resolveSniimCacheReadPath();
+            if (fs.existsSync(fallbackFile)) {
+                return JSON.parse(fs.readFileSync(fallbackFile, 'utf8'));
+            }
+            throw new Error('No hay datos SNIIM disponibles ni en caché ni en línea.');
+        } finally {
+            pendingFetch = null;
         }
-        throw new Error('No hay datos SNIIM disponibles ni en caché ni en línea.');
-    }
+    })();
+    return pendingFetch;
 }
 
 /**

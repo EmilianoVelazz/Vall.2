@@ -1737,6 +1737,10 @@
         });
         const expandButton = artifact.querySelector('[data-pdf-expand]');
         const updateExpandedControl = () => {
+            if (!artifact.isConnected) {
+                document.removeEventListener('fullscreenchange', updateExpandedControl);
+                return;
+            }
             const expanded = document.fullscreenElement === artifact || artifact.classList.contains('is-pdf-focus');
             if (!expandButton) return;
             expandButton.setAttribute('aria-pressed', String(expanded));
@@ -1922,6 +1926,19 @@
             modelProfile,
             structured: true,
         };
+        if (typeof window.VNOrionStream === 'function') {
+            return window.VNOrionStream({
+                payload,
+                signal: controller.signal,
+                fetchImpl: fetch,
+                onText,
+                onStatus,
+                onUnauthorized() {
+                    try { sessionStorage.removeItem('vn_auth'); sessionStorage.removeItem('vn_user'); } catch {}
+                    window.location.replace('/');
+                },
+            });
+        }
         const response = await fetch('/api/ai-insight-stream', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: controller.signal });
         if (response.status === 401) {
             try { sessionStorage.removeItem('vn_auth'); sessionStorage.removeItem('vn_user'); } catch {}
@@ -1971,8 +1988,33 @@
             }
             return null;
         };
+        const STREAM_IDLE_TIMEOUT_MS = 25000;
+        const readWithWatchdog = () => new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                const err = new Error('La conexión con ORION quedó inactiva. Intenta nuevamente.');
+                err.code = 'STREAM_IDLE_TIMEOUT';
+                try { reader.cancel(); } catch {}
+                reject(err);
+            }, STREAM_IDLE_TIMEOUT_MS);
+            reader.read().then(
+                (chunk) => { clearTimeout(timer); resolve(chunk); },
+                (err) => { clearTimeout(timer); reject(err); }
+            );
+        });
         while (true) {
-            const chunk = await reader.read();
+            let chunk;
+            try {
+                chunk = await readWithWatchdog();
+            } catch (err) {
+                if (err?.code === 'STREAM_IDLE_TIMEOUT' && full) {
+                    console.warn('ORION: stream inactivo tras recibir texto parcial; se conserva contenido.');
+                    const notice = '\n\n> **Conexión interrumpida:** se conservó la respuesta parcial recibida. Puedes pedir "continúa" o reintentar.';
+                    full += notice;
+                    onText(full);
+                    return { text: full, rich, route, interrupted: true };
+                }
+                throw err;
+            }
             if (chunk.done) {
                 buffer += decoder.decode();
                 processEvents(true);
@@ -2773,7 +2815,7 @@
         }
     }
 
-    function reportDraftKey() { return `vn_ai_report_draft_${activeId || 'new'}_${activeReportContext.key || 'latest'}`; }
+    function reportDraftKey() { return `vn_ai_report_draft_${PROFILE_SCOPE}_${activeId || 'new'}_${activeReportContext.key || 'latest'}`; }
 
     function reportStoredValue(key) { try { return localStorage.getItem(key); } catch { return null; } }
     function storeReportValue(key,value) { try { localStorage.setItem(key,value); } catch { /* El guardado remoto sigue disponible si el navegador está lleno. */ } }

@@ -23,6 +23,8 @@ x-vallnews-common: &vallnews-common
     MARIADB_ENABLED: ${MARIADB_ENABLED:-false}
     VALL_REPORT_HISTORY_STORE: ${VALL_REPORT_HISTORY_STORE:-database}
     VALL_SESSION_REVOCATION_STORE: ${VALL_SESSION_REVOCATION_STORE:-database}
+    VALL_CHAT_ATTACHMENT_STORE: ${VALL_CHAT_ATTACHMENT_STORE:-database}
+    CHAT_CREDITS_ENABLED: ${CHAT_CREDITS_ENABLED:-false}
     SUPABASE_URL: ${SUPABASE_URL}
     SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
     SUPABASE_DATABASE_URL: ${SUPABASE_DATABASE_URL:-}
@@ -33,11 +35,11 @@ x-vallnews-common: &vallnews-common
     REFRESH_SECRET: ${REFRESH_SECRET:-}
     JWT_SECRET: ${JWT_SECRET}
     SESSION_SECRET: ${SESSION_SECRET:-}
-    SMTP_HOST: ${SMTP_HOST:-}
-    SMTP_PORT: ${SMTP_PORT:-587}
-    SMTP_USER: ${SMTP_USER:-}
-    SMTP_PASS: ${SMTP_PASS:-}
-    SMTP_FROM: ${SMTP_FROM:-}
+    RESEND_API_KEY: ${RESEND_API_KEY:-}
+    RESEND_FROM: ${RESEND_FROM:-}
+    GMAIL_USER: ${GMAIL_USER:-}
+    GMAIL_PASS: ${GMAIL_PASS:-}
+    VALL_REPORT_EMAIL_AUTOMATION_ENABLED: ${VALL_REPORT_EMAIL_AUTOMATION_ENABLED:-true}
 
 services:
   # Réplica HTTP/API/SPA (puede escalarse horizontalmente sin duplicar crons)
@@ -65,9 +67,10 @@ services:
         limits:
           memory: 1024M
 
-  # Worker único: ejecuta warmers, cortes de informes, correos y ciclo ML
+  # Worker único: ejecuta warmers, cortes de informes, correos y ciclo ML sin levantar HTTP
   vallnews-worker:
     <<: *vallnews-common
+    command: ["node", "--use-system-ca", "backend/worker.js"]
     environment:
       <<: *vallnews-env
       RUN_BACKGROUND_JOBS: "true"
@@ -78,7 +81,7 @@ services:
           "CMD",
           "node",
           "-e",
-          "fetch('http://127.0.0.1:3101/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+          "const fs=require('fs'),os=require('os'),p=require('path').join(os.tmpdir(),'vallnews-worker.heartbeat');const ts=Number(fs.readFileSync(p,'utf8'));process.exit(Number.isFinite(ts)&&Date.now()-ts<120000?0:1)"
         ]
       interval: 60s
       timeout: 5s

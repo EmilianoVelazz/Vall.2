@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const { CACHE_DIR } = require('./config');
+const { writeJsonAtomic } = require('./atomic-json');
 const { externalGet } = require('./http');
 const { GeminiProvider } = require('../ai/providers/gemini-provider');
 const {requestedMexicoStates,stateName}=require('../services/mexico-price-scope');
@@ -173,7 +174,7 @@ async function queryGemini(provider, stateCode, product) {
     };
 }
 
-async function generateFresh() {
+async function generateFresh(previous = null) {
     const entries = await Promise.all(Object.entries(PRODUCTS).map(async ([product, meta]) => {
         try {
             const response = await externalGet(meta.url, {}, 18_000);
@@ -194,6 +195,19 @@ async function generateFresh() {
             if (result.status === 'fulfilled') prices[missing[index].product].push(result.value);
         });
     }
+    const PRESERVE_MAX_AGE_MS = 21 * 86_400_000;
+    for (const product of Object.keys(PRODUCTS)) {
+        const prevList = previous?.prices?.[product];
+        if (!Array.isArray(prevList)) continue;
+        for (const prev of prevList) {
+            if (!prev?.stateCode || !prev?.date) continue;
+            if (prices[product].some((quote) => quote.stateCode === prev.stateCode)) continue;
+            const ts = Date.parse(prev.date);
+            if (Number.isFinite(ts) && (Date.now() - ts) <= PRESERVE_MAX_AGE_MS) {
+                prices[product].push({ ...prev, preserved: true });
+            }
+        }
+    }
     const retrievedAt = new Date();
     return {
         schemaVersion: CACHE_SCHEMA,
@@ -212,7 +226,7 @@ async function readCache() {
 }
 
 async function writeCache(value) {
-    try { await fs.promises.writeFile(CACHE_FILE, JSON.stringify(value, null, 2), 'utf8'); }
+    try { await writeJsonAtomic(CACHE_FILE, value); }
     catch (error) { console.error('[Precios estatales semanales] No se guardó caché:', error.message); }
 }
 
@@ -224,7 +238,7 @@ async function getWeeklyStateLivestockPrices({ force = false } = {}) {
     if (!memoryCache) memoryCache = await readCache();
     if (!force && cacheIsFresh(memoryCache)) return memoryCache;
     if (refreshPromise) return refreshPromise;
-    refreshPromise = generateFresh().then(async (fresh) => {
+    refreshPromise = generateFresh(memoryCache).then(async (fresh) => {
         memoryCache = fresh;
         await writeCache(fresh);
         console.log('[Precios estatales semanales] Corte actualizado; próximo domingo 11:00.');
@@ -248,6 +262,14 @@ function initWeeklyStateLivestockWarmer() {
         timer.unref?.();
     };
     arm();
+    return {
+        stop() {
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+        },
+    };
 }
 
 module.exports = {

@@ -68,10 +68,16 @@ async function getSNIIMData() {
 function initSNIIMWarmer() {
     console.log('[SNIIM] Iniciando warmer local...');
     getSNIIMData().catch(e => console.error('[SNIIM] Warmer inicial falló:', e.message));
-    setInterval(() => {
+    const timer = setInterval(() => {
         console.log('[SNIIM] Ejecutando warmer programado...');
         getSNIIMData().catch(e => console.error('[SNIIM] Warmer falló:', e.message));
     }, CACHE_TTL);
+    timer.unref?.();
+    return {
+        stop() {
+            clearInterval(timer);
+        },
+    };
 }
 
 module.exports = {

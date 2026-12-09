@@ -8,7 +8,8 @@
 const MAX_CACHE_ENTRIES = 256;
 const MAX_CACHEABLE_BYTES = 1_500_000;
 const MAX_TOTAL_CACHE_BYTES = 32 * 1024 * 1024;
-const HTML_ALLOWED_PROVIDERS = new Set(['sniim']);
+const STALE_IF_ERROR_MAX_MS = 60 * 60_000;
+const HTML_ALLOWED_PROVIDERS = new Set(['sniim', 'abasteros']);
 
 const PROVIDER_RULES = [
     { id: 'yahoo_finance', test: host => /(?:^|\.)finance\.yahoo\.com$/i.test(host), ttlMs: url => (/interval=1(?:wk|mo)/i.test(url) ? 5 * 60_000 : 90_000) },
@@ -17,6 +18,10 @@ const PROVIDER_RULES = [
     { id: 'world_bank', test: host => /(?:^|\.)worldbank\.org$/i.test(host), ttlMs: () => 15 * 60_000 },
     { id: 'eu_dg_agri', test: host => /(?:^|\.)agridata\.ec\.europa\.eu$/i.test(host), ttlMs: () => 15 * 60_000 },
     { id: 'sniim', test: host => /(?:^|\.)economia-sniim\.gob\.mx$/i.test(host), ttlMs: () => 10 * 60_000 },
+    { id: 'inegi', test: host => /(?:^|\.)inegi\.org\.mx$/i.test(host), ttlMs: () => 15 * 60_000 },
+    { id: 'porcicultura', test: host => /(?:^|\.)pecuarios\.com$/i.test(host), ttlMs: () => 10 * 60_000 },
+    { id: 'usda', test: host => /(?:^|\.)usda\.gov$/i.test(host), ttlMs: () => 15 * 60_000 },
+    { id: 'abasteros', test: host => /(?:^|\.)abasteros\.com$/i.test(host), ttlMs: () => 10 * 60_000 },
 ];
 
 const cache = new Map();
@@ -70,6 +75,7 @@ const stats = {
     cacheHits: 0,
     cacheMisses: 0,
     coalescedInFlight: 0,
+    staleFallbacks: 0,
     errors: 0,
     byProvider: {},
 };
@@ -97,6 +103,7 @@ function ensureProviderStat(id) {
             hits: 0,
             misses: 0,
             coalesced: 0,
+            staleFallbacks: 0,
             errors: 0,
             lastSuccessAt: null,
             lastErrorAt: null,
@@ -141,7 +148,10 @@ async function withMarketDataGateway(url, options = {}, fetcher) {
         cache.set(cacheKey, hit);
         return buildResponseEnvelope(hit);
     }
-    if (hit) deleteCacheEntry(cacheKey);
+    const staleCandidate = (hit && now - hit.savedAt <= Math.max(hit.ttlMs * 4, STALE_IF_ERROR_MAX_MS))
+        ? hit
+        : null;
+    if (hit && !staleCandidate) deleteCacheEntry(cacheKey);
 
     // Si el llamador pasa un AbortSignal específico ya abortado o activo, no
     // compartimos la promesa en vuelo para no cancelar a otros consumidores.
@@ -181,6 +191,11 @@ async function withMarketDataGateway(url, options = {}, fetcher) {
 
     try {
         const entry = await task;
+        if (!entry.ok && (entry.status >= 500 || entry.status === 429) && staleCandidate) {
+            stats.staleFallbacks++;
+            pStat.staleFallbacks++;
+            return { ...buildResponseEnvelope(staleCandidate), fromGatewayCache: true, staleFallback: true };
+        }
         return {
             ...buildResponseEnvelope(entry),
             fromGatewayCache: false,
@@ -189,6 +204,11 @@ async function withMarketDataGateway(url, options = {}, fetcher) {
         stats.errors++;
         pStat.errors++;
         pStat.lastErrorAt = new Date().toISOString();
+        if (staleCandidate && !options?.signal?.aborted) {
+            stats.staleFallbacks++;
+            pStat.staleFallbacks++;
+            return { ...buildResponseEnvelope(staleCandidate), fromGatewayCache: true, staleFallback: true };
+        }
         throw err;
     } finally {
         if (canCoalesce) inFlight.delete(cacheKey);
@@ -206,6 +226,7 @@ function getMarketDataGatewayStats() {
         cacheHits: stats.cacheHits,
         cacheMisses: stats.cacheMisses,
         coalescedInFlight: stats.coalescedInFlight,
+        staleFallbacks: stats.staleFallbacks,
         errors: stats.errors,
         activeInFlight: inFlight.size,
         cacheEntries: cache.size,

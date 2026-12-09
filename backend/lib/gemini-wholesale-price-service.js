@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const { CACHE_DIR } = require('./config');
+const { writeJsonAtomic } = require('./atomic-json');
 const { externalGet } = require('./http');
 const { GeminiProvider } = require('../ai/providers/gemini-provider');
 
@@ -339,7 +340,7 @@ async function readDiskCache() {
 
 async function writeCache(data) {
     try {
-        await fs.promises.writeFile(CACHE_FILE, JSON.stringify(data, null, 2), 'utf8');
+        await writeJsonAtomic(CACHE_FILE, data);
     } catch (error) {
         console.error('[Gemini precios Puebla] No se pudo guardar caché:', error.message);
     }
@@ -379,16 +380,23 @@ async function querySpecies(provider, key) {
     throw lastError;
 }
 
-async function generateFreshPrices() {
+function isPreservableQuote(prev) {
+    if (!prev?.available || !prev?.quoteDate) return false;
+    const ts = Date.parse(prev.quoteDate);
+    return Number.isFinite(ts) && (Date.now() - ts) <= MAX_QUOTE_AGE_DAYS * 86_400_000;
+}
+
+async function generateFreshPrices(previous = null) {
     const provider = new GeminiProvider();
-    if (!provider.isConfigured()) throw new Error('Gemini no está configurado.');
     const keys = Object.keys(SPECIES);
     const results = await Promise.allSettled(keys.map(async (key) => [
         key,
         key === 'egg' ? await fetchSniimPueblaEgg()
             : key === 'beef' ? await fetchAbasterosPueblaBeef()
                 : key === 'chicken' ? await fetchAbasterosPueblaChicken()
-                    : await querySpecies(provider, key),
+                    : provider.isConfigured()
+                        ? await querySpecies(provider, key)
+                        : (() => { throw new Error('Gemini no está configurado para consultar cerdo en Puebla.'); })(),
     ]));
     const prices = {};
     const allSources = [];
@@ -396,9 +404,18 @@ async function generateFreshPrices() {
     let model = null;
     results.forEach((result, index) => {
         const key = keys[index];
+        const preservePrevious = (errMsg) => {
+            errors[key] = errMsg;
+            const prev = previous?.prices?.[key];
+            if (isPreservableQuote(prev)) {
+                prices[key] = { ...prev, preserved: true, preservedReason: errMsg };
+                if (Array.isArray(prev.sources)) allSources.push(...prev.sources);
+            } else {
+                prices[key] = unavailablePrice(key, errMsg);
+            }
+        };
         if (result.status !== 'fulfilled') {
-            errors[key] = result.reason?.message || 'No se obtuvo evidencia local.';
-            prices[key] = unavailablePrice(key, errors[key]);
+            preservePrevious(result.reason?.message || 'No se obtuvo evidencia local.');
             return;
         }
         try {
@@ -407,8 +424,7 @@ async function generateFreshPrices() {
             allSources.push(...answer.sources);
             model = model || answer.model;
         } catch (error) {
-            errors[key] = error.message;
-            prices[key] = unavailablePrice(key, error.message);
+            preservePrevious(error.message);
         }
     });
     const sources = [...new Map(allSources.map((source) => [source.url, source])).values()];
@@ -435,7 +451,7 @@ async function getGeminiWholesalePrices({ force = false, background = false } = 
     if (!force && memoryCache && cacheIsFresh(memoryCache)) return memoryCache;
     if (refreshPromise) return background ? (memoryCache ? { ...memoryCache, stale: true } : unavailable()) : refreshPromise;
 
-    refreshPromise = generateFreshPrices()
+    refreshPromise = generateFreshPrices(memoryCache)
         .then(async (fresh) => {
             memoryCache = fresh;
             await writeCache(fresh);
@@ -454,10 +470,16 @@ async function getGeminiWholesalePrices({ force = false, background = false } = 
 function initGeminiWholesalePriceWarmer() {
     console.log('[Gemini precios Puebla] Iniciando actualización cada 12 horas...');
     getGeminiWholesalePrices().catch((error) => console.error('[Gemini precios Puebla] Warmer inicial:', error.message));
-    setInterval(() => {
+    const timer = setInterval(() => {
         getGeminiWholesalePrices({ force: true })
             .catch((error) => console.error('[Gemini precios Puebla] Warmer 12 h:', error.message));
     }, TTL_MS);
+    timer.unref?.();
+    return {
+        stop() {
+            clearInterval(timer);
+        },
+    };
 }
 
 module.exports = {

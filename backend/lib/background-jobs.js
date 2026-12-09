@@ -70,13 +70,13 @@ function startBackgroundJobs({
     }, 2 * 60 * 60 * 1000));
 
     const { initSNIIMWarmer } = require('./sniim-service');
-    initSNIIMWarmer();
+    registerCleanup(initSNIIMWarmer()?.stop);
     const { initProteinSourceIngestion } = require('./protein-source-ingestion');
     initProteinSourceIngestion(true);
     const { initGeminiWholesalePriceWarmer } = require('./gemini-wholesale-price-service');
-    initGeminiWholesalePriceWarmer();
+    registerCleanup(initGeminiWholesalePriceWarmer()?.stop);
     const { initWeeklyStateLivestockWarmer } = require('./weekly-state-livestock-service');
-    initWeeklyStateLivestockWarmer();
+    registerCleanup(initWeeklyStateLivestockWarmer()?.stop);
 
     // ── Proyecto Loopus · aprendizaje continuo y control de integridad ────────
     try {

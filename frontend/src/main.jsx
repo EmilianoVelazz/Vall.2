@@ -13,5 +13,8 @@ const mount=()=>createRoot(document.getElementById('root')).render(
   </BrowserRouter>
 );
 
-// Keep the prerendered home visible until its interactive module is available.
-if(window.location.pathname==='/') precargarRuta('/').then(mount,mount); else mount();
+// Keep the prerendered home and public pages visible until their interactive modules are ready.
+const isPublicContentRoute = /^\/(?:soluciones\/|metodologia$|contacto$)/.test(window.location.pathname);
+if (window.location.pathname === '/') precargarRuta('/').then(mount, mount);
+else if (isPublicContentRoute) import('./components/PublicSite.jsx').then(mount, mount);
+else mount();

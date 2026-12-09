@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useLayoutEffect } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
-import PublicPage,{NotFound} from './components/PublicSite.jsx';
+const PublicPage = lazy(() => import('./components/PublicSite.jsx'));
+const NotFound = lazy(() => import('./components/PublicSite.jsx').then((mod) => ({ default: mod.NotFound })));
 import SiteMetadata from './components/SiteMetadata.jsx';
 import publicSite from '../../shared/public-site.json';
 import RouteErrorBoundary from './components/RouteErrorBoundary.jsx';

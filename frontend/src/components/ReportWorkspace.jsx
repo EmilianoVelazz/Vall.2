@@ -1,13 +1,14 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {ReportLocaleContext,useReportText,useReportTextFor} from '../lib/reportLocale.jsx';
-import ReportAiEditor, { ReportAiGenerateAction } from './ReportAiEditor.jsx';
 import ReportDownloadMenu from './ReportDownloadMenu.jsx';
-import ReportMeetingTools from './ReportMeetingTools.jsx';
 import ReportControlIcon from './ReportControlIcon.jsx';
 import ReportDataQualityDetails from './ReportDataQualityDetails.jsx';
 import ReportLoadingState from './ReportLoadingState.jsx';
 import {isExecutivePanorama,usesPanoramaVolumes} from '../../../shared/report-panorama-edition.mjs';
 
+const ReportAiEditor = lazy(() => import('./ReportAiEditor.jsx'));
+const ReportAiGenerateAction = lazy(() => import('./ReportAiEditor.jsx').then((mod) => ({ default: mod.ReportAiGenerateAction })));
+const ReportMeetingTools = lazy(() => import('./ReportMeetingTools.jsx'));
 const ReportCreationComposer = lazy(() => import('./ReportCreationComposer.jsx'));
 const ReportCreationDialog = lazy(() => import('./ReportCreationDialog.jsx'));
 const ReportDeleteDialog = lazy(() => import('./ReportDeleteDialog.jsx'));
@@ -228,7 +229,7 @@ export default function ReportWorkspace(props) {
       <div className="erh-workbar notranslate" translate="no"><div><strong className="notranslate" translate="no">{reading?.title || cardTitle(p.active)}</strong><small className="notranslate" translate="no">{readingCut}{(creatingReport || p.active.userEdition) && <span className="erh-edition-status"> · {t(editionState)}</span>}</small></div><div className="erh-workbar-actions">
         <div className="erh-view-tools" role="group" aria-label={t('Vista del informe')}><button type="button" aria-pressed={!showPdf} onClick={()=>chooseViewMode(false)}>{t('Lectura')}</button><button type="button" disabled={outputBlocked || p.downloadingPdf || p.pdfPreviewLoading || p.aiEditorProps.pending || p.aiEditorProps.generating} aria-pressed={showPdf} onClick={()=>{chooseViewMode(true);void p.openPdfPreview();}}>{t('Ver PDF')}</button></div>
         <button type="button" className="erh-secondary-button erh-reader-ask-toggle" disabled={!canAskReader} aria-expanded={readerOpen && canAskReader} onClick={()=>setReaderOpen(open=>!open)}><Icon name="fa-book-open-reader" />{t('Consultar informe')}</button>
-        {!p.sessionChanged&&<ReportMeetingTools key={p.accountEmail+'|'+p.language+'|'+p.pdfPreviewKey} report={p.active} reading={reading} owner={p.accountEmail} language={p.language} disabled={outputBlocked||p.aiEditorProps.pending||p.aiEditorProps.generating} renderReport={p.renderReport} t={t}/>}
+        {!p.sessionChanged&&<Suspense fallback={null}><ReportMeetingTools key={p.accountEmail+'|'+p.language+'|'+p.pdfPreviewKey} report={p.active} reading={reading} owner={p.accountEmail} language={p.language} disabled={outputBlocked||p.aiEditorProps.pending||p.aiEditorProps.generating} renderReport={p.renderReport} t={t}/></Suspense>}
         {!p.sessionChanged&&!creatingReport&&<Suspense fallback={null}><ReportCutComparison key={p.accountEmail+'|'+p.area+'|'+activeKey} report={p.baseActive} owner={p.accountEmail} area={p.area} disabled={outputBlocked||p.aiEditorProps.pending||p.aiEditorProps.generating}/></Suspense>}
         <ReportDownloadMenu key={p.area+'/'+(p.active.editionId || p.active.key)} compact t={t} pdfLabel={usesPanoramaVolumes({...p.active,collection:p.area})?'Descargar tomos':'Descargar PDF'} disabled={outputBlocked || p.pdfPreviewLoading || p.aiEditorProps.pending || p.aiEditorProps.generating} busy={p.downloadingPdf || p.downloadingData} onDownload={(format,event)=>format==='pdf' ? p.downloadPdf(event) : p.downloadData(format)}>
           {p.onAnnex && <button type="button" onClick={()=>p.onAnnex(p.active)}><ReportControlIcon name="table" />{t('Ver anexos')}</button>}

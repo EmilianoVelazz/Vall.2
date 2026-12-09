@@ -17,6 +17,7 @@ export default defineConfig({
           if (normalized.includes('/node_modules/three/')) return 'vendor-three';
           if (normalized.includes('/node_modules/pdfjs-dist/')) return 'vendor-pdfjs';
           if (normalized.includes('/node_modules/animejs/')) return 'vendor-animejs';
+          if (normalized.includes('/node_modules/@google/genai/')) return 'vendor-genai';
           if (
             normalized.includes('/node_modules/react/')
             || normalized.includes('/node_modules/react-dom/')
@@ -27,14 +28,14 @@ export default defineConfig({
             return 'vendor-react';
           }
           if (normalized.endsWith('/shared/report-languages.json')) return 'report-i18n';
+          if (normalized.endsWith('/shared/report-mercolleida-markets.json')) return 'data-mercolleida';
+          if (normalized.endsWith('/shared/produccion-proteinas.mjs')) return 'data-fao-proteins';
+          if (normalized.endsWith('/shared/mexico-state-production.json')) return 'data-mexico-production';
           if (
-            normalized.endsWith('/shared/report-mercolleida-markets.json')
-            || normalized.endsWith('/shared/produccion-proteinas.mjs')
-            || normalized.endsWith('/shared/mexico-state-production.json')
-            || normalized.endsWith('/shared/mexico-annual-trade.json')
+            normalized.endsWith('/shared/mexico-annual-trade.json')
             || normalized.endsWith('/shared/report-bond-countries.json')
           ) {
-            return 'report-datasets';
+            return 'data-report-geo';
           }
           return undefined;
         },

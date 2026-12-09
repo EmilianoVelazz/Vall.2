@@ -1,6 +1,7 @@
 'use strict';
-const fs   = require('fs');
-const path = require('path');
+const fs     = require('fs');
+const path   = require('path');
+const crypto = require('crypto');
 require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
 require('./lib/tls-trust').configureSystemTrust();
 
@@ -47,6 +48,15 @@ if (process.env.TRUST_PROXY) {
     app.set('trust proxy', lowered === 'true' ? true : (lowered === 'false' || lowered === '0') ? false : (Number.isInteger(Number(rawProxy)) && Number(rawProxy) > 0 ? Number(rawProxy) : rawProxy));
 }
 app.use(securityHeaders);
+app.use((req, res, next) => {
+    const incoming = String(req.headers['x-request-id'] || '').trim();
+    const requestId = incoming.length >= 8 && incoming.length <= 64 && /^[A-Za-z0-9._-]+$/.test(incoming)
+        ? incoming
+        : crypto.randomUUID();
+    req.requestId = requestId;
+    res.setHeader('X-Request-Id', requestId);
+    next();
+});
 
 const configuredAllowedOrigins = (process.env.ALLOWED_ORIGINS || '')
     .split(',')
@@ -61,8 +71,8 @@ app.use(cors({
     },
     credentials: true,
     methods:      ['GET', 'POST', 'DELETE'],
-    allowedHeaders: ['Content-Type', 'x-refresh-secret', 'Authorization', 'X-VALL-Account', 'X-File-Name'],
-    exposedHeaders: ['X-VALL-Account', 'X-VALL-Data-Status'],
+    allowedHeaders: ['Content-Type', 'x-refresh-secret', 'Authorization', 'X-VALL-Account', 'X-File-Name', 'X-Request-Id'],
+    exposedHeaders: ['X-VALL-Account', 'X-VALL-Data-Status', 'X-Request-Id'],
 }));
 
 app.use(cookieParser());
@@ -350,8 +360,10 @@ if (require.main === module) {
         mlLabMonitor?.stop?.();
         console.log(`\n  [shutdown] Recibida señal ${signal}; cerrando conexiones activas...`);
         server.close(() => {
-            console.log('  [shutdown] Servidor HTTP cerrado limpiamente.');
-            process.exit(0);
+            require('./lib/database-connection').closeDatabasePool().finally(() => {
+                console.log('  [shutdown] Servidor HTTP y pool BD cerrados limpiamente.');
+                process.exit(0);
+            });
         });
         setTimeout(() => {
             console.warn('  [shutdown] Tiempo de gracia agotado (8s); salida forzada.');

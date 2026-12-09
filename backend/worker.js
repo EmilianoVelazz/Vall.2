@@ -46,8 +46,10 @@ function shutdown(signal) {
     clearInterval(keepAlive);
     jobs.stop();
     try { fs.unlinkSync(HEARTBEAT_FILE); } catch { /* ignorar */ }
-    console.log('  [worker-shutdown] Worker detenido limpiamente.');
-    process.exit(0);
+    require('./lib/database-connection').closeDatabasePool().finally(() => {
+        console.log('  [worker-shutdown] Worker y pool BD detenidos limpiamente.');
+        process.exit(0);
+    });
 }
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));

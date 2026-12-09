@@ -185,6 +185,9 @@ async function buildHealthPayload({ deep = false } = {}) {
     const mem = process.memoryUsage();
     const status = degradedReasons.length === 0 ? 'ok' : 'degraded';
     const marketDataGateway = require('./market-data-gateway').getMarketDataGatewayStats?.() || null;
+    const pdfCache = require('./report-pdf-cache').reportPdfCache?.snapshot?.() || null;
+    const translationCache = require('../services/report-translation').reportTranslator?.snapshot?.() || null;
+    const caches = (pdfCache || translationCache) ? { pdf: pdfCache, translation: translationCache } : null;
 
     const payload = {
         ok: status === 'ok',
@@ -195,6 +198,7 @@ async function buildHealthPayload({ deep = false } = {}) {
             reports,
             proteinMl,
             config,
+            ...(caches ? { caches } : {}),
             ...(marketDataGateway ? { marketDataGateway } : {}),
             ...(connectivity ? { connectivity } : {}),
             ...(mail ? { mail } : {}),

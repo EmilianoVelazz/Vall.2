@@ -41,6 +41,7 @@ function retainedSpanish(source,target) {
 }
 function createReportTranslator({provider=new GeminiProvider(),timeoutMs=90000,now=Date.now,onDiagnostic=()=>{}}={}) {
     const cache=new Map(),pending=new Map();
+    let hits=0,misses=0;
     function awaitWithCallerSignal(promise, signal) {
         if (!signal) return promise;
         if (signal.aborted) return Promise.reject(signal.reason || failure('REPORT_TRANSLATION_CANCELLED', 499));
@@ -57,11 +58,12 @@ function createReportTranslator({provider=new GeminiProvider(),timeoutMs=90000,n
         const scope=shared ? '__official__' : owner.toLowerCase();
         const key=crypto.createHash('sha256').update(JSON.stringify([scope,labels.language,strings])).digest('hex');
         const saved=cache.get(key);
-        if(saved && saved.expires>now()) {cache.delete(key);cache.set(key,saved);return saved.values;}
+        if(saved && saved.expires>now()) {hits++;cache.delete(key);cache.set(key,saved);return saved.values;}
         if(saved) cache.delete(key);
-        if(pending.has(key)) return awaitWithCallerSignal(pending.get(key), signal);
+        if(pending.has(key)) {hits++;return awaitWithCallerSignal(pending.get(key), signal);}
         if(!provider.isConfigured()) throw failure('REPORT_TRANSLATION_UNAVAILABLE',503);
         if(pending.size>=8) throw failure('REPORT_TRANSLATION_BUSY',429);
+        misses++;
         const work=(async()=>{
             // En traducciones compartidas (`shared: true`) no propagamos la cancelación
             // de un cliente individual al controller compartido para no abortar a otros
@@ -166,8 +168,12 @@ function createReportTranslator({provider=new GeminiProvider(),timeoutMs=90000,n
         for(const [item,key] of targets) item[key]=translateText(item[key]);
         return {report:copy,...other,...labels,translateText,source:text=>reverse.get(text) ?? text};
     }
-    return {localize};
+    const snapshot=()=>({entries:cache.size,pending:pending.size,hits,misses});
+    return {localize,snapshot};
 }
 let instance;
-const reportTranslator={localize:(...args)=>(instance ||= createReportTranslator()).localize(...args)};
+const reportTranslator={
+    localize:(...args)=>(instance ||= createReportTranslator()).localize(...args),
+    snapshot:()=>(instance ||= createReportTranslator()).snapshot(),
+};
 module.exports={createReportTranslator,reportTranslator};

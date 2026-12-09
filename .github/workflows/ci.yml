@@ -6,9 +6,93 @@ on:
   pull_request:
 
 jobs:
-  verify:
+  lint-and-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint, build and structure audit
+        run: |
+          npm run lint
+          npm run build
+          npm run test:structure
+
+  security-auth-billing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Security, auth, billing and admin suites
+        run: |
+          npm run test:security
+          npm run test:auth:security
+          npm run test:billing
+          node scripts/test-admin-loopus.cjs
+
+  orion-ml-proteins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: ORION, AI, forecast and proteins suites
+        run: |
+          npm run test:smart-data
+          npm run test:orion:knowledge
+          npm run evaluate:orion:heldout
+          npm run test:orion:mcp
+          npm run test:orion:quality
+          npm run evaluate:orion
+          node scripts/test-orion-resilience.cjs
+          npm run test:intelligence
+          npm run test:forecast
+          npm run test:proteins
+          npm run test:ml:publication
+          npm run test:ml:integration
+          node scripts/test-report-reader-agent.cjs
+
+  reports-news-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -30,33 +114,9 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Lint and production build
+      - name: Build, news, SEO and reports suites
         run: |
-          npm run lint
           npm run build
-
-      - name: Security and authentication suites
-        run: |
-          npm run test:security
-          npm run test:auth:security
-          node scripts/test-admin-loopus.cjs
-
-      - name: ORION, AI, forecast and proteins suites
-        run: |
-          npm run test:smart-data
-          npm run test:orion:knowledge
-          npm run evaluate:orion:heldout
-          npm run test:orion:mcp
-          npm run test:orion:quality
-          npm run evaluate:orion
-          node scripts/test-orion-resilience.cjs
-          npm run test:intelligence
-          npm run test:forecast
-          npm run test:proteins
-          node scripts/test-report-reader-agent.cjs
-
-      - name: News, SEO, reports and email suites
-        run: |
           npm run test:news
           npm run test:seo
           npm run test:reports:argon

@@ -73,4 +73,11 @@ async function connectDatabase() {
     };
 }
 
-module.exports = { connectDatabase, databaseConfig, databaseTls, mysqlTlsOptions, isMariaDbConfigured };
+async function closeDatabasePool() {
+    if (!pool) return;
+    const active = pool;
+    pool = null;
+    await active.end().catch(() => {});
+}
+
+module.exports = { connectDatabase, closeDatabasePool, databaseConfig, databaseTls, mysqlTlsOptions, isMariaDbConfigured };

@@ -142,7 +142,7 @@ export default function ExecutiveReportsHub({onAnnex, visible = true}) {
     setDeliveryOpen(false);setDeliveryFeedback({kind:'',message:''});setSendingEmail(false);setSchedulingEmail(false);
     setMailStatus(null);setMailStatusLoading(false);
     setRecipientChoice({mode:'account',email:''});
-  }, [accountEmail,area,pdfCache]);
+  }, [accountEmail,area,pdfCache,setMailStatus,setMailStatusLoading]);
 
   const [contentDraft,setContentDraft]=useState(null);
   const draftRef = useRef(null);
@@ -168,7 +168,7 @@ export default function ExecutiveReportsHub({onAnnex, visible = true}) {
     for(const request of [aiRequest,libraryRequest,editionRequest,deleteRequest,deliveryRequest,previewRequest,downloadRequest]) request.current?.abort();
     reader?.stop?.().catch(()=>{});setReader(null);setEmailSchedules([]);
     setCreationOpen(false);setDeliveryOpen(false);setDeleteTarget(null);setPreviewOpen(false);
-  },[saveIssue,reader,pdfCache]);
+  },[saveIssue,reader,pdfCache,setEmailSchedules]);
   useEffect(()=>()=>{ for (const request of [aiRequest, libraryRequest, editionRequest, saveRequest, deleteRequest, deliveryRequest, previewRequest, downloadRequest]) request.current?.abort(); },[]);
 
   useEffect(()=>{

@@ -14,6 +14,8 @@ function createReportPdfCache({
     const entries = new Map();
     const pending = new Map();
     let bytes = 0;
+    let hits = 0;
+    let misses = 0;
 
     function remove(key) {
         const entry = entries.get(key);
@@ -32,12 +34,17 @@ function createReportPdfCache({
 
         const hit = entries.get(key);
         if (hit && hit.expires > now()) {
+            hits++;
             entries.delete(key);
             entries.set(key, hit);
             return hit.bytes;
         }
         if (hit) remove(key);
-        if (pending.has(key)) return pending.get(key);
+        if (pending.has(key)) {
+            hits++;
+            return pending.get(key);
+        }
+        misses++;
 
         const request = Promise.resolve()
             .then(load)
@@ -63,7 +70,7 @@ function createReportPdfCache({
 
     return {
         getOrCreate,
-        snapshot: () => ({ entries: entries.size, bytes, pending: pending.size }),
+        snapshot: () => ({ entries: entries.size, bytes, pending: pending.size, hits, misses }),
     };
 }
 

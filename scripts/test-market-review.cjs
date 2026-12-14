@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert');
-const { buildDeterministicReview, normalizeModelReview, validateSniimSnapshot } = require('../backend/ai/ml-unsupervised');
+const { buildDeterministicReview, normalizeModelReview, validateSniimSnapshot, projectFirstSaleToRegional } = require('../backend/ai/ml-unsupervised');
 
 const snapshot = {
     sniim: {
@@ -34,3 +34,21 @@ for (const invalid of [null, '', false]) {
     const malformed = structuredClone(snapshot.sniim); malformed.cerdo.centro = invalid;
     assert(validateSniimSnapshot(malformed).some(issue => issue.metric === 'cerdo.centro' && issue.code === 'MISSING_VALUE'));
 }
+
+const projected = projectFirstSaleToRegional({
+    ts: 1765000000000,
+    data: {
+        source: 'SNIIM · mercado nacional',
+        prices: {
+            pork: { states: [{ stateCode: 'SON', price: 44 }, { stateCode: 'JAL', price: 46 }, { stateCode: 'YUC', price: 48 }] },
+            beef: { states: [{ stateCode: 'CHH', price: 82 }, { stateCode: 'PUE', price: 85 }, { stateCode: 'VER', price: 80 }] },
+            chicken: { states: [{ stateCode: 'NLE', price: 54 }, { stateCode: 'CMX', price: 56 }, { stateCode: 'OAX', price: 58 }] },
+            egg: { states: [{ stateCode: 'DUR', price: 36 }, { stateCode: 'GUA', price: 38 }, { stateCode: 'TAB', price: 40 }] },
+        },
+    },
+});
+assert.equal(projected._meta.real_time, true);
+assert.equal(projected.cerdo.norte, 44);
+assert.equal(projected.cerdo.centro, 46);
+assert.equal(projected.cerdo.sur, 48);
+assert.equal(validateSniimSnapshot(projected).length, 0);

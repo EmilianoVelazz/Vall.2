@@ -29,7 +29,7 @@ export const DARK_PILOT = '/assets/css/dark-pilot.css?v=16';
 /** Capa de datos heredada: casi todas las secciones la necesitan. */
 export const DATOS = [
   '/assets/js/api-keys.js?v=5',
-  '/assets/js/data-service.js?v=23',
+  '/assets/js/data-service.js?v=24',
 ];
 export const CHART_JS='/assets/js/vendor/chart.umd.js?v=2';
 export const LIGHTWEIGHT_CHARTS='/assets/js/vendor/lightweight-charts.standalone.production.js?v=1';

@@ -4055,10 +4055,14 @@
         } finally { button.disabled = false; }
     }
 
+    let _favroDisposed = false;
+    const _favroAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
     async function stopExecutiveReading() {
         const reader = executiveLiveReader;
         executiveLiveReader = null;
         await reader?.stop?.().catch(() => {});
+        if (_favroDisposed) return;
         executiveStatus('Lectura detenida.');
         document.querySelector('#fin-exec-report [data-fin-exec-listen]')?.replaceChildren(Object.assign(document.createElement('i'), { className: 'fas fa-headphones', ariaHidden: 'true' }), document.createTextNode(' Escuchar con ORION'));
     }
@@ -4076,15 +4080,19 @@
         try {
             const reader = await bridge.start({
                 captureMicrophone: false,
-                onState: state => executiveStatus({ connecting: 'Conectando con ORION…', listening: 'ORION está listo para leer el informe.', speaking: 'ORION está leyendo el informe…' }[state] || 'Lectura finalizada.'),
-                onError: message => { executiveLiveReader = null; executiveStatus(`Lectura no disponible: ${message}`); },
+                onState: state => { if (!_favroDisposed) executiveStatus({ connecting: 'Conectando con ORION…', listening: 'ORION está listo para leer el informe.', speaking: 'ORION está leyendo el informe…' }[state] || 'Lectura finalizada.'); },
+                onError: message => { executiveLiveReader = null; if (!_favroDisposed) executiveStatus(`Lectura no disponible: ${message}`); },
             });
+            if (_favroDisposed) {
+                await reader?.stop?.().catch(() => {});
+                return;
+            }
             executiveLiveReader = reader;
             button.innerHTML = '<i class="fas fa-stop" aria-hidden="true"></i> Detener lectura';
             reader.speak(`Lee en voz alta este informe financiero de forma clara, natural y profesional. No agregues cifras, fuentes ni consejos que no estén en el texto. ${executiveText(activeExecutiveReport)}`);
         } catch (error) {
-            executiveStatus(error.message || 'No se pudo iniciar ORION.');
-        } finally { button.disabled = false; }
+            if (!_favroDisposed) executiveStatus(error.message || 'No se pudo iniciar ORION.');
+        } finally { if (!_favroDisposed) button.disabled = false; }
     }
 
     function renderExecutiveReports(payload) {
@@ -4112,14 +4120,16 @@
     }
 
     async function loadExecutiveReports() {
-        if (executiveReportsLoaded) return;
+        if (executiveReportsLoaded || _favroDisposed) return;
         try {
-            const response = await fetch('/api/finance-executive-reports', { credentials: 'include' });
+            const response = await fetch('/api/finance-executive-reports', { credentials: 'include', ...(_favroAbort ? { signal: _favroAbort.signal } : {}) });
             const payload = await response.json();
+            if (_favroDisposed) return;
             if (!response.ok || !payload.success) throw new Error(payload.error || 'No disponible');
             executiveReportsLoaded = true;
             renderExecutiveReports(payload);
         } catch (error) {
+            if (_favroDisposed || error?.name === 'AbortError') return;
             const host = $('fin-exec-report');
             if (host) host.replaceChildren(execElement('p', '', 'No fue posible cargar el último corte. Puedes continuar usando los tableros de Finanzas.'));
         }
@@ -4164,6 +4174,8 @@
        lienzos y sus propios observadores, y dejarlos vivos retiene memoria del
        tamaño de la serie. */
     function desmontar() {
+        _favroDisposed = true;
+        _favroAbort?.abort();
         stopExecutiveReading();
         _limpieza.splice(0).forEach((soltar) => { try { soltar(); } catch { /* ya suelto */ } });
 

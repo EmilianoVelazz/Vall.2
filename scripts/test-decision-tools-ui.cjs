@@ -26,6 +26,7 @@ async function main(){
   if(req.path==='/report-export')return res.type('application/pdf').send(pdf);
   if(routes[req.path])return res.json({success:true,data:collections[routes[req.path]],accountEmail:owner});
   if(req.path==='/sniim/primer-mercado')return res.json(firstSale);
+  if(req.path==='/sniim/historico')return res.json({available:true,days:90,stateCode:req.query.state,series:[{key:'ui-history',identity:{productId:'poultry',market:'Mercado de prueba',category:'Mayoreo',unit:'MXN/kg',frequency:'daily'},points:[{date:new Date(Date.now()-86400000).toISOString().slice(0,10),value:42},{date:new Date().toISOString().slice(0,10),value:44}]}]});
   if(req.path==='/report-history')return res.json({success:true,accountEmail:owner,data:[{id:priorId,collection:'finance',key:'equities',title:report.title,generatedAt:previous.generatedAt}]});
   if(req.path==='/report-history/'+priorId)return res.json({success:true,accountEmail:mismatch?'other-fixture@example.invalid':owner,data:previous});
   if(req.path==='/marranas'||req.path==='/vall-proteinas'){
@@ -74,6 +75,11 @@ async function main(){
   assert.equal(await page.evaluate(()=>sessionStorage.getItem('vn_orion_report_handoff_v1')),null,'ORION consume el contexto de una sola vez');
   assert.equal(await page.locator('#vaiMessages').locator('.vai-message.user').count(),0,'El contexto queda listo para revisar; no se envía al chat automáticamente');
   await page.setViewportSize({width:1440,height:1050});await page.goto(origin+'/mercado-proteinas');
+  const physicalState=firstSale.prices.chicken.states[0];assert(physicalState?.stateCode,'The UI fixture needs a state price');
+  await page.getByLabel('Filtrar cotizaciones físicas por entidad').selectOption(physicalState.stateCode);
+  await page.locator('.mp-freshness.stale').waitFor();
+  await page.getByRole('img',{name:/Histórico de Pollo en Mercado de prueba/}).waitFor();
+  assert.equal(await page.locator('.mp-history-line').count(),1,'The verified physical history should render as a separate line');
   const track=page.locator('section[aria-labelledby="forecast-track-title"]');await track.waitFor();assert((await track.innerText()).includes('Todavía no hay resultados prospectivos'));assert((await track.innerText()).includes('11 objetivos registrados'));
   evaluated=true;await page.reload();await track.getByText('Resultados evaluados',{exact:false}).waitFor();
   assert((await track.innerText()).includes('50%'));await track.getByText('Ver las últimas comparaciones publicadas').click();await track.getByText('SYNTHETIC-UI-ONLY',{exact:false}).waitFor();

@@ -26,6 +26,12 @@
 if (window.VNFinanzas && window.VNFinanzas.desmontar) window.VNFinanzas.desmontar();
 
 var _vnFinLimpieza = [];
+var _vnFinAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+if (_vnFinAbortCtrl) {
+    _vnFinLimpieza.push(function () {
+        if (_vnFinAbortCtrl) { _vnFinAbortCtrl.abort(); _vnFinAbortCtrl = null; }
+    });
+}
 
 function _vnFinEscHtml(value) {
     return String(value ?? '')
@@ -1041,7 +1047,7 @@ function rds2ShowTip(card, idx) {
     if (r.bottom + tipH + 14 > window.innerHeight) top = r.top + window.scrollY - tipH - 7;
     tip.style.left = Math.max(4, left) + 'px';
     tip.style.top  = top + 'px';
-    setTimeout(() => _vnFinEscuchar(document, 'click', function _d(e){ if(!card.contains(e.target)){tip.style.display='none';tip.dataset.openFor='';} document.removeEventListener('click',_d); }), 60);
+    _vnFinDemorar(() => _vnFinEscuchar(document, 'click', function _d(e){ if(!card.contains(e.target)){tip.style.display='none';tip.dataset.openFor='';} document.removeEventListener('click',_d); }), 60);
 }
 
 function openRawMetricReport(idx) {
@@ -1326,13 +1332,13 @@ function updateFxHistoryModeNote(message, warning = false, temporary = false) {
     note.innerHTML = `<i class="fas ${warning ? 'fa-triangle-exclamation' : 'fa-circle-info'}" aria-hidden="true"></i>${message || fallback}`;
     if (_fxHistoryNoteTimer) clearTimeout(_fxHistoryNoteTimer);
     if (temporary) {
-        _fxHistoryNoteTimer = setTimeout(() => updateFxHistoryModeNote(), 2800);
+        _fxHistoryNoteTimer = _vnFinDemorar(() => updateFxHistoryModeNote(), 2800);
     }
 }
 
 async function fetchFxHistory(ticker) {
     const params = FX_HISTORY_PERIODS[_fxHistoryState.period] || FX_HISTORY_PERIODS['1y'];
-    const response = await fetch(`/api/stock-history?ticker=${encodeURIComponent(ticker)}&range=${params.range}&interval=${params.interval}`);
+    const response = await fetch(`/api/stock-history?ticker=${encodeURIComponent(ticker)}&range=${params.range}&interval=${params.interval}`, _vnFinAbortCtrl ? { signal: _vnFinAbortCtrl.signal } : undefined);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     const candles = Array.isArray(data?.candles) ? data.candles.filter(item => Number.isFinite(+item.close)) : [];
@@ -2454,7 +2460,7 @@ function renderCountryFactsheet(data) {
             .sort((a, b) => String(a.country).localeCompare(String(b.country), 'es'))
             // Sin bandera: Windows no renderiza los indicadores regionales como
             // bandera y salen dos letras minúsculas que parecen una errata.
-            .map(entry => `<option value="${entry.key}">${entry.country}</option>`)
+            .map(entry => `<option value="${_vnFinEscHtml(entry.key)}">${_vnFinEscHtml(entry.country)}</option>`)
             .join('');
     }
     if (!list.some(entry => entry.key === _cfCountry)) _cfCountry = list[0].key;
@@ -2500,10 +2506,10 @@ function renderCountryFactsheet(data) {
     hero.className = 'cf-hero tone-' + heroTone;
     hero.innerHTML = `
         <div class="cf-hero-id">
-            <span class="cf-flag">${entry.flag || '🌐'}</span>
+            <span class="cf-flag">${_vnFinEscHtml(entry.flag || '🌐')}</span>
             <div class="cf-identity-txt">
-                <strong>${entry.country}</strong>
-                <small>${entry.source || 'Fuente no declarada'}</small>
+                <strong>${_vnFinEscHtml(entry.country)}</strong>
+                <small>${_vnFinEscHtml(entry.source || 'Fuente no declarada')}</small>
             </div>
         </div>
         <div class="cf-hero-figure">
@@ -2512,12 +2518,12 @@ function renderCountryFactsheet(data) {
         </div>
         <div class="cf-hero-meta">
             <div><span>Cierre previo</span><b>${heroBond?.prev == null ? '—' : Number(heroBond.prev).toFixed(2) + '%'}</b></div>
-            <div><span>Región</span><b>${regionNames[regionKey]}</b></div>
-            <div><span>Plazo</span><b>${heroBond?.maturity || '—'}</b></div>
+            <div><span>Región</span><b>${_vnFinEscHtml(regionNames[regionKey] || 'Global')}</b></div>
+            <div><span>Plazo</span><b>${_vnFinEscHtml(heroBond?.maturity || '—')}</b></div>
         </div>
         <div class="cf-hero-foot">
-            <span class="cf-hero-inst">${heroBond ? heroBond.label : '—'}</span>
-            <em class="${badge.cls}">${badge.txt}</em>
+            <span class="cf-hero-inst">${heroBond ? _vnFinEscHtml(heroBond.label) : '—'}</span>
+            <em class="${badge.cls}">${_vnFinEscHtml(badge.txt)}</em>
         </div>`;
 
     // Barra de posición: mismo eje y misma paleta divergente que la Mesa, para
@@ -2550,7 +2556,7 @@ function renderCountryFactsheet(data) {
                 const current = item.key === _cfCountry;
                 return `<div class="cf-nb${current ? ' is-current' : ''}">
                     <span>#${itemRank + 1}</span>
-                    <b>${item.country}</b>
+                    <b>${_vnFinEscHtml(item.country)}</b>
                     <em>${item.yield.toFixed(2)}%</em>
                 </div>`;
             }).join('')}`;
@@ -2563,8 +2569,8 @@ function renderCountryFactsheet(data) {
         const move = bond.prev == null ? null : (Number(bond.yield) - Number(bond.prev)) * 100;
         const cls = move == null ? 'flat' : move > 0.5 ? 'up' : move < -0.5 ? 'down' : 'flat';
         return `<div class="cf-row">
-            <span class="cf-inst">${bond.label}${bond.indicative ? '<b class="cf-ref" title="Valor de referencia fijo: no proviene de una fuente en vivo">ref.</b>' : ''}</span>
-            <span class="cf-mat">${bond.maturity || '—'}</span>
+            <span class="cf-inst">${_vnFinEscHtml(bond.label)}${bond.indicative ? '<b class="cf-ref" title="Valor de referencia fijo: no proviene de una fuente en vivo">ref.</b>' : ''}</span>
+            <span class="cf-mat">${_vnFinEscHtml(bond.maturity || '—')}</span>
             <span class="cf-yld">${Number(bond.yield).toFixed(2)}%</span>
             <span class="cf-prev">${bond.prev == null ? '—' : Number(bond.prev).toFixed(2) + '%'}</span>
             <span class="cf-chg ${cls}">${move == null ? '—' : `${move > 0 ? '+' : ''}${move.toFixed(0)} pb`}</span>
@@ -2697,7 +2703,6 @@ function renderGlobalBondBoard(data) {
         const changeText = change == null ? '—' : `${change > 0 ? '+' : change < 0 ? '−' : ''}${Math.abs(change).toFixed(0)} pb`;
         const tierLabel = tone === 'high' ? 'Prima alta' : tone === 'low' ? 'Prima baja' : 'Zona media';
         const safeKey = _vnFinEscHtml(String(point.key || '').replace(/[^a-zA-Z0-9_-]/g, ''));
-        const safeLabelAttr = _vnFinEscHtml(String(point.bond.label || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
         const safeCountry = _vnFinEscHtml(point.country);
         const safeFlag = _vnFinEscHtml(point.flag);
         const safeBondLabel = _vnFinEscHtml(point.bond.label);
@@ -2709,7 +2714,7 @@ function renderGlobalBondBoard(data) {
         const spreadIntensity = .14 + Math.min(1, Math.abs(spread) / Math.max(max - median, median - min, .01)) * .28;
         const spreadColor = spread > 0 ? `rgba(177,75,89,${spreadIntensity.toFixed(2)})` : spread < 0 ? `rgba(63,119,157,${spreadIntensity.toFixed(2)})` : 'rgba(124,139,150,.12)';
         const globalRank = points.findIndex(item => item.key === point.key) + 1;
-        return `<article class="sov-matrix-row tone-${tone}" role="button" tabindex="0" aria-label="${safeCountry}, rendimiento ${point.yield.toFixed(2)} por ciento" onclick="openBondDetail('${safeKey}','${safeLabelAttr}')" onkeydown="reportCardKey(event,()=>openBondDetail('${safeKey}','${safeLabelAttr}'))">
+        return `<article class="sov-matrix-row tone-${tone}" role="button" tabindex="0" aria-label="${safeCountry}, rendimiento ${point.yield.toFixed(2)} por ciento" data-bond-key="${safeKey}" data-bond-label="${safeBondLabel}">
             <span class="sov-mx-country"><i>${safeFlag}</i><span><strong>${safeCountry}</strong><small>${safeRegionLabel} · ${safeBondLabel}</small></span></span>
             <span class="sov-mx-cell" style="--sov-cell:${yieldColor}"><strong>${point.yield.toFixed(2)}%</strong><small>${tierLabel}</small></span>
             <span class="sov-mx-cell is-neutral"><strong>${point.prev == null ? '—' : point.prev.toFixed(2) + '%'}</strong><small>Referencia anterior</small></span>
@@ -2718,6 +2723,21 @@ function renderGlobalBondBoard(data) {
             <span class="sov-mx-rank"><strong>#${globalRank}</strong><small>de ${points.length}</small></span>
         </article>`;
     }).join('') || '<div class="sovereign-board-empty"><i class="fas fa-filter-circle-xmark"></i><strong>Sin países en este filtro</strong><span>Selecciona otra región para continuar.</span></div>';
+    if (!board.dataset.bondEventsBound) {
+        board.dataset.bondEventsBound = '1';
+        board.addEventListener('click', event => {
+            const row = event.target.closest('[data-bond-key][data-bond-label]');
+            if (row && board.contains(row)) openBondDetail(row.dataset.bondKey, row.dataset.bondLabel);
+        });
+        board.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            const row = event.target.closest('[data-bond-key][data-bond-label]');
+            if (row && board.contains(row)) {
+                event.preventDefault();
+                openBondDetail(row.dataset.bondKey, row.dataset.bondLabel);
+            }
+        });
+    }
 }
 
 function _renderBondsData(data, isRef) {
@@ -2737,12 +2757,20 @@ function _renderBondsData(data, isRef) {
             // Para bonos: yield sube = malo (rojo); yield baja = bueno (verde)
             const trendCls = diff == null ? 'trend-flat' : diff > 0.005 ? 'trend-up' : diff < -0.005 ? 'trend-down' : 'trend-flat';
             const chg  = isRef ? 'ref.' : (diff != null ? (diff > 0 ? '▲' : '▼') + Math.abs(diff).toFixed(2) : '—');
-            return `<div class="bond-pill ${trendCls}" title="Ver desglose ${b.label}" onclick="openBondDetail('us','${b.label}')">
-                <span class="bp-mat">${b.label}</span>
+            const safeLabel = _vnFinEscHtml(b.label);
+            return `<div class="bond-pill ${trendCls}" title="Ver desglose ${safeLabel}" data-bond-key="us" data-bond-label="${safeLabel}">
+                <span class="bp-mat">${safeLabel}</span>
                 <span class="bp-yld">${yld}</span>
                 <span class="bp-chg ${cls}">${chg}</span>
             </div>`;
         }).join('');
+        if (!usEl.dataset.bondEventsBound) {
+            usEl.dataset.bondEventsBound = '1';
+            usEl.addEventListener('click', event => {
+                const pill = event.target.closest('[data-bond-key][data-bond-label]');
+                if (pill && usEl.contains(pill)) openBondDetail(pill.dataset.bondKey, pill.dataset.bondLabel);
+            });
+        }
     }
     if (usEntry?.bonds && !isRef) {
         const b2  = usEntry.bonds.find(b => b.label === '2Y' || b.label === '2A');
@@ -2777,7 +2805,9 @@ function updateDebtDashboard(data, isRef) {
     const rate = value => value == null ? '—' : Number(value).toFixed(2) + '%';
     const spreadText = value => value == null ? '—' : `${value >= 0 ? '+' : ''}${value.toFixed(2)} pp`;
     const change = bond => {
-        if (isRef || bond?.yield == null || bond?.prev == null) return isRef ? 'Dato de referencia' : 'Cambio pendiente';
+        if (isRef || bond?.fallback || bond?.isReference || bond?.yield == null || bond?.prev == null) {
+            return (isRef || bond?.fallback || bond?.isReference) ? 'Dato de referencia' : 'Cambio pendiente';
+        }
         const diff = bond.yield - bond.prev;
         return `${diff > 0 ? '▲ +' : diff < 0 ? '▼ ' : ''}${Math.abs(diff).toFixed(2)} pp sesión`;
     };
@@ -2868,13 +2898,22 @@ async function loadBonds() {
         clearTimeout(tmr);
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const data = await r.json();
+        const dataStatus = (r.headers?.get?.('X-VALL-Data-Status') || '').toLowerCase();
+        const allFallback = dataStatus === 'fallback';
         if (loading) loading.style.display = 'none';
         _bondData = data;
         _syncCentralBanksFromBondData(data);
-        _renderBondsData(data, false);
+        _renderBondsData(data, allFallback);
         updateGeneralKPIs();
         const upd = document.getElementById('bonds-upd');
-        if (upd) upd.textContent = 'Act. ' + new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+        if (upd) {
+            const hhmm = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+            upd.textContent = allFallback
+                ? 'Referencia · en vivo no disponible'
+                : dataStatus === 'partial'
+                    ? `Act. ${hhmm} · con referencias`
+                    : `Act. ${hhmm}`;
+        }
     } catch (e) {
         clearTimeout(tmr);
         console.error('loadBonds error:', e.message);
@@ -3976,10 +4015,21 @@ async function loadSectorBoard() {
     if (_sectorBoardLoading) return _sectorBoardLoading;
     _sectorBoardLoading = (async () => {
         const cacheKey = 'vn_sector_board_v2';
+        const universeByTicker = new Map(SECTOR_UNIVERSE.map(asset => [asset.t, asset]));
         let cached = null;
+        let cachedRows = [];
         try { cached = JSON.parse(localStorage.getItem(cacheKey)); } catch {}
         if (Array.isArray(cached?.rows) && cached.rows.length) {
-            _sectorRows = cached.rows;
+            cachedRows = cached.rows
+                .map(row => {
+                    const known = row && typeof row.t === 'string' ? universeByTicker.get(row.t) : null;
+                    const pct = Number(row?.pct);
+                    return known && Number.isFinite(pct) ? { ...known, pct } : null;
+                })
+                .filter(Boolean);
+        }
+        if (cachedRows.length) {
+            _sectorRows = cachedRows;
             _sectorBoardStale = Date.now() - Number(cached.ts || 0) > 15 * 60 * 1000;
             paintSectorBoard();
             if (!_sectorBoardStale) return;
@@ -3992,13 +4042,13 @@ async function loadSectorBoard() {
             batch.forEach((asset, index) => {
                 const data = results[index].status === 'fulfilled' ? results[index].value : null;
                 const pct = data?.meta?.regularMarketChangePercent;
-                if (typeof pct === 'number') fetched.push({ ...asset, pct });
+                if (typeof pct === 'number' && Number.isFinite(pct)) fetched.push({ ...asset, pct });
             });
             if (start + 4 < SECTOR_UNIVERSE.length) await new Promise(resolve => setTimeout(resolve, 240));
         }
 
         if (fetched.length) {
-            const byTicker = new Map((cached?.rows || []).map(row => [row.t, row]));
+            const byTicker = new Map(cachedRows.map(row => [row.t, row]));
             fetched.forEach(row => byTicker.set(row.t, row));
             _sectorRows = SECTOR_UNIVERSE.map(asset => byTicker.get(asset.t)).filter(Boolean);
             _sectorBoardStale = fetched.length < Math.ceil(SECTOR_UNIVERSE.length * .6);
@@ -4047,9 +4097,9 @@ function paintSectorBoard() {
         <div class="sb-summary ${breadth >= 60 ? 'up' : breadth <= 40 ? 'down' : ''}">
             <span>Amplitud</span><strong>${breadth}% al alza</strong><small>${up} de ${rows.length} emisoras</small></div>
         <div class="sb-summary ${tone(best.avg)}">
-            <span>Liderazgo sectorial</span><strong>${best.name} · ${sign(best.avg)}</strong><small>Rezagado: ${worst.name} · ${sign(worst.avg)}</small></div>
+            <span>Liderazgo sectorial</span><strong>${_vnFinEscHtml(best.name)} · ${sign(best.avg)}</strong><small>Rezagado: ${_vnFinEscHtml(worst.name)} · ${sign(worst.avg)}</small></div>
         <div class="sb-summary">
-            <span>Dispersión de la sesión</span><strong>${dispersion.toFixed(2)} pp</strong><small>${sorted[0].n} frente a ${sorted[sorted.length - 1].n}</small></div>`);
+            <span>Dispersión de la sesión</span><strong>${dispersion.toFixed(2)} pp</strong><small>${_vnFinEscHtml(sorted[0].n)} frente a ${_vnFinEscHtml(sorted[sorted.length - 1].n)}</small></div>`);
 
     if (statusEl) {
         statusEl.textContent = `${rows.length} emisoras · ${sectors.length} sectores${_sectorBoardStale ? ' · última lectura' : ''}`;
@@ -4066,11 +4116,15 @@ function paintSectorBoard() {
         <div class="sb-donut" style="background:conic-gradient(${stops})" role="img" aria-label="Distribución de ${rows.length} emisoras entre ${sectors.length} sectores">
             <div class="sb-donut-center"><strong>${rows.length}</strong><small>emisoras</small></div>
         </div>
-        <div class="sb-legend">${sectors.map((sector, index) => `
+        <div class="sb-legend">${sectors.map((sector, index) => {
+            const safeName = _vnFinEscHtml(sector.name);
+            const targetFilter = _vnFinEscHtml(_sectorFilter === sector.name ? 'all' : sector.name);
+            return `
             <button type="button" class="${_sectorFilter === sector.name ? 'is-active' : ''}" style="--sb-sector-color:${palette[index % palette.length]}"
-                    onclick="setSectorFilter('${_sectorFilter === sector.name ? 'all' : sector.name}')" aria-pressed="${_sectorFilter === sector.name}">
-                <i aria-hidden="true"></i><em>${sector.name}</em><strong>${(sector.n / rows.length * 100).toFixed(0)}%</strong>
-            </button>`).join('')}</div>`);
+                    data-sector-filter="${targetFilter}" aria-pressed="${_sectorFilter === sector.name}">
+                <i aria-hidden="true"></i><em>${safeName}</em><strong>${(sector.n / rows.length * 100).toFixed(0)}%</strong>
+            </button>`;
+        }).join('')}</div>`);
 
     // ── 2. Sectores. La barra crece desde el cero, no desde el mínimo, para
     //      que el signo y la magnitud se lean sin traducir. ──────────────────
@@ -4078,11 +4132,12 @@ function paintSectorBoard() {
     setHTML('sb-sectors', sectors.map(sector => {
         const width = Math.max(2, Math.abs(sector.avg) / maxAbs * 50);
         const dir = sector.avg >= 0 ? 'up' : 'down';
+        const safeName = _vnFinEscHtml(sector.name);
+        const targetFilter = _vnFinEscHtml(_sectorFilter === sector.name ? 'all' : sector.name);
         return `<div class="sb-sector ${tone(sector.avg)}${_sectorFilter === sector.name ? ' is-active' : ''}"
                      role="button" tabindex="0"
-                     onclick="setSectorFilter('${_sectorFilter === sector.name ? 'all' : sector.name}')"
-                     onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setSectorFilter('${_sectorFilter === sector.name ? 'all' : sector.name}')}">
-            <span class="sb-sector-name">${sector.name}</span>
+                     data-sector-filter="${targetFilter}">
+            <span class="sb-sector-name">${safeName}</span>
             <span class="sb-sector-track"><i class="${dir}" style="width:${width.toFixed(2)}%"></i></span>
             <span class="sb-sector-pct">${sign(sector.avg)}</span>
         </div>`;
@@ -4096,15 +4151,50 @@ function paintSectorBoard() {
             const item = sector.items[index];
             if (!item) return '<span class="sb-cell-empty">—</span>';
             const strength = (.38 + Math.min(1, Math.abs(item.pct) / Math.max(dispersion, .01)) * .48).toFixed(2);
+            const safeTicker = _vnFinEscHtml(item.t);
+            const safeLabel = _vnFinEscHtml(item.n);
             return `<button type="button" class="sb-cell ${tone(item.pct)}" style="--sb-strength:${strength}"
-                    onclick="openTickerInLab('${item.t}')" title="${item.n} · ${item.t} · ${sign(item.pct)}"
-                    aria-label="Abrir ${item.n}, ${item.t}, variación ${sign(item.pct)}">
-                <strong>${sign(item.pct)}</strong><small>${item.t}</small></button>`;
+                    data-ticker="${safeTicker}" title="${safeLabel} · ${safeTicker} · ${sign(item.pct)}"
+                    aria-label="Abrir ${safeLabel}, ${safeTicker}, variación ${sign(item.pct)}">
+                <strong>${sign(item.pct)}</strong><small>${safeTicker}</small></button>`;
         }).join('');
-        return `<div class="sb-matrix-row"><span class="sb-matrix-label">${sector.name}</span>${cells}</div>`;
+        return `<div class="sb-matrix-row"><span class="sb-matrix-label">${_vnFinEscHtml(sector.name)}</span>${cells}</div>`;
     }).join('');
     setHTML('sb-heatmap', `<div class="sb-matrix" style="--sb-columns:${maxColumns}">
         <div class="sb-matrix-row sb-matrix-head"><span>Sector</span>${header}</div>${matrixRows}</div>`);
+
+    const donutHost = document.getElementById('sb-donut');
+    if (donutHost && !donutHost.dataset.sbEventsBound) {
+        donutHost.dataset.sbEventsBound = '1';
+        donutHost.addEventListener('click', event => {
+            const btn = event.target.closest('[data-sector-filter]');
+            if (btn && donutHost.contains(btn)) setSectorFilter(btn.dataset.sectorFilter);
+        });
+    }
+    const sectorsHost = document.getElementById('sb-sectors');
+    if (sectorsHost && !sectorsHost.dataset.sbEventsBound) {
+        sectorsHost.dataset.sbEventsBound = '1';
+        sectorsHost.addEventListener('click', event => {
+            const row = event.target.closest('[data-sector-filter]');
+            if (row && sectorsHost.contains(row)) setSectorFilter(row.dataset.sectorFilter);
+        });
+        sectorsHost.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            const row = event.target.closest('[data-sector-filter]');
+            if (row && sectorsHost.contains(row)) {
+                event.preventDefault();
+                setSectorFilter(row.dataset.sectorFilter);
+            }
+        });
+    }
+    const heatmapHost = document.getElementById('sb-heatmap');
+    if (heatmapHost && !heatmapHost.dataset.sbEventsBound) {
+        heatmapHost.dataset.sbEventsBound = '1';
+        heatmapHost.addEventListener('click', event => {
+            const cell = event.target.closest('[data-ticker]');
+            if (cell && heatmapHost.contains(cell)) openTickerInLab(cell.dataset.ticker);
+        });
+    }
 
     const reset = document.getElementById('sb-reset');
     if (reset) reset.hidden = _sectorFilter === 'all';
@@ -4836,7 +4926,7 @@ async function ensureFinanceSection(name, force) {
     if(name==='riesgo') syncEnergyDashboard();
     _finSectionLoadedAt[name] = Date.now();
     finishFinanceSectionStatus(name);
-    setTimeout(() => {
+    _vnFinDemorar(() => {
         Promise.allSettled(secondaryLoaders.map(load => load())).then(() => { updateGeneralKPIs(); if(name==='riesgo') syncEnergyDashboard(); });
     }, 80);
 }
@@ -5099,6 +5189,7 @@ function finTab(name, btnEl, skipLoad, skipScroll) {
     finTab(startTab, document.querySelector(`.fin-tab-card[data-tab="${startTab}"]`), true);
     initCalendarSurprise();
     updateGeneralKPIs();
+    if (window.VNFinanzasVisual && window.VNFinanzasVisual.sync) window.VNFinanzasVisual.sync();
 
     // Permitir que el navegador pinte la información incluida en el HTML antes
     // de iniciar red. Solo se carga la sección visible; el resto espera al clic.
@@ -5130,6 +5221,10 @@ function _vnFinDesmontar() {
     if (_financeTypographyFrame) { cancelAnimationFrame(_financeTypographyFrame); _financeTypographyFrame = 0; }
     if (_fxHistoryChart) { _fxHistoryChart.destroy(); _fxHistoryChart = null; }
     if (_fxOverviewChart) { _fxOverviewChart.destroy(); _fxOverviewChart = null; }
+    if (typeof _fxEmergingChart !== 'undefined' && _fxEmergingChart) { _fxEmergingChart.destroy(); _fxEmergingChart = null; }
+    if (typeof _bondsCurveChart !== 'undefined' && _bondsCurveChart) { _bondsCurveChart.destroy(); _bondsCurveChart = null; }
+    if (typeof _moversChart !== 'undefined' && _moversChart) { _moversChart.destroy(); _moversChart = null; }
+    if (window.VNFinanzasVisual && window.VNFinanzasVisual.desmontar) window.VNFinanzasVisual.desmontar();
     document.body.style.overflow = '';
     document.body.classList.remove('equity-mode', 'energy-mode');
 

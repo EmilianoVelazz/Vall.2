@@ -362,10 +362,14 @@
 
     async function cargarIndices() {
         estadoFuente('loading', 'Conectando mercados');
+        if (indicesAbort) indicesAbort.abort();
+        indicesAbort = new AbortController();
+        const signal = indicesAbort.signal;
         try {
-            const respuesta = await fetch('/api/world-indices');
+            const respuesta = await fetch('/api/world-indices', { signal });
             if (!respuesta.ok) throw new Error('HTTP ' + respuesta.status);
             const json = await respuesta.json();
+            if (signal.aborted) return;
             if (!json?.data) throw new Error('respuesta sin datos');
             indices = json.data;
             pintarTonos();
@@ -373,6 +377,7 @@
             const disponibles = Number(json.total) || Object.keys(json.data).length;
             estadoFuente(json.fallidos ? 'partial' : 'live', `${disponibles} índices${hora ? ` · ${hora} h` : ''}`);
         } catch (error) {
+            if (signal.aborted || error?.name === 'AbortError') return;
             /* Sin índices el mapa sigue sirviendo: los países quedan grises y las
                fichas dicen que no hay cotización. */
             console.warn('[mapa mundial] no se pudieron cargar los índices:', error.message);
@@ -543,8 +548,10 @@
        nodo desaparece, así que la próxima visita vuelve a construir el mapa
        desde cero y aquí solo hay que soltar lo global. */
     let alRedimensionar = null;
+    let indicesAbort = null;
 
     function destruir() {
+        if (indicesAbort) { indicesAbort.abort(); indicesAbort = null; }
         if (alRedimensionar) window.removeEventListener('resize', alRedimensionar);
         window.removeEventListener('vn:cotizaciones', pintarTonos);
         alRedimensionar = null;

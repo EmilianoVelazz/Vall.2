@@ -33,7 +33,26 @@
   Chart.defaults.plugins.tooltip.caretPadding = 8;
   Chart.defaults.plugins.tooltip.boxPadding = 5;
 
+  var _observers = [];
+
+  function teardown() {
+    while (_observers.length) {
+      var obs = _observers.pop();
+      try { obs.disconnect(); } catch (e) { /* ya desconectado */ }
+    }
+  }
+
+  function observePair(source, target) {
+    if (!source || !target) return;
+    var copy = function () { target.textContent = source.textContent || '—'; };
+    copy();
+    var obs = new MutationObserver(copy);
+    obs.observe(source, { childList: true, characterData: true, subtree: true });
+    _observers.push(obs);
+  }
+
   function syncExecutiveStrip() {
+    teardown();
     var pairs = [
       ['hub-sp500', 'exec-sp500'],
       ['hub-hdr-us10y', 'exec-us10y'],
@@ -41,12 +60,7 @@
       ['hub-commodity-wti', 'exec-wti'],
     ];
     pairs.forEach(function (pair) {
-      var source = document.getElementById(pair[0]);
-      var target = document.getElementById(pair[1]);
-      if (!source || !target) return;
-      var copy = function () { target.textContent = source.textContent || '—'; };
-      copy();
-      new MutationObserver(copy).observe(source, { childList: true, characterData: true, subtree: true });
+      observePair(document.getElementById(pair[0]), document.getElementById(pair[1]));
     });
 
     var commodityPairs = [
@@ -56,14 +70,11 @@
       ['p-gas', 'hub-commodity-gas'],
     ];
     commodityPairs.forEach(function (pair) {
-      var source = document.getElementById(pair[0]);
-      var target = document.getElementById(pair[1]);
-      if (!source || !target) return;
-      var copy = function () { target.textContent = source.textContent || '—'; };
-      copy();
-      new MutationObserver(copy).observe(source, { childList: true, characterData: true, subtree: true });
+      observePair(document.getElementById(pair[0]), document.getElementById(pair[1]));
     });
   }
+
+  window.VNFinanzasVisual = { sync: syncExecutiveStrip, desmontar: teardown };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', syncExecutiveStrip);

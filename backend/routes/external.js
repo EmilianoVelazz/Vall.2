@@ -4,7 +4,7 @@ const rateLimit    = require('express-rate-limit');
 const JSZip        = require('jszip');
 
 const { externalGet, gdeltFetch, yahooFetch, YF_UA } = require('../lib/http');
-const { verifyToken } = require('./auth');
+const { verifyToken, requireSessionOrInternal } = require('./auth');
 const { analysisLimiter, analysisWork, analysisCacheKey, proteinAnalysisInput } = require('../lib/private-analysis');
 const { boundedJson } = require('../lib/resource-limits');
 const { BoundedCache, createSingleFlight } = require('../lib/bounded-cache');
@@ -57,7 +57,7 @@ let _bnxCircuitOpen  = false;
 let _bnxCircuitUntil = 0;
 const BNX_CIRCUIT_MS = 6 * 60 * 60 * 1000; // 6 horas — un log por turno de caché
 
-router.get('/banxico/:serie/history', async (req, res) => {
+router.get('/banxico/:serie/history', requireSessionOrInternal, async (req, res) => {
     const { serie } = req.params;
     const start = String(req.query.start || '');
     const end = String(req.query.end || '');
@@ -109,13 +109,13 @@ router.get('/banxico/:serie/history', async (req, res) => {
  * Se devuelve el payload del SIE tal cual porque el cliente lo lee crudo:
  * data-service.js hace j.bmx.series[0].datos[0].dato.
  */
-router.get('/banxico/:serie', async (req, res) => {
+router.get('/banxico/:serie', requireSessionOrInternal, async (req, res) => {
     const { serie } = req.params;
     if (!/^[A-Z0-9]+$/i.test(serie)) return res.status(400).json({ error: 'Serie inválida' });
 
     const hit = _bnxCache.get(serie);
     if (hit && Date.now() - hit.ts < BNX_TTL) {
-        res.set('Cache-Control', 'public, s-maxage=21600, stale-while-revalidate=43200');
+        res.set('Cache-Control', 'private, max-age=3600');
         return res.json(hit.data);
     }
 
@@ -287,7 +287,7 @@ const _inegiCache = new Map();
 const INEGI_TTL = 12 * 60 * 60 * 1000;
 const INEGI_TOKEN = process.env.INEGI_TOKEN || '';
 
-router.get('/inegi/precios-carne', async (req, res) => {
+router.get('/inegi/precios-carne', requireSessionOrInternal, async (req, res) => {
     const cacheKey = 'inegi_carne';
     const hit = _inegiCache.get(cacheKey);
     if (hit && Date.now() - hit.ts < INEGI_TTL) return res.json(hit.data);
@@ -418,13 +418,18 @@ router.get('/bls/meat-prices', async (req, res) => {
     const hit = _blsCache.get(cacheKey);
     if (hit && Date.now() - hit.ts < BLS_TTL) return res.json(hit.data);
 
-    // Series IDs del CPI para proteínas:
-    // APU0000FF1101 = Ground beef (100% beef), per lb
-    // APU0000FD3101 = Chicken breast, boneless, per lb  
-    // APU0000FE1101 = Eggs, grade A, large, per doz
-    // APU0000FF2101 = Pork chops, per lb
-    const seriesIds = ['APU0000FF1101', 'APU0000FD3101', 'APU0000FE1101', 'APU0000FF2101'];
-    const nombres = { APU0000FF1101: 'beef', APU0000FD3101: 'chicken', APU0000FE1101: 'eggs', APU0000FF2101: 'pork' };
+    // Series IDs de BLS Average Price Data para proteínas (contrastadas con BLS/FRED):
+    // APU0000703112 = Ground beef (100% beef), per lb
+    // APU0000FF1101 = Chicken breast, boneless, per lb
+    // APU0000708111 = Eggs, grade A, large, per doz
+    // APU0000FD3101 = All pork chops, per lb
+    const seriesIds = ['APU0000703112', 'APU0000FF1101', 'APU0000708111', 'APU0000FD3101'];
+    const nombres = {
+        APU0000703112: 'beef',
+        APU0000FF1101: 'chicken',
+        APU0000708111: 'eggs',
+        APU0000FD3101: 'pork',
+    };
     const year = new Date().getFullYear();
 
     const resultado = {
@@ -464,17 +469,21 @@ router.get('/bls/meat-prices', async (req, res) => {
         if (data?.Results?.series) {
             for (const serie of data.Results.series) {
                 const nombre = nombres[serie.seriesID] || serie.seriesID;
-                const puntos = (serie.data || []).slice(0, 6).map(d => ({
-                    periodo: `${d.year}-${d.period.replace('M', '')}`,
-                    valor: parseFloat(d.value),
-                    unidad: 'USD/lb'
-                }));
+                const unidad = nombre === 'eggs' ? 'USD/dozen' : 'USD/lb';
+                const puntos = (serie.data || [])
+                    .filter(d => /^M(?:0[1-9]|1[0-2])$/.test(String(d?.period || '')) && Number.isFinite(parseFloat(d?.value)))
+                    .slice(0, 6)
+                    .map(d => ({
+                        periodo: `${d.year}-${d.period.replace('M', '')}`,
+                        valor: parseFloat(d.value),
+                        unidad
+                    }));
                 if (puntos.length > 0) {
                     resultado.prices[nombre] = {
                         ultimo: puntos[0].valor,
                         periodo: puntos[0].periodo,
                         historico: puntos,
-                        unidad: nombre === 'eggs' ? 'USD/dozen' : 'USD/lb'
+                        unidad
                     };
                 }
             }
@@ -797,7 +806,7 @@ router.get('/chinabond/history', async (req, res) => {
 });
 
 // ── Bond yields ───────────────────────────────────────────────────────────────
-const _bondsCache = { ts: 0, data: null };
+const _bondsCache = { ts: 0, data: null, status: null };
 const BONDS_TTL   = 20 * 60 * 1000;
 
 const _BOND_FALLBACK_RATES = {
@@ -862,8 +871,10 @@ async function fetchECBYield(seriesKey) {
 }
 
 router.get('/bond-yields', async (req, res) => {
-    if (_bondsCache.data && Date.now() - _bondsCache.ts < BONDS_TTL)
+    if (_bondsCache.data && Date.now() - _bondsCache.ts < BONDS_TTL) {
+        if (_bondsCache.status) res.set('X-VALL-Data-Status', _bondsCache.status);
         return res.json(_bondsCache.data);
+    }
 
     try {
         const [us3m, us5y, us10y, us30y, euroArea, mxTiie] = await Promise.allSettled([
@@ -876,7 +887,15 @@ router.get('/bond-yields', async (req, res) => {
         ]);
 
         const val     = r => r.status === 'fulfilled' ? r.value : null;
-        const mxYield = val(mxTiie) || _BOND_FALLBACK_RATES.mx;
+        const withFallback = (live, fallback) => live
+            ? { ...live, fallback: false, isReference: false }
+            : { ...fallback, fallback: true, isReference: true };
+        const us3mBond = withFallback(val(us3m), _BOND_FALLBACK_RATES.us3m);
+        const us5yBond = withFallback(val(us5y), _BOND_FALLBACK_RATES.us5y);
+        const us10yBond = withFallback(val(us10y), _BOND_FALLBACK_RATES.us10y);
+        const us30yBond = withFallback(val(us30y), _BOND_FALLBACK_RATES.us30y);
+        const eu10yBond = withFallback(val(euroArea), _BOND_FALLBACK_RATES.eu10y);
+        const mxYield = withFallback(val(mxTiie), _BOND_FALLBACK_RATES.mx);
 
         // Leer niveles soberanos verificados desde el caché ejecutivo de Finanzas
         // para Japón, Reino Unido, China, Brasil y Canadá en lugar de tasas fijas.
@@ -909,30 +928,43 @@ router.get('/bond-yields', async (req, res) => {
             {
                 key: 'us', country: 'Estados Unidos', flag: '🇺🇸', source: 'US Treasury / Yahoo Finance',
                 bonds: [
-                    { label: '3 meses', maturity: '3M',  ...(val(us3m)  || _BOND_FALLBACK_RATES.us3m) },
-                    { label: '5 años',  maturity: '5Y',  ...(val(us5y)  || _BOND_FALLBACK_RATES.us5y) },
-                    { label: '10 años', maturity: '10Y', ...(val(us10y) || _BOND_FALLBACK_RATES.us10y) },
-                    { label: '30 años', maturity: '30Y', ...(val(us30y) || _BOND_FALLBACK_RATES.us30y) },
+                    { label: '3 meses', maturity: '3M',  ...us3mBond },
+                    { label: '5 años',  maturity: '5Y',  ...us5yBond },
+                    { label: '10 años', maturity: '10Y', ...us10yBond },
+                    { label: '30 años', maturity: '30Y', ...us30yBond },
                 ],
             },
             {
                 key: 'eu', country: 'Zona Euro', flag: '🇪🇺', source: 'ECB Statistical Data Warehouse',
-                bonds: [{ label: '10 años', maturity: '10Y', ...(val(euroArea) || _BOND_FALLBACK_RATES.eu10y) }],
+                bonds: [{ label: '10 años', maturity: '10Y', ...eu10yBond }],
             },
             { key: 'mx', country: 'México',      flag: '🇲🇽', source: 'Banxico SIE (TIIE 28 días)',      bonds: [{ label: 'TIIE 28D',     maturity: '28D', ...mxYield }] },
-            { key: 'jp', country: 'Japón',       flag: '🇯🇵', source: jpSnap ? `${jpSnap.source}${jpSnap.date ? ` (${jpSnap.date})` : ''}` : 'Bank of Japan (referencia · sin corte diario)', bonds: [{ label: jpSnap ? 'Soberano 10A' : 'Tasa referencia', maturity: jpSnap ? '10Y' : 'OVN', yield: jpSnap ? jpSnap.yield : 0.50, prev: jpSnap ? jpSnap.prev : 0.50, isReference: !jpSnap }] },
-            { key: 'gb', country: 'Reino Unido', flag: '🇬🇧', source: gbSnap ? `${gbSnap.source}${gbSnap.date ? ` (${gbSnap.date})` : ''}` : 'Bank of England (referencia · sin corte diario)', bonds: [{ label: gbSnap ? 'Soberano 10A' : 'Tasa referencia', maturity: gbSnap ? '10Y' : 'OVN', yield: gbSnap ? gbSnap.yield : 4.50, prev: gbSnap ? gbSnap.prev : 4.50, isReference: !gbSnap }] },
-            { key: 'cn', country: 'China',       flag: '🇨🇳', source: cnSnap ? `${cnSnap.source}${cnSnap.date ? ` (${cnSnap.date})` : ''}` : "People's Bank of China (referencia · sin corte diario)", bonds: [{ label: cnSnap ? 'Soberano 10A' : 'LPR 1A ref.', maturity: cnSnap ? '10Y' : '1Y', yield: cnSnap ? cnSnap.yield : 3.45, prev: cnSnap ? cnSnap.prev : 3.45, isReference: !cnSnap }] },
-            { key: 'br', country: 'Brasil',      flag: '🇧🇷', source: brSnap ? `${brSnap.source}${brSnap.date ? ` (${brSnap.date})` : ''}` : 'Banco Central do Brasil (referencia · sin corte diario)', bonds: [{ label: brSnap ? 'Soberano 10A' : 'SELIC ref.', maturity: brSnap ? '10Y' : 'OVN', yield: brSnap ? brSnap.yield : 13.75, prev: brSnap ? brSnap.prev : 13.75, isReference: !brSnap }] },
-            { key: 'ca', country: 'Canadá',      flag: '🇨🇦', source: caSnap ? `${caSnap.source}${caSnap.date ? ` (${caSnap.date})` : ''}` : 'Bank of Canada (referencia · sin corte diario)', bonds: [{ label: caSnap ? 'Soberano 10A' : 'Tasa referencia', maturity: caSnap ? '10Y' : 'OVN', yield: caSnap ? caSnap.yield : 4.25, prev: caSnap ? caSnap.prev : 4.25, isReference: !caSnap }] },
+            { key: 'jp', country: 'Japón',       flag: '🇯🇵', source: jpSnap ? `${jpSnap.source}${jpSnap.date ? ` (${jpSnap.date})` : ''}` : 'Bank of Japan (referencia · sin corte diario)', bonds: [{ label: jpSnap ? 'Soberano 10A' : 'Tasa referencia', maturity: jpSnap ? '10Y' : 'OVN', yield: jpSnap ? jpSnap.yield : 0.50, prev: jpSnap ? jpSnap.prev : 0.50, fallback: !jpSnap, isReference: !jpSnap }] },
+            { key: 'gb', country: 'Reino Unido', flag: '🇬🇧', source: gbSnap ? `${gbSnap.source}${gbSnap.date ? ` (${gbSnap.date})` : ''}` : 'Bank of England (referencia · sin corte diario)', bonds: [{ label: gbSnap ? 'Soberano 10A' : 'Tasa referencia', maturity: gbSnap ? '10Y' : 'OVN', yield: gbSnap ? gbSnap.yield : 4.50, prev: gbSnap ? gbSnap.prev : 4.50, fallback: !gbSnap, isReference: !gbSnap }] },
+            { key: 'cn', country: 'China',       flag: '🇨🇳', source: cnSnap ? `${cnSnap.source}${cnSnap.date ? ` (${cnSnap.date})` : ''}` : "People's Bank of China (referencia · sin corte diario)", bonds: [{ label: cnSnap ? 'Soberano 10A' : 'LPR 1A ref.', maturity: cnSnap ? '10Y' : '1Y', yield: cnSnap ? cnSnap.yield : 3.45, prev: cnSnap ? cnSnap.prev : 3.45, fallback: !cnSnap, isReference: !cnSnap }] },
+            { key: 'br', country: 'Brasil',      flag: '🇧🇷', source: brSnap ? `${brSnap.source}${brSnap.date ? ` (${brSnap.date})` : ''}` : 'Banco Central do Brasil (referencia · sin corte diario)', bonds: [{ label: brSnap ? 'Soberano 10A' : 'SELIC ref.', maturity: brSnap ? '10Y' : 'OVN', yield: brSnap ? brSnap.yield : 13.75, prev: brSnap ? brSnap.prev : 13.75, fallback: !brSnap, isReference: !brSnap }] },
+            { key: 'ca', country: 'Canadá',      flag: '🇨🇦', source: caSnap ? `${caSnap.source}${caSnap.date ? ` (${caSnap.date})` : ''}` : 'Bank of Canada (referencia · sin corte diario)', bonds: [{ label: caSnap ? 'Soberano 10A' : 'Tasa referencia', maturity: caSnap ? '10Y' : 'OVN', yield: caSnap ? caSnap.yield : 4.25, prev: caSnap ? caSnap.prev : 4.25, fallback: !caSnap, isReference: !caSnap }] },
         ];
 
-        _bondsCache.ts   = Date.now();
-        _bondsCache.data = data;
+        const coreBonds = [us3mBond, us5yBond, us10yBond, us30yBond, eu10yBond, mxYield];
+        const allBonds = data.flatMap(country => country.bonds || []);
+        const dataStatus = coreBonds.every(bond => bond.fallback)
+            ? 'fallback'
+            : allBonds.some(bond => bond.fallback)
+                ? 'partial'
+                : 'live';
+
+        _bondsCache.ts     = Date.now();
+        _bondsCache.data   = data;
+        _bondsCache.status = dataStatus;
+        res.set('X-VALL-Data-Status', dataStatus);
         res.json(data);
     } catch (err) {
         console.error('/api/bond-yields error:', err.message);
-        if (_bondsCache.data) return res.json(_bondsCache.data);
+        if (_bondsCache.data) {
+            res.set('X-VALL-Data-Status', _bondsCache.status || 'stale');
+            return res.json(_bondsCache.data);
+        }
         res.status(502).json({ error: 'Error al cargar rendimientos de bonos.' });
     }
 });
@@ -1274,14 +1306,14 @@ const FINNHUB_TOKEN = process.env.FINNHUB_TOKEN || '';
 const _finnhubCache = cacheSimple(10 * 60 * 1000);
 const FINNHUB_CATEGORIAS = new Set(['general', 'forex', 'crypto', 'merger']);
 
-router.get('/finnhub-news', async (req, res) => {
+router.get('/finnhub-news', requireSessionOrInternal, async (req, res) => {
     const category = String(req.query.category || 'general');
     if (!FINNHUB_CATEGORIAS.has(category)) {
         return res.status(400).json({ error: 'Categoría no soportada por Finnhub.' });
     }
     const fresco = _finnhubCache.get(category);
     if (fresco) {
-        res.set('Cache-Control', 'public, s-maxage=1800, stale-while-revalidate=3600');
+        res.set('Cache-Control', 'private, max-age=600');
         return res.json(fresco);
     }
     if (!FINNHUB_TOKEN) return res.status(503).json({ error: 'FINNHUB_TOKEN no configurado.' });
@@ -1332,7 +1364,7 @@ const AV_CUOTA_MS = 60 * 60 * 1000;
 let _avBloqueadoHasta = 0;
 const _esCuota = (msg) => /rate limit|higher api call|premium|per day|thank you for using/i.test(msg || '');
 
-router.get('/alphavantage-news', avNewsLimiter, async (req, res) => {
+router.get('/alphavantage-news', requireSessionOrInternal, avNewsLimiter, async (req, res) => {
     const rawTopics = String(req.query.topics || 'financial_markets').slice(0, 120);
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 50);
     const topicList = rawTopics.split(',').map(t => t.trim().toLowerCase()).filter(Boolean).slice(0, 6);
@@ -1344,7 +1376,7 @@ router.get('/alphavantage-news', avNewsLimiter, async (req, res) => {
     const clave = `${topics}|${limit}`;
     const fresco = _avNewsCache.get(clave);
     if (fresco) {
-        res.set('Cache-Control', 'public, s-maxage=1800, stale-while-revalidate=3600');
+        res.set('Cache-Control', 'private, max-age=600');
         return res.json(fresco);
     }
     if (!ALPHA_VANTAGE_KEY) return res.status(503).json({ error: 'ALPHA_VANTAGE_KEY no configurada.' });

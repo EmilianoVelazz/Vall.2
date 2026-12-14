@@ -1,7 +1,10 @@
 const INPUT_RATE = 16000;
 const OUTPUT_RATE = 24000;
+const CAPTURE_CHUNK_SAMPLES = 1024;
+const BARGE_IN_LEVEL_THRESHOLD = 0.04;
+const CAPTURE_WORKLET_NAME = 'gemini-live-capture';
 
-function pcm16Base64(samples) {
+export function pcm16Base64(samples) {
   const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += 0x8000) {
@@ -10,7 +13,7 @@ function pcm16Base64(samples) {
   return btoa(binary);
 }
 
-function base64Pcm16(value) {
+export function base64Pcm16(value) {
   const binary = atob(value);
   const evenLength = binary.length - (binary.length % 2);
   const samples = new Float32Array(evenLength / 2);
@@ -22,7 +25,7 @@ function base64Pcm16(value) {
   return samples;
 }
 
-function resamplePcm16(input, sourceRate) {
+export function resamplePcm16(input, sourceRate) {
   if (sourceRate === INPUT_RATE) {
     return Int16Array.from(input, sample => Math.max(-32768, Math.min(32767, sample * 32768)));
   }
@@ -38,6 +41,14 @@ function resamplePcm16(input, sourceRate) {
     output[i] = Math.max(-32768, Math.min(32767, sample * 32768));
   }
   return output;
+}
+
+// Mientras habla la IA enviamos silencio si solo detectamos el eco de las
+// bocinas. Una voz humana cercana supera el umbral y conserva el barge-in.
+export function applyBargeInGate(pcm, level, isAssistantSpeaking) {
+  return isAssistantSpeaking && level < BARGE_IN_LEVEL_THRESHOLD
+    ? new Int16Array(pcm.length)
+    : pcm;
 }
 
 function readableError(error) {
@@ -136,6 +147,10 @@ export async function startGeminiLive(callbacks = {}) {
     active = false;
     try { session?.sendRealtimeInput({ audioStreamEnd: true }); } catch { /* socket cerrado */ }
     try { session?.close(); } catch { /* socket cerrado */ }
+    if (processor?.port) {
+      processor.port.onmessage = null;
+      try { processor.port.postMessage({ type: 'stop' }); } catch { /* puerto cerrado */ }
+    }
     processor?.disconnect();
     microphone?.disconnect();
     silentGain?.disconnect();
@@ -218,21 +233,40 @@ export async function startGeminiLive(callbacks = {}) {
     });
 
     if (captureMicrophone) {
+      if (!audioContext.audioWorklet || typeof window.AudioWorkletNode !== 'function') {
+        throw new Error('Este navegador no admite captura de voz con AudioWorklet.');
+      }
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
+      if (!active) {
+        stream.getTracks().forEach(track => track.stop());
+        return { stop, interrupt: stopPlayback, speak: () => {} };
+      }
+      const { default: workletUrl } = await import('./geminiLiveWorklet.js?url&no-inline');
+      await audioContext.audioWorklet.addModule(workletUrl);
+      if (!active) {
+        stream.getTracks().forEach(track => track.stop());
+        return { stop, interrupt: stopPlayback, speak: () => {} };
+      }
       microphone = audioContext.createMediaStreamSource(stream);
       // 1024 muestras son ~21 ms a 48 kHz, dentro del tamaño recomendado para Live.
-      processor = audioContext.createScriptProcessor(1024, 1, 1);
+      processor = new window.AudioWorkletNode(audioContext, CAPTURE_WORKLET_NAME, {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+        processorOptions: {
+          targetSampleRate: INPUT_RATE,
+          chunkSize: CAPTURE_CHUNK_SAMPLES,
+        },
+      });
       silentGain = audioContext.createGain();
       silentGain.gain.value = 0;
-      processor.onaudioprocess = event => {
-        if (!active || !session) return;
-        const pcm = resamplePcm16(event.inputBuffer.getChannelData(0), audioContext.sampleRate);
-        const level = Math.sqrt(pcm.reduce((sum, value) => sum + (value / 32768) ** 2, 0) / pcm.length);
-        // Mientras habla la IA enviamos silencio si solo detectamos el eco de las
-        // bocinas. Una voz humana cercana supera el umbral y conserva el barge-in.
-        const outgoing = playing.size && level < 0.04 ? new Int16Array(pcm.length) : pcm;
+      processor.port.onmessage = ({ data }) => {
+        if (!active || !session || !data?.pcm) return;
+        const pcm = new Int16Array(data.pcm);
+        const level = Number(data.level) || 0;
+        const outgoing = applyBargeInGate(pcm, level, playing.size > 0);
         session.sendRealtimeInput({ audio: { data: pcm16Base64(outgoing), mimeType: `audio/pcm;rate=${INPUT_RATE}` } });
         callbacks.onLevel?.(Math.min(1, level * 8));
       };

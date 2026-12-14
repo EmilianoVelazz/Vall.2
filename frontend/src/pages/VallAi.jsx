@@ -128,7 +128,7 @@ function OrionWorkspace({user}) {
 
   useEffect(() => {
     const ctrl = new AbortController();
-    fetch('/api/vall-proteinas', { signal: ctrl.signal })
+    fetch('/api/vall-proteinas', { credentials: 'include', signal: ctrl.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
         if (!ctrl.signal.aborted && json?.available) {

@@ -15,7 +15,7 @@ const {
     usdaNassLivestockSnapshot, eurostatPigmeatSnapshot, ibgeSlaughterSnapshot, statcanHogProductionSnapshot,
     usdaAmsProteinSnapshot, faoFpmaMexicoFeedSnapshot,
 } = require('../ai/protein-training-sources');
-const { verifyToken, isVerifiedAdmin } = require('./auth');
+const { verifyToken, requireSessionOrInternal, isVerifiedAdmin } = require('./auth');
 const { hasBearerSecret } = require('../lib/request-security');
 const executiveReportStore = require('../services/market-report-store');
 const { executiveReportAgent } = require('../ai/executive-report-agent');
@@ -99,6 +99,125 @@ router.get('/sniim/primer-mercado', async (req, res) => {
     } catch (error) {
         console.error('[SNIIM primer mercado] Error:', error.message);
         res.status(503).json({ error: 'Los precios de primera venta no están disponibles temporalmente.' });
+    }
+});
+
+router.get('/sniim/historico', async (req, res) => {
+    const species = String(req.query.species || 'all').toLowerCase();
+    const stateCode = String(req.query.state || '').toUpperCase();
+    const days = Number(req.query.days || 90);
+    const productsBySpecies = { pollo: ['poultry'], huevo: ['eggs'], all: ['poultry', 'eggs'] };
+    if (!productsBySpecies[species] || ![30, 90].includes(days)
+        || stateCode && !/^[A-Z0-9_-]{1,10}$/.test(stateCode)) {
+        return res.status(400).json({ error: 'Parámetros de histórico inválidos.' });
+    }
+    if (!stateCode) return res.json({ available: false, reason: 'select_state', days, series: [] });
+    try {
+        let stored;
+        if (process.env.PROTEIN_ML_LOCAL_ONLY === 'true' && process.env.VALL_REPORT_STORAGE_LOCAL_ONLY === 'true') {
+            const { CACHE_DIR } = require('../lib/config');
+            const corpusPath = path.join(CACHE_DIR, 'protein-ml-training-corpus.json');
+            const corpus = fs.existsSync(corpusPath) ? JSON.parse(fs.readFileSync(corpusPath, 'utf8')) : { seriesCatalog: [] };
+            const productBySpecies = { pollo: 'poultry', huevo: 'eggs' };
+            stored = (Array.isArray(corpus.seriesCatalog) ? corpus.seriesCatalog : [])
+                .filter(row => row.countryCode === 'MX' && row.stateCode === stateCode
+                    && productsBySpecies[species].includes(productBySpecies[row.species])
+                    && row.priceType !== 'reported_range' && /^SNIIM\b/i.test(String(row.source || '')))
+                .map(row => ({
+                    key: row.symbol,
+                    identity: {
+                        productId: productBySpecies[row.species],
+                        countryCode: row.countryCode,
+                        stateCode: row.stateCode,
+                        market: row.market,
+                        category: row.category,
+                        unit: row.unit,
+                        frequency: row.cadence,
+                        source: row.source,
+                    },
+                    points: row.points,
+                }));
+        } else {
+            const { physicalPriceStore } = require('../ml/physical-price-store');
+            stored = await physicalPriceStore.series({
+                countries: ['MX'],
+                products: productsBySpecies[species],
+                mexicoStates: [stateCode],
+                limit: 128,
+            });
+        }
+        const today = new Date().toISOString().slice(0, 10);
+        const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const allSeries = stored
+            .filter(row => /^SNIIM\b/i.test(String(row.identity?.source || '')))
+            .map(row => {
+                const validPoints = (row.points || []).filter(point => /^\d{4}-\d{2}-\d{2}$/.test(String(point.date || ''))
+                    && point.date <= today && Number.isFinite(Number(point.value)) && Number(point.value) > 0)
+                    .map(point => ({ date: point.date, value: Number(point.value) }))
+                    .sort((a, b) => a.date.localeCompare(b.date));
+                const recentPoints = validPoints.filter(point => point.date >= cutoff);
+                const gapThreshold = row.identity?.frequency === 'weekly' ? 10 : 3;
+                const gaps = [];
+                for (let index = 1; index < recentPoints.length; index += 1) {
+                    const previous = recentPoints[index - 1];
+                    const next = recentPoints[index];
+                    const missingDays = Math.floor((Date.parse(`${next.date}T00:00:00Z`) - Date.parse(`${previous.date}T00:00:00Z`)) / 86400000) - 1;
+                    if (missingDays > gapThreshold) gaps.push({ from: previous.date, to: next.date, missingDays });
+                }
+                return {
+                    key: row.key,
+                    identity: row.identity,
+                    latestDate: validPoints.at(-1)?.date || null,
+                    points: recentPoints,
+                    possibleGaps: gaps,
+                };
+            });
+        const series = allSeries.filter(row => row.points.length);
+        const byProduct = {};
+        for (const product of productsBySpecies[species]) {
+            const productRows = allSeries.filter(row => row.identity?.productId === product);
+            const productSeries = productRows.filter(row => row.points.length);
+            byProduct[product] = {
+                cataloguedMarkets: productRows.length,
+                marketsWithRecentPoints: productSeries.length,
+                marketsWithoutRecentPoints: productRows.length - productSeries.length,
+                observations: productSeries.reduce((sum, row) => sum + row.points.length, 0),
+                possibleGapCount: productSeries.reduce((sum, row) => sum + row.possibleGaps.length, 0),
+            };
+        }
+        let lastIngestion = null;
+        if (process.env.PROTEIN_ML_LOCAL_ONLY === 'true' && process.env.VALL_REPORT_STORAGE_LOCAL_ONLY === 'true') {
+            const { CACHE_DIR } = require('../lib/config');
+            const observerPath = path.join(CACHE_DIR, 'protein-local-observer.json');
+            if (fs.existsSync(observerPath)) {
+                const observer = JSON.parse(fs.readFileSync(observerPath, 'utf8'));
+                lastIngestion = {
+                    status: observer.status || null,
+                    checkedAt: observer.checkedAt || null,
+                    sourceFailures: observer.sourceFailures || {},
+                    missingSources: observer.missingSources || [],
+                };
+            }
+        }
+        res.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
+        res.json({
+            available: series.length > 0,
+            days,
+            stateCode,
+            coverage: {
+                cataloguedMarkets: allSeries.length,
+                marketsWithRecentPoints: series.length,
+                marketsWithoutRecentPoints: allSeries.length - series.length,
+                observations: series.reduce((sum, row) => sum + row.points.length, 0),
+                possibleGapCount: series.reduce((sum, row) => sum + row.possibleGaps.length, 0),
+                byProduct,
+            },
+            lastIngestion,
+            series,
+        });
+    } catch (error) {
+        console.error('[SNIIM histórico] Error:', error.message);
+        res.status(503).json({ error: 'El histórico físico no está disponible temporalmente.' });
     }
 });
 
@@ -206,6 +325,7 @@ function serveProteinMLForecasts(req, res) {
             bySpecies: audit.bySpecies,
             byRegion: audit.byRegion,
             byHorizon:audit.byHorizon || {},
+            evaluationCoverage:audit.evaluationCoverage || null,
             recentEvaluations:(audit.recentEvaluations || []).slice(0,25),
         } : null,
         alerts: buildMarranasAlerts(artifact, { species: species || null, region: region || null, limit: 16 }),
@@ -731,8 +851,8 @@ async function _runCommodityWarmer(label = 'warmup') {
     console.log(`[commodity] ${label} complete`);
 }
 
-router.get('/commodity', (req, res) => {
-    res.set('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=7200');
+router.get('/commodity', requireSessionOrInternal, (req, res) => {
+    res.set('Cache-Control', 'private, max-age=600');
     const fn = (req.query.fn || '').toUpperCase();
     if (!ALLOWED_COMMODITIES.has(fn))
         return res.status(400).json({ error: 'Commodity no permitida' });

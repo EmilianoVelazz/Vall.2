@@ -55,22 +55,32 @@ function startBackgroundJobs({
     registerCleanup(scheduleDailyReport(() => require('../ml/protein-ml-closed-loop').runProteinClosedLoopCycle({ retrain: true }), 'marranas-ml-closed-loop')?.stop);
 
     registerTimer(setTimeout(() => {
-        require('../ml/protein-ml-closed-loop').runProteinClosedLoopCycle({ retrain: false }).catch(() => {});
+        require('../ml/protein-ml-closed-loop').runProteinClosedLoopCycle({ retrain: false })
+            .catch(err => console.warn('[worker] protein-ml-closed-loop:', err?.message || err));
     }, 90_000));
 
     const retrainWorker = require('../ml/protein-ml-jobs').startProteinRetrainJobWorker();
     registerCleanup(retrainWorker?.stop);
 
     registerTimer(setInterval(() => {
-        require('../ml/protein-nlp-events').fetchAndClassifyProteinNlpEvents().catch(() => {});
+        require('../ml/protein-nlp-events').fetchAndClassifyProteinNlpEvents()
+            .catch(err => console.warn('[worker] protein-nlp-events:', err?.message || err));
     }, 6 * 60 * 60 * 1000));
 
     registerTimer(setInterval(() => {
-        require('../services/proactive-alerts-service').dispatchProactiveAlerts().catch(() => {});
+        require('../services/proactive-alerts-service').dispatchProactiveAlerts()
+            .catch(err => console.warn('[worker] proactive-alerts:', err?.message || err));
     }, 2 * 60 * 60 * 1000));
 
     const { initSNIIMWarmer } = require('./sniim-service');
     registerCleanup(initSNIIMWarmer()?.stop);
+    if (!isServerless && process.env.PROTEIN_ML_LOCAL_ONLY !== 'true') {
+        registerCleanup(require('../ml/protein-sniim-capture').startProteinSniimCapture()?.stop);
+    }
+    if (!isServerless && process.env.PROTEIN_ML_LOCAL_ONLY === 'true'
+        && process.env.VALL_REPORT_STORAGE_LOCAL_ONLY === 'true') {
+        registerCleanup(require('../ml/local-protein-observer').startLocalProteinObserver()?.stop);
+    }
     const { initProteinSourceIngestion } = require('./protein-source-ingestion');
     initProteinSourceIngestion(true);
     const { initGeminiWholesalePriceWarmer } = require('./gemini-wholesale-price-service');

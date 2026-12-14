@@ -1,12 +1,56 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+function splitMetric(raw = '') {
+  const text = String(raw || '').trim();
+  const vsMatch = text.match(/^([+-]?\d+(?:[.,]\d+)?%)\s+(.+)$/);
+  if (vsMatch) return { value: vsMatch[1], context: vsMatch[2] };
+  return { value: text, context: '' };
+}
+
+function formatDateEs(isoDate) {
+  if (!isoDate) return '';
+  const parsed = new Date(`${String(isoDate).slice(0, 10)}T12:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return String(isoDate);
+  return new Intl.DateTimeFormat('es-MX', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(parsed);
+}
+
+function formatMxnKg(price) {
+  const num = Number(price);
+  if (!Number.isFinite(num)) return null;
+  return `$${num.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MXN/kg`;
+}
+
+function capitalize(value) {
+  const s = String(value || '').trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+}
+
+function moveIcon(id) {
+  if (id === 'fx-feed') return 'fa-scale-balanced';
+  if (id === 'arbitrage') return 'fa-arrows-left-right';
+  if (id === 'ml-health') return 'fa-microchip';
+  return 'fa-bolt';
+}
+
+function riskSeverity(score) {
+  const n = Number(score) || 0;
+  if (n >= 70) return 'critical';
+  if (n >= 45) return 'elevated';
+  return 'moderate';
+}
+
 export default function ExecutivePulseBrief() {
   const [pulse, setPulse] = useState(null);
 
   useEffect(() => {
     const ctrl = new AbortController();
-    fetch('/api/executive-pulse', { signal: ctrl.signal })
+    fetch('/api/executive-pulse', { credentials: 'include', signal: ctrl.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
         if (!ctrl.signal.aborted && json?.available) setPulse(json);
@@ -17,16 +61,28 @@ export default function ExecutivePulseBrief() {
 
   if (!pulse?.available) return null;
 
-  const { opportunity, risk, nextCatalyst, keyMoves = [] } = pulse;
+  const { opportunity, risk, nextCatalyst, keyMoves = [], asOfDate } = pulse;
+  const oppMetric = opportunity ? splitMetric(opportunity.metric) : null;
+  const oppPrice = opportunity ? formatMxnKg(opportunity.priceMxnKg) : null;
+  const riskScorePct = risk ? Math.min(100, Math.max(8, Number(risk.riskScore) || 0)) : 0;
+  const riskTone = risk ? riskSeverity(risk.riskScore) : 'moderate';
+  const catalystAssets = Array.isArray(nextCatalyst?.assets) ? nextCatalyst.assets.slice(0, 3) : [];
 
   return (
     <section className="ih-pulse-section" data-ih-reveal aria-labelledby="ih-pulse-title">
       <div className="ih-pulse-head">
-        <div>
-          <span className="ih-eyebrow">Briefing ejecutivo · 1 minuto</span>
+        <div className="ih-pulse-head-copy">
+          <span className="ih-eyebrow">
+            <span className="ih-status-dot" aria-hidden="true" />
+            Briefing ejecutivo · 1 minuto
+          </span>
           <h2 id="ih-pulse-title">Lo que importa decidir hoy.</h2>
+          <p className="ih-pulse-subtitle">
+            {asOfDate ? `Corte al ${formatDateEs(asOfDate)} · ` : ''}
+            Prioridad de compra, riesgo sanitario activo y siguiente catalizador de mercado.
+          </p>
         </div>
-        <Link to="/orion" className="ih-text-link">
+        <Link to="/orion" className="ih-button ih-pulse-cta">
           Profundizar en ORION <i className="fa-solid fa-arrow-right" aria-hidden="true" />
         </Link>
       </div>
@@ -35,30 +91,82 @@ export default function ExecutivePulseBrief() {
         {opportunity && (
           <article className="ih-pulse-card opp">
             <div className="ih-pulse-card-top">
-              <span className="ih-pulse-tag opp">Oportunidad #1</span>
-              <span className="ih-pulse-metric">{opportunity.metric}</span>
+              <span className="ih-pulse-tag opp">
+                <i className="fa-solid fa-arrow-trend-up" aria-hidden="true" />
+                Oportunidad #1
+              </span>
+              <span className="ih-pulse-index" aria-hidden="true">01</span>
             </div>
-            <h3>{opportunity.icon} {opportunity.label} · {opportunity.stance}</h3>
-            <p>{opportunity.detail}</p>
+
+            <div className="ih-pulse-kpi-block">
+              <div className="ih-pulse-kpi-row">
+                <strong className="ih-pulse-kpi-val">{oppMetric.value}</strong>
+                {oppMetric.context && <span className="ih-pulse-kpi-ctx">{oppMetric.context}</span>}
+              </div>
+              <div className="ih-pulse-chips">
+                <span className="ih-pulse-chip opp">{opportunity.stance}</span>
+                {oppPrice && <span className="ih-pulse-chip mono">SNIIM {oppPrice}</span>}
+              </div>
+            </div>
+
+            <div className="ih-pulse-body">
+              <h3>{opportunity.label}</h3>
+              <p>{opportunity.detail}</p>
+            </div>
+
             <Link to="/mercado-proteinas" className="ih-pulse-link">
-              Ver margen y paridad <i className="fa-solid fa-arrow-right" aria-hidden="true" />
+              <span>Ver margen y paridad</span>
+              <i className="fa-solid fa-arrow-right" aria-hidden="true" />
             </Link>
           </article>
         )}
 
         {risk && (
-          <article className="ih-pulse-card risk">
+          <article className={`ih-pulse-card risk is-${riskTone}`}>
             <div className="ih-pulse-card-top">
-              <span className="ih-pulse-tag risk">Riesgo activo #1</span>
-              <span className="ih-pulse-metric">{risk.riskLevel} · {risk.riskScore}/100</span>
+              <span className="ih-pulse-tag risk">
+                <i className="fa-solid fa-shield-halved" aria-hidden="true" />
+                Riesgo activo #1
+              </span>
+              <span className="ih-pulse-index" aria-hidden="true">02</span>
             </div>
-            <h3>{risk.title}</h3>
-            <p>
-              Sesgo <b>{risk.bias}</b> en {risk.species} ({risk.eventCount} noticias recientes).
-              {risk.headline ? ` "${risk.headline}"` : ''}
-            </p>
+
+            <div className="ih-pulse-kpi-block">
+              <div className="ih-pulse-kpi-row">
+                <strong className="ih-pulse-kpi-val">
+                  {risk.riskScore}
+                  <small>/100</small>
+                </strong>
+                <span className={`ih-pulse-level is-${riskTone}`}>{risk.riskLevel}</span>
+              </div>
+              <div
+                className="ih-pulse-meter"
+                role="progressbar"
+                aria-label={`Nivel de riesgo ${risk.riskScore} de 100`}
+                aria-valuenow={Number(risk.riskScore) || 0}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <span style={{ width: `${riskScorePct}%` }} />
+              </div>
+              <div className="ih-pulse-chips">
+                <span className="ih-pulse-chip risk">Sesgo {risk.bias}</span>
+                <span className="ih-pulse-chip">
+                  {capitalize(risk.species)} · {risk.eventCount} notas
+                </span>
+              </div>
+            </div>
+
+            <div className="ih-pulse-body">
+              <h3>{risk.title}</h3>
+              {risk.headline && (
+                <blockquote className="ih-pulse-quote">“{risk.headline.replace(/^[“"]|[”"]$/g, '')}”</blockquote>
+              )}
+            </div>
+
             <Link to="/mercado-proteinas" className="ih-pulse-link">
-              Abrir radar sanitario <i className="fa-solid fa-arrow-right" aria-hidden="true" />
+              <span>Abrir radar sanitario</span>
+              <i className="fa-solid fa-arrow-right" aria-hidden="true" />
             </Link>
           </article>
         )}
@@ -66,13 +174,45 @@ export default function ExecutivePulseBrief() {
         {nextCatalyst && (
           <article className="ih-pulse-card cat">
             <div className="ih-pulse-card-top">
-              <span className="ih-pulse-tag cat">Próximo catalizador</span>
-              <span className="ih-pulse-metric">{nextCatalyst.countdownLabel}</span>
+              <span className="ih-pulse-tag cat">
+                <i className="fa-regular fa-calendar-check" aria-hidden="true" />
+                Próximo catalizador
+              </span>
+              <span className="ih-pulse-index" aria-hidden="true">03</span>
             </div>
-            <h3>{nextCatalyst.institution} · {nextCatalyst.title}</h3>
-            <p>{nextCatalyst.date} ({nextCatalyst.timeCdmx}) — {nextCatalyst.whyItMatters}</p>
+
+            <div className="ih-pulse-kpi-block">
+              <div className="ih-pulse-kpi-row">
+                <strong className="ih-pulse-kpi-val">{nextCatalyst.countdownLabel}</strong>
+                {nextCatalyst.impact && (
+                  <span className={`ih-pulse-impact ${String(nextCatalyst.impact).toUpperCase() === 'ALTO' ? 'high' : 'med'}`}>
+                    Impacto {nextCatalyst.impact}
+                  </span>
+                )}
+              </div>
+              <div className="ih-pulse-chips">
+                <span className="ih-pulse-chip cat">{nextCatalyst.institution}</span>
+                <span className="ih-pulse-chip mono">
+                  {formatDateEs(nextCatalyst.date)} · {nextCatalyst.timeCdmx}
+                </span>
+              </div>
+            </div>
+
+            <div className="ih-pulse-body">
+              <h3>{nextCatalyst.title}</h3>
+              <p>{nextCatalyst.whyItMatters}</p>
+              {catalystAssets.length > 0 && (
+                <div className="ih-pulse-assets" aria-label="Activos sensibles">
+                  {catalystAssets.map((asset) => (
+                    <span key={asset}>{asset}</span>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <a href="#ih-catalysts" className="ih-pulse-link">
-              Ver agenda completa <i className="fa-solid fa-arrow-down" aria-hidden="true" />
+              <span>Ver agenda completa</span>
+              <i className="fa-solid fa-arrow-down" aria-hidden="true" />
             </a>
           </article>
         )}
@@ -82,8 +222,13 @@ export default function ExecutivePulseBrief() {
         <div className="ih-pulse-moves" aria-label="Tres señales clave del día">
           {keyMoves.map((m) => (
             <div key={m.id} className="ih-pulse-move">
-              <strong>{m.tag}</strong>
-              <span>{m.text}</span>
+              <span className="ih-pulse-move-icon" aria-hidden="true">
+                <i className={`fa-solid ${moveIcon(m.id)}`} />
+              </span>
+              <div className="ih-pulse-move-copy">
+                <strong>{m.tag}</strong>
+                <span>{m.text}</span>
+              </div>
             </div>
           ))}
         </div>

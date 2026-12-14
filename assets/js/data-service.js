@@ -7,8 +7,12 @@ const VDS = (() => {
   async function safeFetch(url, options = {}, ms = 9000) {
     const ctrl = new AbortController();
     const id   = setTimeout(() => ctrl.abort(), ms);
+    const isInternalApi = typeof url === 'string' && url.startsWith('/api/');
+    const fetchOptions = isInternalApi && options.credentials === undefined
+      ? { credentials: 'include', ...options }
+      : options;
     try {
-      return await fetch(url, { signal: ctrl.signal, ...options });
+      return await fetch(url, { signal: ctrl.signal, ...fetchOptions });
     } finally {
       clearTimeout(id);
     }
@@ -157,7 +161,7 @@ const VDS = (() => {
       const pct3m   = (!isNaN(raw3m)   && raw3m   > 0) ? +((raw - raw3m)   / raw3m   * 100).toFixed(2) : 0;
       // Últimos 6 meses para sparkline (más reciente al final del array → reverse)
       const history = data.slice(0, 6).reverse().map(d => +(parseFloat(d.value) * conv).toFixed(4));
-      const result  = { price: +(raw * conv).toFixed(4), pct, pct3m, history };
+      const result  = { price: +(raw * conv).toFixed(4), pct, pct3m, history, dataDate: data[0]?.date || null };
       save(key, result);
       return result;
     } catch { return load(key, true); } // fallback a caché vencida antes que null

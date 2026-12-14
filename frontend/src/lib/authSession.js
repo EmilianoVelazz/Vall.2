@@ -4,6 +4,23 @@ function browserStorage() {
   try { return window.sessionStorage; } catch { return null; }
 }
 
+function clearSensitiveClientStorage() {
+  if (typeof window === 'undefined') return;
+  try {
+    const prefixes = ['vn_ai_report_draft_', 'vn_ai_convs_', 'vn_ai_active_', 'vn_orion_'];
+    const exact = new Set(['vn_display_name', 'vn_ai_convs', 'vn_ai_active']);
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      if (!store) continue;
+      const keys = [];
+      for (let i = 0; i < store.length; i += 1) {
+        const key = store.key(i);
+        if (key && (exact.has(key) || prefixes.some(prefix => key.startsWith(prefix)))) keys.push(key);
+      }
+      keys.forEach(key => store.removeItem(key));
+    }
+  } catch { /* almacenamiento bloqueado */ }
+}
+
 // La cookie del servidor es la autoridad. El almacenamiento es opcional y una
 // comprobación anterior no puede sobrescribir un login o logout más reciente.
 export function createAuthSession({ verify = apiGet, storage = browserStorage() } = {}) {
@@ -22,6 +39,7 @@ export function createAuthSession({ verify = apiGet, storage = browserStorage() 
       } else {
         storage?.removeItem('vn_auth');
         storage?.removeItem('vn_user');
+        clearSensitiveClientStorage();
       }
     } catch { /* La sesión sigue funcionando con almacenamiento bloqueado. */ }
   };

@@ -62,8 +62,8 @@ export default function ExecutiveAlertsPanel() {
     setSaving(true);
     setFeedback(null);
     try {
-      const json = await apiPost('/api/alerts/config', rules);
-      if (json?.success) {
+      const { ok, data: json } = await apiPost('/api/alerts/config', rules);
+      if (ok && json?.success) {
         if (json.rules) setRules(json.rules);
         setLiveEval(json.liveEvaluation || null);
         setMailConfigured(Boolean(json.mailConfigured));
@@ -82,8 +82,8 @@ export default function ExecutiveAlertsPanel() {
     setTesting(true);
     setFeedback(null);
     try {
-      const json = await apiPost('/api/alerts/test', {});
-      if (json?.sent) {
+      const { ok, data: json } = await apiPost('/api/alerts/test', {});
+      if (ok && json?.sent) {
         setFeedback({ tone: 'ok', text: `Correo de prueba enviado a ${accountEmail} (${json.triggeredCount} señales activas).` });
       } else if (json?.reason === 'MAIL_NOT_CONFIGURED') {
         setFeedback({

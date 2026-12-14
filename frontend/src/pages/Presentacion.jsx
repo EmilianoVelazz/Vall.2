@@ -55,6 +55,6 @@ export default function Presentacion() {
       <PresentationScenes moving={moving} reducedMotion={reducedMotion} />
       <PublicOverview moving={moving} />
     </main>
-    <footer className="sx-footer"><a href="#vp-space-start" aria-label="Volver al inicio">VALL<span>News</span> ↑</a><p>Economía. Mercados. Perspectiva.</p><span>© 2026 VALLNews</span><PublicLinks /><Link to={entryTo}>Entrar a la plataforma ↗</Link></footer>
+    <footer className="sx-footer"><a href="#vp-space-start" aria-label="Volver al inicio">VALL<span>News</span> ↑</a><p>Economía. Mercados. Perspectiva.</p><span>© {new Date().getFullYear()} VALLNews</span><PublicLinks /><Link to={entryTo}>Entrar a la plataforma ↗</Link></footer>
   </div>;
 }

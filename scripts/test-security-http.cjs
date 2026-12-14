@@ -37,7 +37,9 @@ async function main() {
             assert.equal(r.headers.get('x-powered-by'), null);
         });
         for (const route of ['/api/billing', '/api/profile', '/api/chat-conversations', '/api/report-download/invalid',
-            '/api/user-reports', '/api/finance-executive-reports', '/api/market-executive-reports']) {
+            '/api/user-reports', '/api/finance-executive-reports', '/api/market-executive-reports',
+            '/api/img?u=https://images.example.test/pic', '/api/alphavantage-news', '/api/finnhub-news',
+            '/api/banxico/SF43718', '/api/inegi/precios-carne', '/api/commodity?fn=CORN']) {
             await check(`Acceso sin sesión rechazado: ${route}`, async () => assert.equal((await request(route)).status, 401));
         }
         await check('Tareas automáticas no admiten sesiones de usuario ni secretos incorrectos', async () => {

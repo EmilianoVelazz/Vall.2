@@ -44,7 +44,7 @@ async function main() {
     const storeB = createChatAttachmentStore({ mode: 'database', connect, now: () => now });
     const item = {
         id: 'a'.repeat(36), owner: 'user-1', name: 'datos.csv',
-        type: 'text/csv', size: 12, base64: Buffer.from('mes,precio').toString('base64'),
+        type: 'text/csv', size: Buffer.byteLength('mes,precio', 'utf8'), base64: Buffer.from('mes,precio').toString('base64'),
     };
     assert.equal(await storeA.put(item), null);
     assert.deepEqual(await storeB.get(item.id, item.owner), {
@@ -54,6 +54,27 @@ async function main() {
     now += 31 * 60 * 1000;
     assert.equal(await storeB.get(item.id, item.owner), undefined, 'los adjuntos vencidos no deben recuperarse');
     assert.equal(records.size, 0, 'la lectura también debe limpiar los adjuntos vencidos');
+
+    const rpcCalls = [];
+    let rpcResult = 'stored';
+    const restStore = createChatAttachmentStore({
+        mode: 'database',
+        connect: async () => null,
+        rest: () => ({
+            rpc(name, args) {
+                rpcCalls.push({ name, args });
+                return { abortSignal: async () => ({ data: rpcResult, error: null }) };
+            },
+        }),
+        now: () => now,
+    });
+    assert.equal(await restStore.put(item), null, 'Supabase REST acepta el resultado almacenado');
+    assert.equal(rpcCalls[0].name, 'vall_chat_attachment_put', 'Supabase REST debe usar la reserva atómica');
+    assert.equal(rpcCalls[0].args.p_owner_hash, require('../backend/services/chat-attachment-store').ownerHash(item.owner));
+    rpcResult = 'owner';
+    assert.deepEqual(await restStore.put(item), { rejected: 'owner' }, 'Supabase REST conserva el límite por propietario');
+    rpcResult = 'capacity';
+    assert.deepEqual(await restStore.put(item), { rejected: 'capacity' }, 'Supabase REST conserva el límite global');
     console.log('Chat attachment shared store: OK (instancias, aislamiento por propietario y TTL).');
 }
 

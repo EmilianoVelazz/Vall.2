@@ -82,7 +82,9 @@ function makeChunks(text, maxLength = 1400) {
 }
 
 async function fetchJson(route, timeoutMs = 30000) {
-    const response = await fetch(`${API_BASE}${route}`, { signal: AbortSignal.timeout(timeoutMs) });
+    const internalSecret = process.env.CRON_SECRET || process.env.REFRESH_SECRET || '';
+    const headers = internalSecret ? { 'x-internal-secret': internalSecret } : {};
+    const response = await fetch(`${API_BASE}${route}`, { headers, signal: AbortSignal.timeout(timeoutMs) });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(`${route}: HTTP ${response.status} ${body.error || ''}`.trim());
     return body;

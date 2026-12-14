@@ -4,15 +4,17 @@
 
 En Vercel, los adjuntos de ORION se guardan en la tabla privada
 `chat_attachments` para que cualquier instancia pueda recuperarlos durante los
-30 minutos de vigencia. Antes de desplegar esta versión, aplica la migración
-PostgreSQL:
+30 minutos de vigencia. La función de escritura también aplica las cuotas por
+usuario y globales de forma atómica, tanto con PostgreSQL como con Supabase REST.
+Antes de desplegar esta versión, aplica las migraciones PostgreSQL 028 y 029:
 
 ```powershell
 npm run db:migrate:chat-attachments -- --apply
 ```
 
-También se puede ejecutar `migrations/028_chat_attachments.sql` en Supabase.
-La tabla solo permite acceso al rol privado `service_role`; el propietario se
+También se pueden ejecutar `migrations/028_chat_attachments.sql` y
+`migrations/029_chat_attachment_atomic_put.sql` en Supabase. La tabla y la
+función RPC solo permiten acceso al rol privado `service_role`; el propietario se
 guarda como hash y cada solicitud de análisis vuelve a validar que los
 adjuntos pertenezcan a la cuenta autenticada. En desarrollo local se mantiene
 la caché temporal en memoria. Si un archivo venció o no se puede recuperar, la

@@ -19,18 +19,10 @@ const ESTILOS_POR_RUTA = {
   '/mercados': [
     ...ESQUELETO,
     '/assets/css/mercados-redesign-v2.css?v=1',
-    '/assets/css/daily-news-favro.css?v=23',
-    '/assets/css/daily-news-editorial.css?v=14',
-    '/assets/css/daily-news-coverage-window.css?v=1',
-    '/assets/css/daily-news-story-index.css?v=2',
   ],
   '/mexico': [
     ...ESQUELETO,
     DARK_PILOT,
-    '/assets/css/daily-news-favro.css?v=23',
-    '/assets/css/daily-news-editorial.css?v=14',
-    '/assets/css/daily-news-coverage-window.css?v=1',
-    '/assets/css/daily-news-story-index.css?v=2',
   ],
   '/mercado-proteinas': [...ESQUELETO],
   '/noticias': [...ESQUELETO],
@@ -39,8 +31,8 @@ const ESTILOS_POR_RUTA = {
     '/assets/css/base.css',
     '/assets/css/header.css?v=9',
     '/assets/css/responsive.css',
-    '/assets/css/vall-ai-page.css?v=12',
-    '/assets/css/vall-ai-redesign.css?v=45',
+    '/assets/css/vall-ai-page.css?v=14',
+    '/assets/css/vall-ai-redesign.css?v=47',
   ],
 };
 

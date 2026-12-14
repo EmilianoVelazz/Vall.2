@@ -9,6 +9,7 @@ const rateLimit = require('express-rate-limit');
 const profileStore = require('../services/user-profile-store');
 const {sessionIdentity,sessionRevocations}=require('../services/session-revocations');
 const { accountKey, anonymousKey } = require('../lib/resource-limits');
+const { hasBearerSecret, safeSecretEqual } = require('../lib/request-security');
 
 const router = express.Router();
 
@@ -378,6 +379,71 @@ router.get('/admin/profiles',verifyToken,requireProfileAdmin,async(req,res)=>{
     catch {res.status(503).json({success:false,error:'No se pudieron cargar los perfiles.'});}
 });
 
+const ADMIN_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+router.post('/admin/profiles', verifyToken, requireProfileAdmin, passwordLimiter, express.json({ limit: '8kb' }), async (req, res) => {
+    try {
+        const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        const displayName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 80) : '';
+        const password = req.body?.password;
+        if (!rawEmail || rawEmail.length > 120 || !ADMIN_EMAIL_RE.test(rawEmail)) {
+            return res.status(400).json({ success: false, error: 'Escribe un correo electrónico válido.' });
+        }
+        if (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) {
+            return res.status(400).json({ success: false, error: 'La contraseña debe tener al menos 8 caracteres y hasta 72 bytes.' });
+        }
+        const existing = await profileStore.findByEmail(rawEmail);
+        if (existing) {
+            return res.status(409).json({ success: false, error: 'Ya existe un perfil registrado con ese correo.' });
+        }
+        const hash = await bcrypt.hash(password, 12);
+        const created = await profileStore.createUser({
+            email: rawEmail,
+            displayName: displayName || rawEmail.split('@')[0],
+            passwordHash: hash,
+        });
+        res.status(201).json({
+            success: true,
+            profile: {
+                id: created.id,
+                email: created.email,
+                role: created.role,
+                display_name: created.displayName,
+                active: created.active,
+            },
+        });
+    } catch (error) {
+        if (error?.status === 409) {
+            return res.status(409).json({ success: false, error: error.message });
+        }
+        res.status(503).json({ success: false, error: 'No se pudo crear el perfil. Revisa la conexión antes de volver a intentarlo.' });
+    }
+});
+
+router.post('/admin/profiles/:id/status', verifyToken, requireProfileAdmin, express.json({ limit: '4kb' }), async (req, res) => {
+    try {
+        if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(req.params.id)) {
+            return res.status(400).json({ success: false, error: 'Perfil inválido.' });
+        }
+        if (typeof req.body?.active !== 'boolean') {
+            return res.status(400).json({ success: false, error: 'Indica si la cuenta debe quedar activa o inactiva.' });
+        }
+        const target = await profileStore.findById(req.params.id);
+        if (!target) return res.status(404).json({ success: false, error: 'Perfil no encontrado.' });
+        if (target.role === 'admin') {
+            return res.status(409).json({ success: false, error: 'No se puede desactivar la cuenta de administrador principal.' });
+        }
+        const updated = await profileStore.setProfileActive(target.id, req.body.active);
+        invalidateProfileCache(target.id);
+        res.json({
+            success: true,
+            profile: { id: updated.id, email: updated.email, active: updated.active },
+        });
+    } catch {
+        res.status(503).json({ success: false, error: 'No se pudo actualizar el estado del perfil. Reintenta.' });
+    }
+});
+
 router.post('/admin/profiles/:id/password',verifyToken,requireProfileAdmin,passwordLimiter,async(req,res)=>{
     try {
         if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(req.params.id)) return res.status(400).json({success:false,error:'Perfil inválido.'});
@@ -512,4 +578,36 @@ router.post('/change-password', verifyToken, passwordLimiter, async (req, res) =
     }
 });
 
-module.exports = { router, verifyToken, requireProfileAdmin, isVerifiedAdmin, sessionClaims, invalidateProfileCache };
+/**
+ * Autoriza la petición si incluye un secreto interno válido (CRON_SECRET o
+ * REFRESH_SECRET por Bearer / x-internal-secret / x-refresh-secret) o una
+ * sesión JWT de usuario válida. Protege cuotas de terceros sin romper scripts
+ * de ingesta internos.
+ */
+function requireSessionOrInternal(req, res, next) {
+    const cronSecret = process.env.CRON_SECRET;
+    const refreshSecret = process.env.REFRESH_SECRET;
+    const internalHeader = req.headers['x-internal-secret'];
+    const refreshHeader = req.headers['x-refresh-secret'];
+    if (
+        (cronSecret && (hasBearerSecret(req, cronSecret) || safeSecretEqual(internalHeader, cronSecret)))
+        || (refreshSecret && (
+            hasBearerSecret(req, refreshSecret)
+            || safeSecretEqual(refreshHeader, refreshSecret)
+            || safeSecretEqual(internalHeader, refreshSecret)
+        ))
+    ) {
+        return next();
+    }
+    return verifyToken(req, res, next);
+}
+
+module.exports = {
+    router,
+    verifyToken,
+    requireSessionOrInternal,
+    requireProfileAdmin,
+    isVerifiedAdmin,
+    sessionClaims,
+    invalidateProfileCache,
+};

@@ -325,7 +325,11 @@ if (require.main === module) {
 
 // ── Inicio del servidor ───────────────────────────────────────────────────────
 if (require.main === module) {
-    const localObserver = (RUN_BACKGROUND_JOBS || process.env.PROTEIN_ML_LOCAL_OBSERVER === 'true') && process.env.PROTEIN_ML_LOCAL_ONLY === 'true' && process.env.VALL_REPORT_STORAGE_LOCAL_ONLY === 'true' ? require('./ml/local-protein-observer').startLocalProteinObserver() : null;
+    const localObserver = !RUN_BACKGROUND_JOBS && process.env.PROTEIN_ML_LOCAL_OBSERVER === 'true'
+        && process.env.PROTEIN_ML_LOCAL_ONLY === 'true'
+        && process.env.VALL_REPORT_STORAGE_LOCAL_ONLY === 'true'
+        ? require('./ml/local-protein-observer').startLocalProteinObserver()
+        : null;
     const mlLabMonitor = require('./ml/ml-operations-store').startLocalMlLabMonitor();
     const server = app.listen(PORT, () => {
         // These public brand assets are identical for every report. Preparing

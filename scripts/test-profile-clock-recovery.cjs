@@ -12,6 +12,7 @@ async function scenario(mode) {
   const row = { id: 'profile-test', email: 'test@example.invalid', preferences: {}, active: true };
   const result = async patch => {
     calls++;
+    if (mode === 'constraint') return { error: { code: '23503', message: 'insert or update on table violates foreign key constraint' } };
     if (mode === 'expired') return { error: { code: 'PGRST303', message: 'JWT expired' } };
     if (mode === 'permanent' || calls < (mode === 'write' ? 2 : 3)) return { error: clockError };
     written = patch;
@@ -39,6 +40,11 @@ async function scenario(mode) {
     const preferences = { executiveReports: { customTitle: 'Edición recuperada' }, otherFeature: true };
     assert.deepEqual((await store.updateProfile(row.id, { preferences })).preferences, preferences);
     assert.deepEqual(written.preferences, preferences); assert.equal(calls, 2); assert.equal(fallbacks, 0); assert.deepEqual(pauses, [1000]);
+  } else if (mode === 'constraint') {
+    await assert.rejects(store.findById(row.id), error => error.code === '23503');
+    assert.equal(calls, 1); assert.equal(fallbacks, 0, 'Errores de integridad no disparan fallback a PostgreSQL');
+    await assert.rejects(store.findById(row.id), error => error.code === '23503');
+    assert.equal(calls, 2, 'Errores de integridad no abren el circuit-breaker REST');
   } else {
     await assert.rejects(store.findById(row.id), error => error.message === (mode === 'expired' ? 'JWT expired' : clockError.message));
     assert.equal(calls, mode === 'expired' ? 1 : 3); assert.equal(fallbacks, 1);
@@ -48,6 +54,6 @@ async function scenario(mode) {
   }
 }
 (async () => {
-  for (const mode of ['read', 'write', 'permanent', 'expired']) await scenario(mode);
-  console.log('Profile clock recovery: OK · lectura, escritura, reintentos acotados y credenciales inválidas');
+  for (const mode of ['read', 'write', 'constraint', 'permanent', 'expired']) await scenario(mode);
+  console.log('Profile clock recovery: OK · lectura, escritura, integridad sin circuit-breaker, reintentos acotados y credenciales inválidas');
 })().catch(error => { console.error(error); process.exitCode = 1; });

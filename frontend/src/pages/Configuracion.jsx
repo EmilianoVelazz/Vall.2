@@ -154,14 +154,17 @@ function AccountAvatar({ name, large = false }) {
   );
 }
 
-async function profileRequest(body, signal) {
+async function profileRequest(body, signal, accountEmail = '') {
+  const headers = {
+    ...(accountEmail ? { 'X-VALL-Account': accountEmail } : {}),
+    ...(body ? { 'Content-Type': 'application/json' } : {}),
+  };
   const response = await fetch('/api/profile', {
     credentials: 'include',
     cache: 'no-store',
     signal,
-    ...(body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-      : {}),
+    ...(Object.keys(headers).length ? { headers } : {}),
+    ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || !payload.success || !payload.profile) {
@@ -229,11 +232,16 @@ export default function Configuracion() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 18_000);
     let mounted = true;
+    setProfile(null);
     setLoading(true);
     setLoadError('');
-    profileRequest(null, controller.signal)
+    profileRequest(null, controller.signal, user || '')
       .then(value => {
         if (!mounted) return;
+        if (user && value.email && value.email.toLowerCase() !== String(user).toLowerCase()) {
+          setLoadError('La sesión cambió de cuenta. Recarga para sincronizar tu perfil.');
+          return;
+        }
         setProfile(value);
         setName(value.displayName || '');
         setPersonal(
@@ -267,7 +275,7 @@ export default function Configuracion() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [reload]);
+  }, [reload, user]);
 
   useEffect(() => {
     if (focusSection.current) {
@@ -319,15 +327,36 @@ export default function Configuracion() {
             Object.entries(personal).map(([key, itemValue]) => [key, itemValue.trim()])
           ),
         },
-      });
+      }, undefined, user || '');
       setProfile(value);
       setName(value.displayName || '');
       try {
-        localStorage.setItem('vn_display_name', value.displayName || '');
+        localStorage.removeItem('vn_display_name');
       } catch {
         /* storage unavailable */
       }
       setNotice({ type: 'ok', message: 'Tus datos se guardaron en tu cuenta.' });
+    } catch (error) {
+      setNotice({ type: 'error', message: error.message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleTrainingOptIn() {
+    if (!profile || saving) return;
+    const nextValue = !profile.trainingOptIn;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const value = await profileRequest({ trainingOptIn: nextValue }, undefined, user || '');
+      setProfile(value);
+      setNotice({
+        type: 'ok',
+        message: value.trainingOptIn
+          ? 'Preferencia de entrenamiento activada para futuras conversaciones de ORION.'
+          : 'Preferencia de entrenamiento desactivada. Tus próximas conversaciones no se usarán para entrenamiento.',
+      });
     } catch (error) {
       setNotice({ type: 'error', message: error.message });
     } finally {
@@ -349,7 +378,7 @@ export default function Configuracion() {
           .filter(Boolean)
           .slice(0, 10),
       };
-      setProfile(await profileRequest({ preferences: { businessProfile: saved } }));
+      setProfile(await profileRequest({ preferences: { businessProfile: saved } }, undefined, user || ''));
       setNotice({ type: 'ok', message: 'ORION usará estas preferencias en tus próximas consultas.' });
     } catch (error) {
       setNotice({ type: 'error', message: error.message });
@@ -999,7 +1028,23 @@ export default function Configuracion() {
                     <span>Preferencia de entrenamiento del perfil</span>
                     <strong>{profile ? (profile.trainingOptIn ? 'Activada' : 'Desactivada') : 'No disponible'}</strong>
                   </div>
-                  <p className="ac-field-hint">Este estado es informativo. No modifica ni elimina conversaciones guardadas.</p>
+                  <p className="ac-field-hint">
+                    Controla si tus futuras conversaciones con ORION pueden usarse para mejorar el modelo. Cambiarlo no
+                    elimina tu historial guardado.
+                  </p>
+                  <button
+                    className="ac-secondary-btn"
+                    type="button"
+                    disabled={loading || !profile || saving}
+                    aria-pressed={Boolean(profile?.trainingOptIn)}
+                    onClick={toggleTrainingOptIn}
+                  >
+                    {saving
+                      ? 'Guardando preferencia…'
+                      : profile?.trainingOptIn
+                        ? 'Desactivar entrenamiento'
+                        : 'Activar entrenamiento'}
+                  </button>
                   <Link className="ac-text-btn" to="/orion">
                     <span>Abrir ORION</span>
                     <Icon name="fa-arrow-right" />

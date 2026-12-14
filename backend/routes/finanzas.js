@@ -131,7 +131,10 @@ Reglas:
 
 // ── Rutas ─────────────────────────────────────────────────────────────────────
 
-router.get('/noticias', verifyToken, async (req, res) => {
+const _noticiasCache = new BoundedCache({ maxEntries: 32, maxBytes: 512 * 1024 });
+const NOTICIAS_TTL   = 15 * 60 * 1000;
+
+router.get('/noticias', verifyToken, analysisLimiter, analysisWork(async (req, res) => {
     const categoria = sanitizeParam(req.query.categoria) || 'economía global';
     const region    = sanitizeParam(req.query.region)    || 'global';
 
@@ -140,8 +143,15 @@ router.get('/noticias', verifyToken, async (req, res) => {
     if (!genAI)
         return res.status(503).json({ success: false, error: 'IA no configurada.' });
 
+    res.set('Cache-Control', 'private, no-store');
+    const cacheKey = analysisCacheKey(req, { categoria: categoria.toLowerCase(), region: region.toLowerCase() });
+    const hit = _noticiasCache.get(cacheKey);
+    if (hit && Date.now() - hit.ts < NOTICIAS_TTL) {
+        return res.json({ success: true, data: hit.data, desde_cache: true });
+    }
+
     try {
-        const model  = genAI.getGenerativeModel({ model: MODEL });
+        const model  = genAI.getGenerativeModel({ model: MODEL }, { timeout: 20000 });
         const prompt = `
 Actúa como periodista económico. Genera las 5 noticias más importantes sobre ${categoria} en ${region}.
 Usa fuentes serias: Bloomberg, Reuters, Financial Times, El Economista.
@@ -158,12 +168,13 @@ Devuelve un JSON array sin texto adicional fuera del JSON:
             if (!match) throw new Error('No se encontró JSON en respuesta');
             data = JSON.parse(match[0]);
         }
+        _noticiasCache.set(cacheKey, { ts: Date.now(), data });
         res.json({ success: true, data });
     } catch (err) {
         console.error(' /api/noticias:', err.message);
         res.status(500).json({ success: false, error: 'Error al generar noticias.' });
     }
-});
+}));
 
 // Un solo corte común, sin datos de la cuenta. Compartir únicamente el trabajo
 // y sus datos; cada respuesta conserva las cabeceras privadas de verifyToken.
@@ -1749,6 +1760,7 @@ router.get('/finance-executive-reports', verifyToken, async (req, res) => {
         // programado. Una fuente caída no debe convertir la biblioteca en 502.
         if(!snapshot?.reports?.length)snapshot=await refreshExecutiveReports(snapshot);
         else queueFinanceReadCoverage(snapshot,res);
+        snapshot=await require('../lib/report-panorama').withPanorama(snapshot);
         // Un cambio de esquema no debe bloquear la lectura del corte anterior.
         // El siguiente corte programado renueva las series y la versión del PDF.
         const updatePending=equityReportNeedsDailySeries(snapshot) || Boolean(_equityExecutiveContextRefresh || _executiveReportRefresh || _financeReadCoverage);
@@ -1818,9 +1830,9 @@ router.financeExecutiveNewsSnapshot = financeExecutiveNewsSnapshot;
 router.ensureEquityReportCoverage = ensureEquityReportCoverage;
 router.ensureBondReportCoverage = ensureBondReportCoverage;
 
-// Proxy acotado: DNS fijado, solo imágenes raster y plazo total de descarga.
+// Proxy acotado: requiere sesión activa, DNS fijado, solo imágenes raster y plazo total de descarga.
 const { createImageProxy, _isPrivateAddress, _isPrivateHost, _resolvePublicAddress, _pinnedLookup } = require('../lib/image-proxy');
-router.get('/img', createImageProxy());
+router.get('/img', verifyToken, createImageProxy());
 
 router._test = {
     _isPrivateAddress, _isPrivateHost, _resolvePublicAddress, _pinnedLookup,

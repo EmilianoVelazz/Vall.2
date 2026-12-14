@@ -51,7 +51,8 @@ function follow(file) {
     if (!node || typeof node !== 'object') return;
     if (['ImportDeclaration', 'ImportExpression', 'ExportNamedDeclaration', 'ExportAllDeclaration'].includes(node.type)
       && typeof node.source?.value === 'string' && node.source.value.startsWith('.')) {
-      follow(path.resolve(path.dirname(file), node.source.value));
+      const cleanSource = node.source.value.split('?')[0];
+      follow(path.resolve(path.dirname(file), cleanSource));
     }
     for (const value of Object.values(node)) {
       if (Array.isArray(value)) value.forEach(visit);

@@ -18,10 +18,16 @@ async function main() {
     const connection = await connectDatabase();
     if (!connection) throw Object.assign(Error('Conexión PostgreSQL no configurada.'), { code: 'DB_NOT_CONFIGURED' });
     try {
-        for (const { file, sql } of sources) {
-            await connection.query(sql);
-            console.log('Migración de conocimiento aplicada: ' + file);
+        await connection.query('BEGIN');
+        for (const { sql } of sources) {
+            await connection.query(sql.replace(/^\s*(?:BEGIN|COMMIT);\s*$/gm, ''));
         }
+        await connection.query("NOTIFY pgrst, 'reload schema'");
+        await connection.query('COMMIT');
+        for (const { file } of sources) console.log('Migración de conocimiento aplicada: ' + file);
+    } catch (error) {
+        await connection.query('ROLLBACK').catch(() => {});
+        throw error;
     } finally {
         await connection.end();
     }

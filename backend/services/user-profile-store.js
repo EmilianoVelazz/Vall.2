@@ -37,6 +37,14 @@ function profile(row) {
     };
 }
 
+// Errores de dominio/integridad en PostgreSQL (p. ej. llave foránea 23503 o
+// unicidad 23505) indican que Supabase REST sí respondió; no deben abrir el
+// circuit-breaker ni provocar un fallback innecesario a PostgreSQL directo.
+function isRestDomainError(error) {
+    const code = String(error?.code || '');
+    return /^(?:22|23)[0-9A-Z]{3}$/.test(code) || code === 'PGRST116';
+}
+
 async function withStore(restOperation, sqlOperation) {
     const rest = restClient();
     let restError;
@@ -44,6 +52,7 @@ async function withStore(restOperation, sqlOperation) {
         for (let attempt = 0; ; attempt++) {
             try { return await restOperation(rest); }
             catch (error) {
+                if (isRestDomainError(error)) throw error;
                 // Supabase can briefly reject the gateway's fresh secret-key
                 // JWT because its validator has a stale clock. That rejection
                 // never executes the database operation, so retrying is safe.
@@ -135,6 +144,69 @@ async function listProfiles() {
         const {data,error}=await rest.from('app_profiles').select(fields).order('created_at',{ascending:true}).limit(200);
         if(error) throw error;return data||[];
     },async db=>(await db.query(`SELECT ${fields} FROM app_profiles ORDER BY created_at,id LIMIT 200`)).rows);
+}
+
+async function createUser({ email, displayName = '', passwordHash }) {
+    const normalized = String(email || '').trim().toLowerCase();
+    const cleanName = String(displayName || '').trim().slice(0, 80);
+    const nowIso = new Date().toISOString();
+    return withStore(async rest => {
+        const { data, error } = await rest.from('app_profiles')
+            .insert({
+                email: normalized,
+                role: 'user',
+                display_name: cleanName,
+                password_hash: passwordHash,
+                active: true,
+                password_changed_at: nowIso,
+                updated_at: nowIso,
+            })
+            .select()
+            .single();
+        if (error) {
+            if (String(error.code) === '23505') {
+                throw Object.assign(new Error('Ya existe un perfil registrado con ese correo.'), { status: 409, code: '23505' });
+            }
+            throw error;
+        }
+        return profile(data);
+    }, async database => {
+        try {
+            const result = await database.query(
+                `INSERT INTO app_profiles (email, role, display_name, password_hash, active, password_changed_at, updated_at)
+                 VALUES ($1, 'user', $2, $3, TRUE, NOW(), NOW()) RETURNING *`,
+                [normalized, cleanName, passwordHash]
+            );
+            return profile(result.rows[0]);
+        } catch (error) {
+            if (String(error?.code) === '23505') {
+                throw Object.assign(new Error('Ya existe un perfil registrado con ese correo.'), { status: 409, code: '23505' });
+            }
+            throw error;
+        }
+    });
+}
+
+async function setProfileActive(id, active) {
+    const nextActive = Boolean(active);
+    return withStore(async rest => {
+        const { data, error } = await rest.from('app_profiles')
+            .update({ active: nextActive, updated_at: new Date().toISOString() })
+            .eq('id', id)
+            .eq('role', 'user')
+            .select()
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) throw Object.assign(new Error('Perfil de usuario no encontrado.'), { status: 404 });
+        return profile(data);
+    }, async database => {
+        const result = await database.query(
+            `UPDATE app_profiles SET active=$2, updated_at=NOW() WHERE id=$1 AND role='user' RETURNING *`,
+            [id, nextActive]
+        );
+        if (!result.rows[0]) throw Object.assign(new Error('Perfil de usuario no encontrado.'), { status: 404 });
+        return profile(result.rows[0]);
+    });
 }
 
 async function updateProfile(id, { displayName, preferences, trainingOptIn, preferencePatch } = {}) {
@@ -292,4 +364,4 @@ async function searchConversationMessages(profileId, query, { limit = 30 } = {})
         ORDER BY created_at DESC LIMIT $3`, [profileId, clean, safeLimit])).rows);
 }
 
-module.exports = { findByEmail, findById, upsertAdmin, markLogin, updatePassword, updateProfile, listProfiles, listConversations, listConversationMessages, searchConversationMessages, saveConversation, deleteConversation, recordTrainingQuery, recordOrionQuery, recentReportQueries };
+module.exports = { findByEmail, findById, upsertAdmin, createUser, setProfileActive, markLogin, updatePassword, updateProfile, listProfiles, listConversations, listConversationMessages, searchConversationMessages, saveConversation, deleteConversation, recordTrainingQuery, recordOrionQuery, recentReportQueries };

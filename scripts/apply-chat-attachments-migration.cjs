@@ -6,16 +6,22 @@ require('dotenv').config({ path: path.resolve(__dirname, '../backend/.env'), qui
 const { connectDatabase } = require('../backend/lib/database-connection');
 
 async function main() {
-    const sql = await fs.readFile(path.resolve(__dirname, '../backend/db/migrations/028_chat_attachments.sql'), 'utf8');
+    const migrations = [
+        '028_chat_attachments.sql',
+        '029_chat_attachment_atomic_put.sql',
+    ];
     if (!process.argv.includes('--apply')) {
-        console.log('Migración 028 preparada: almacenamiento temporal privado de adjuntos. Usa --apply para activarla.');
+        console.log('Migraciones 028 y 029 preparadas: almacenamiento privado y cuotas atómicas de adjuntos. Usa --apply para aplicarlas.');
         return;
     }
     const database = await connectDatabase();
-    if (!database) throw new Error('Se requiere una conexión PostgreSQL administrativa para aplicar la migración 028.');
+    if (!database) throw new Error('Se requiere una conexión PostgreSQL administrativa para aplicar las migraciones 028 y 029.');
     try {
-        await database.query(sql);
-        console.log('Migración 028 aplicada.');
+        for (const migration of migrations) {
+            const sql = await fs.readFile(path.resolve(__dirname, '../backend/db/migrations', migration), 'utf8');
+            await database.query(sql);
+            console.log(`Migración ${migration.slice(0, 3)} aplicada.`);
+        }
     } finally {
         await database.end();
     }

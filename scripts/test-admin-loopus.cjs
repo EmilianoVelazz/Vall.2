@@ -271,6 +271,7 @@ async function main() {
         // 6. Verificar allowlists de external.js (/usda/crop-progress y /alphavantage-news)
         const externalRouter = require('../backend/routes/external');
         const extApp = express();
+        extApp.use(cookieParser());
         extApp.use('/api', externalRouter);
         const extServer = extApp.listen(0, '127.0.0.1');
         await new Promise(resolve => extServer.once('listening', resolve));
@@ -278,7 +279,11 @@ async function main() {
             const extPort = extServer.address().port;
             const badCrop = await fetch(`http://127.0.0.1:${extPort}/api/usda/crop-progress?commodity=INVALID_CROP`);
             assert.equal(badCrop.status, 400);
-            const badAv = await fetch(`http://127.0.0.1:${extPort}/api/alphavantage-news?topics=untrusted_topic`);
+            const anonAv = await fetch(`http://127.0.0.1:${extPort}/api/alphavantage-news?topics=financial_markets`);
+            assert.equal(anonAv.status, 401);
+            const badAv = await fetch(`http://127.0.0.1:${extPort}/api/alphavantage-news?topics=untrusted_topic`, {
+                headers: { Cookie: adminCookie },
+            });
             assert.equal(badAv.status, 400);
         } finally {
             extServer.closeAllConnections();

@@ -2,6 +2,7 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const {createClient}=require('@supabase/supabase-js');
 const lockfile=require('proper-lockfile');
+const {atomicFileReplace}=require('../lib/atomic-file-replace');
 const {CACHE_DIR}=require('../lib/config');
 const TABLES=new Set(['billing_accounts','billing_payment_methods','billing_simulations']);
 const unavailable=()=>Object.assign(Error('El almacenamiento de pagos no está disponible. Revisa su configuración y migración.'),{status:503,code:'BILLING_STORAGE_UNAVAILABLE'});
@@ -15,7 +16,7 @@ function createBillingStore({mode=process.env.BILLING_STORE||(process.env.NODE_E
   try{
    let rows={};try{rows=JSON.parse(await fs.readFile(localFile,'utf8'));}catch(error){if(error.code!=='ENOENT')throw unavailable();}
    const result=await work(rows);if(!write)return result;const tmp=localFile+'.'+crypto.randomUUID()+'.tmp';
-   await fs.writeFile(tmp,JSON.stringify(rows),{mode:0o600});await fs.rename(tmp,localFile);return result;
+   try{await fs.writeFile(tmp,JSON.stringify(rows),{mode:0o600});await atomicFileReplace(tmp,localFile);}finally{try{await fs.unlink(tmp);}catch{/* ignore */}}return result;
   }finally{await release();}
  }
  function db(){

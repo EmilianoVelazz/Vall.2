@@ -115,9 +115,22 @@ const REGION_META = Object.freeze({
     MX: { id: 'MX', label: 'México', fxDriver: 'USDMXN', fxInvert: false },
     US: { id: 'US', label: 'Estados Unidos', fxDriver: null, fxInvert: false },
     EU: { id: 'EU', label: 'Europa (UE)', fxDriver: 'EURUSD', fxInvert: true },
-    LATAM: { id: 'LATAM', label: 'Latinoamérica', fxDriver: 'USDBRL', fxInvert: false },
+    LATAM: { id: 'LATAM', label: 'Latinoamérica', fxDriver: 'DXY', fxInvert: false },
     GLOBAL: { id: 'GLOBAL', label: 'Global / Asia / Norteamérica', fxDriver: 'DXY', fxInvert: false },
 });
+
+function resolveFxForSeries(seriesDef = {}) {
+    const code = String(seriesDef.countryCode || '').trim().toUpperCase();
+    const country = foldText(seriesDef.country || '');
+    const sym = String(seriesDef.symbol || '').toUpperCase();
+    if (code === 'BR' || country.includes('brasil') || country.includes('brazil') || sym.includes('-BR-') || sym.startsWith('CEPEA-')) {
+        return { fxDriver: 'USDBRL', fxInvert: false };
+    }
+    if (code === 'MX' || seriesDef.region === 'MX') return { fxDriver: 'USDMXN', fxInvert: false };
+    if (code === 'US' || seriesDef.region === 'US') return { fxDriver: null, fxInvert: false };
+    if (seriesDef.region === 'EU') return { fxDriver: 'EURUSD', fxInvert: true };
+    return REGION_META[seriesDef.region] || REGION_META.GLOBAL;
+}
 
 const mean = values => (values.length ? values.reduce((acc, v) => acc + v, 0) / values.length : 0);
 const stdDev = (values, avg = mean(values)) => {
@@ -579,7 +592,7 @@ function buildUnifiedFeatures(aligned, idx, { feedLag = 4, cadence = 'weekly', f
 
 function selectExogenousForSeries(seriesDef, exogenousPools = {}) {
     const speciesMeta = SPECIES_META[seriesDef.species] || SPECIES_META.cerdo;
-    const regionMeta = REGION_META[seriesDef.region] || REGION_META.GLOBAL;
+    const regionMeta = resolveFxForSeries(seriesDef);
     const upstreamList = speciesMeta.upstreamMap?.[seriesDef.priceBasis] || [];
     const parityBySpecies = {
         cerdo: 'PARITY_PORK_MXN',
@@ -665,7 +678,7 @@ function buildSpeciesPanelPriors(seriesCatalog = [], enrichedExog = {}, now = Da
         for (const def of spSeries) {
             const pts = sanitizeSeries(def.points, now);
             if (pts.length < 35) continue;
-            const regMeta = REGION_META[def.region] || REGION_META.GLOBAL;
+            const regMeta = resolveFxForSeries(def);
             const { selected: exogMap, primaryUpstream, cotKey, spreadKey, parityKey } = selectExogenousForSeries(def, enrichedExog);
             const { aligned } = alignMultivariateSeries(pts, exogMap, now);
             const seq = aligned.length >= 30 ? aligned : pts.map(pt => {
@@ -1349,7 +1362,7 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
     const first = points[0];
     const regime = computeSeriesRegime(points);
     const speciesMeta = SPECIES_META[seriesDef.species] || SPECIES_META.cerdo;
-    const regionMeta = REGION_META[seriesDef.region] || REGION_META.GLOBAL;
+    const regionMeta = resolveFxForSeries(seriesDef);
     const feedLag = speciesMeta.feedLagSteps[seriesDef.cadence] || 4;
 
     const { selected: exogMap, primaryUpstream, cotKey, spreadKey, parityKey } = selectExogenousForSeries(seriesDef, enrichedExog);

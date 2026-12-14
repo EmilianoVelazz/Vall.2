@@ -22,6 +22,7 @@ export default function Footer() {
         <Link to="/informes">Informes</Link>
         <Link to="/finanzas">Finanzas</Link>
         <Link to="/mercados">Mercados</Link>
+        <Link to="/mercado-proteinas">Proteínas</Link>
         <Link to="/mexico">México</Link>
         <Link to="/noticias">Noticias</Link>
         <Link to="/orion">ORION</Link>

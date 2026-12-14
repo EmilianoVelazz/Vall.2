@@ -149,12 +149,13 @@ function buildCausalPeerSeries(seriesCatalog = [], targetDef = {}, targetPoints 
     return { peerValues, peerCount: peers.length };
 }
 
-function buildRowFeatures(points, peerValues, idx, shortLag) {
+function buildRowFeatures(points, peerValues, idx, shortLag, emaSpan = 12) {
     const cur = points[idx].value;
-    // EMA causal de 12 observaciones hacia atrás
-    const start = Math.max(0, idx - 11);
+    // EMA causal de emaSpan observaciones hacia atrás
+    const span = Math.max(4, Math.round(emaSpan));
+    const start = Math.max(0, idx - (span - 1));
     let ema = points[start].value;
-    const alpha = 2 / (12 + 1);
+    const alpha = 2 / (span + 1);
     for (let k = start + 1; k <= idx; k++) {
         ema = alpha * points[k].value + (1 - alpha) * ema;
     }
@@ -171,16 +172,36 @@ function buildRowFeatures(points, peerValues, idx, shortLag) {
     return [revLocal, momLocal, peerSpread, peerMom];
 }
 
+const DEFAULT_STRUCTURAL_PARAMS = Object.freeze({
+    ridge: 2.5,
+    decay: 0.99,
+    emaSpan: 12,
+    retClamp: 0.22,
+    minTrainFloor: 16,
+});
+
+function activeStructuralParams(overrides = {}) {
+    return {
+        ridge: Number(overrides.ridge ?? process.env.VALL_ML_STRUCT_RIDGE) || DEFAULT_STRUCTURAL_PARAMS.ridge,
+        decay: Number(overrides.decay ?? process.env.VALL_ML_STRUCT_DECAY) || DEFAULT_STRUCTURAL_PARAMS.decay,
+        emaSpan: Number(overrides.emaSpan ?? process.env.VALL_ML_STRUCT_EMA_SPAN) || DEFAULT_STRUCTURAL_PARAMS.emaSpan,
+        retClamp: Number(overrides.retClamp ?? process.env.VALL_ML_STRUCT_RET_CLAMP) || DEFAULT_STRUCTURAL_PARAMS.retClamp,
+        minTrainFloor: Number(overrides.minTrainFloor ?? process.env.VALL_ML_STRUCT_MIN_TRAIN) || DEFAULT_STRUCTURAL_PARAMS.minTrainFloor,
+    };
+}
+
 function assessStructuralProteinForecast(rawPoints, {
     horizon = 5,
     cadence = 'daily',
     seriesCatalog = [],
     seriesDef = {},
     now = Date.now(),
+    hyperparams = {},
 } = {}) {
+    const hp = activeStructuralParams(hyperparams);
     const { points } = validateSeriesWithReport(rawPoints, { now });
     const h = Math.max(1, Math.round(horizon));
-    const minTrain = Math.max(16, h + 10);
+    const minTrain = Math.max(hp.minTrainFloor, h + 10);
     if (points.length < minTrain + h + 12) {
         return { eligible: false, reason: 'insufficient_history' };
     }
@@ -188,7 +209,7 @@ function assessStructuralProteinForecast(rawPoints, {
     const { peerValues, peerCount } = buildCausalPeerSeries(seriesCatalog, { ...seriesDef, cadence }, points, now);
     const shortLag = cadence === 'monthly' ? 2 : cadence === 'weekly' ? 3 : 5;
 
-    const features = points.map((_, idx) => buildRowFeatures(points, peerValues, idx, shortLag));
+    const features = points.map((_, idx) => buildRowFeatures(points, peerValues, idx, shortLag, hp.emaSpan));
     const n = points.length;
 
     // Pares supervisados (t -> t + h)
@@ -223,9 +244,9 @@ function assessStructuralProteinForecast(rawPoints, {
             }
         }
         if (trainX.length < minTrain) continue;
-        const w = fitRidge(trainX, trainY, { ridge: 2.5, decay: 0.99 });
+        const w = fitRidge(trainX, trainY, { ridge: hp.ridge, decay: hp.decay });
         if (!w) continue;
-        const predRet = clamp(predictRidge(w, pairX[i]), -0.22, 0.22);
+        const predRet = clamp(predictRidge(w, pairX[i]), -hp.retClamp, hp.retClamp);
         const curVal = points[cutoffIdx].value;
         const actualVal = points[pairTargetIdx[i]].value;
         const predVal = curVal * Math.exp(predRet);
@@ -279,11 +300,11 @@ function assessStructuralProteinForecast(rawPoints, {
     const conformal80CoveragePct = covTotal >= 6 ? round((covHits / covTotal) * 100, 1) : 80;
 
     // Ajuste final causal sobre todos los pares completados
-    const finalWeights = fitRidge(pairX, pairY, { ridge: 2.5, decay: 0.99 });
+    const finalWeights = fitRidge(pairX, pairY, { ridge: hp.ridge, decay: hp.decay });
     if (!finalWeights) return { eligible: false, reason: 'solver_failed' };
 
     const lastVal = points[n - 1].value;
-    const latestPredRet = clamp(predictRidge(finalWeights, features[n - 1]), -0.22, 0.22);
+    const latestPredRet = clamp(predictRidge(finalWeights, features[n - 1]), -hp.retClamp, hp.retClamp);
     const predictedValue = round(lastVal * Math.exp(latestPredRet), 4);
     const q80 = Math.max(0.005, quantile(relResiduals, 0.8) || 0.025);
     const q90 = Math.max(q80 * 1.15, quantile(relResiduals, 0.9) || 0.038);

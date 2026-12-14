@@ -40,6 +40,7 @@ const SECCIONES = [
   { a: '/informes', icono: 'fa-file-lines', texto: 'Informes', tono: 'finanzas', claves: 'reportes ejecutivos biblioteca decisiones pdf exportar evidencia' },
   { a: '/finanzas', icono: 'fa-chart-line', texto: 'Finanzas', tono: 'finanzas', claves: 'bolsa tasas deuda bonos divisas banxico tiie acciones' },
   { a: '/mercados', icono: 'fa-globe', texto: 'Mercados', tono: 'mercados', claves: 'commodities materias primas petroleo wti maiz granos cobre indices' },
+  { a: '/mercado-proteinas', icono: 'fa-leaf', texto: 'Proteínas', tono: 'proteinas', claves: 'carne cerdo res pollo huevo maiz forraje raciones cme sniim radar ml' },
   { a: '/mexico', icono: 'fa-flag', texto: 'México', tono: 'mexico', claves: 'peso dolar tipo de cambio inflacion nacional mxn' },
   { a: '/noticias', icono: 'fa-newspaper', texto: 'Noticias', tono: null, claves: 'actualidad titulares noticias mexico mundo finanzas bolsa cosechas agricultura ganaderia' },
   { a: '/orion', icono: 'fa-wand-magic-sparkles', texto: 'ORION', tono: 'ai', claves: 'orion asistente inteligencia artificial chat analisis prediccion' },
@@ -49,7 +50,6 @@ const SECCIONES = [
    dejar la página sin ninguna puerta de entrada. Ajustes tiene además el avatar
    de la barra. */
 const OTRAS = [
-  { a: '/mercado-proteinas', icono: 'fa-leaf', texto: 'Proteínas', tono: 'proteinas', claves: 'carne cerdo res pollo maiz forraje raciones cme' },
   { a: '/configuracion', icono: 'fa-gear', texto: 'Configuración', tono: null, claves: 'ajustes tema cuenta preferencias perfil' },
 ];
 

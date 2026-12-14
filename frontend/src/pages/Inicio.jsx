@@ -5,6 +5,7 @@ import Footer from '../components/Footer.jsx';
 import usePageStyles from '../lib/usePageStyles.js';
 import { DARK_PILOT, ESQUELETO } from '../lib/hojasComunes.js';
 import { FUENTES_NOTICIAS, reunirNoticias } from '../lib/noticias.js';
+import { fetchJsonSWR } from '../lib/clientSWR.js';
 import { ACTIVOS_INICIO, cargarCotizacion, precio, porcentaje, fechaCotizacion, geometriaSerie } from '../lib/inicioMercados.js';
 import useInicioMotion from '../lib/useInicioMotion.js';
 import InicioNewsCarousel from '../components/InicioNewsCarousel.jsx';
@@ -55,11 +56,9 @@ function usePortadaDatos(refresh) {
     });
     Promise.all(FUENTES_NOTICIAS.map(async source => {
       try {
-        const payload = await request(async signal => {
-          const response = await fetch(source.url, { signal, credentials: 'include' });
-          if (!response.ok) throw new Error('Fuente no disponible');
-          return response.json();
-        });
+        const payload = await request(signal =>
+          fetchJsonSWR(source.url, { ttlMs: 90_000, credentials: 'include', force: refresh > 0, signal }),
+        );
         if (!payload.success || !Array.isArray(payload.data?.noticias)) throw new Error('Sin noticias');
         return { id: source.id, articles: payload.data.noticias, stale: !!payload.stale };
       } catch { return { id: source.id, articles: [], failed: true }; }

@@ -6,6 +6,7 @@ import FeedCostScenarios from '../components/FeedCostScenarios.jsx';
 import MexicoPhysicalGrains from '../components/MexicoPhysicalGrains.jsx';
 import {useAuth} from '../context/AuthContext.jsx';
 import usePageStyles from '../lib/usePageStyles.js';
+import { fetchJsonSWR } from '../lib/clientSWR.js';
 import { DARK_PILOT, ESQUELETO } from '../lib/hojasComunes.js';
 import {
   GRAIN_SOURCE,
@@ -137,9 +138,7 @@ function quotePeriod(quote, fallbackDate) {
 }
 
 async function readJson(url, signal) {
-  const response = await fetch(url, { credentials: 'include', cache: 'no-store', signal });
-  if (!response.ok) throw new Error(`${url} · HTTP ${response.status}`);
-  return response.json();
+  return fetchJsonSWR(url, { ttlMs: 90_000, credentials: 'include', signal });
 }
 
 async function readHistory(ticker, config, signal) {

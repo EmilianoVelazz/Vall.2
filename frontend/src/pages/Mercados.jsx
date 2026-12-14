@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchJsonSWR, peekCachedJson } from '../lib/clientSWR.js';
 import Header from '../components/Header.jsx';
 import Footer from '../components/Footer.jsx';
@@ -17,9 +17,9 @@ import {
 } from '../lib/mercadosDatos.js';
 import { Minigrafica } from '../components/mercados/MercadosPiezas.jsx';
 import { useSimuladorOpcion } from '../components/mercados/SimuladorOpcion.jsx';
-import PanelGranos from '../components/mercados/PanelGranos.jsx';
-import PanelIndustriales from '../components/mercados/PanelIndustriales.jsx';
-import PanelProteinas from '../components/mercados/PanelProteinas.jsx';
+const PanelGranos = lazy(() => import('../components/mercados/PanelGranos.jsx'));
+const PanelIndustriales = lazy(() => import('../components/mercados/PanelIndustriales.jsx'));
+const PanelProteinas = lazy(() => import('../components/mercados/PanelProteinas.jsx'));
 import './Mercados.css';
 
 const HOJAS_BASE = [
@@ -282,29 +282,31 @@ export default function Mercados() {
           </div>
         )}
 
-        {pestana === 'granos' && (
-          <PanelGranos
-            hora={hora} granos={granos} precios={precios} mxnRate={mxnRate} tasas={tasas} cargando={cargando}
-            tickers={tickers} setTickers={setTickers} rangos={rangos} setRangos={setRangos}
-            modos={modos} setModos={setModos} chartListo={chartListo}
-            openInterest={openInterest} simPut={simPut} simCall={simCall}
-          />
-        )}
+        <Suspense fallback={null}>
+          {pestana === 'granos' && (
+            <PanelGranos
+              hora={hora} granos={granos} precios={precios} mxnRate={mxnRate} tasas={tasas} cargando={cargando}
+              tickers={tickers} setTickers={setTickers} rangos={rangos} setRangos={setRangos}
+              modos={modos} setModos={setModos} chartListo={chartListo}
+              openInterest={openInterest} simPut={simPut} simCall={simCall}
+            />
+          )}
 
-        {pestana === 'industriales' && (
-          <PanelIndustriales
-            hora={hora} energia={energia} metales={metales} precios={precios} mxnRate={mxnRate} tasas={tasas} cargando={cargando}
-            tickers={tickers} setTickers={setTickers} rangos={rangos} setRangos={setRangos}
-            modos={modos} setModos={setModos} chartListo={chartListo}
-          />
-        )}
+          {pestana === 'industriales' && (
+            <PanelIndustriales
+              hora={hora} energia={energia} metales={metales} precios={precios} mxnRate={mxnRate} tasas={tasas} cargando={cargando}
+              tickers={tickers} setTickers={setTickers} rangos={rangos} setRangos={setRangos}
+              modos={modos} setModos={setModos} chartListo={chartListo}
+            />
+          )}
 
-        {pestana === 'proteinas' && (
-          <PanelProteinas
-            hora={hora} proteinas={proteinas} balanceMx={balanceMx}
-            openInterest={openInterest} simPutProt={simPutProt} simCallProt={simCallProt}
-          />
-        )}
+          {pestana === 'proteinas' && (
+            <PanelProteinas
+              hora={hora} proteinas={proteinas} balanceMx={balanceMx}
+              openInterest={openInterest} simPutProt={simPutProt} simCallProt={simCallProt}
+            />
+          )}
+        </Suspense>
       </div>
 
       <Footer />

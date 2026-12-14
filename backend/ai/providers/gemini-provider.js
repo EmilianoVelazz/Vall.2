@@ -60,44 +60,66 @@ const FLASH_FALLBACKS = Object.freeze([
 ]);
 
 // Enfriamiento temporal por modelo cuando el cliente real de GoogleGenAI
-// devuelve 429 por cuota agotada, para evitar perder ~25s por turno
-// reintentando modelos sin cuota. No aplica a mocks de prueba unitaria.
+// devuelve 429 por cuota agotada (5 min, se omite mientras haya modelos frescos)
+// o 504 DEADLINE_EXCEEDED (90 s, se relega al final). No aplica a mocks de test.
 const RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
+const TIMEOUT_COOLDOWN_MS = 90 * 1000;
 const MODEL_RATE_LIMIT_COOLDOWN = new Map();
+const MODEL_TIMEOUT_COOLDOWN = new Map();
 
 function isQuotaRateLimit(error) {
     return error?.code === 'AI_RATE_LIMIT'
         && /exceeded your current quota|plan and billing|resource_exhausted|limit:\s*0/i.test(String(error?.message || ''));
 }
 
-function cooldownKey(model, hasTools = false) {
-    return `${model}:${hasTools ? 'tools' : 'plain'}`;
+function isUpstreamDeadlineError(error) {
+    return error?.code === 'AI_TIMEOUT'
+        && (error?.providerStatus === 504 || /504|deadline_exceeded|deadline expired/i.test(String(error?.message || '')));
 }
 
-function markModelRateLimited(client, model, error, hasTools = false) {
-    if (process.env.NODE_ENV === 'test' || !(client instanceof GoogleGenAI) || !model || !isQuotaRateLimit(error)) return;
-    MODEL_RATE_LIMIT_COOLDOWN.set(cooldownKey(model, hasTools), Date.now() + RATE_LIMIT_COOLDOWN_MS);
+function markModelRateLimited(client, model, error) {
+    if (process.env.NODE_ENV === 'test' || !(client instanceof GoogleGenAI) || !model) return;
+    if (isQuotaRateLimit(error)) {
+        MODEL_RATE_LIMIT_COOLDOWN.set(model, Date.now() + RATE_LIMIT_COOLDOWN_MS);
+    } else if (isUpstreamDeadlineError(error)) {
+        MODEL_TIMEOUT_COOLDOWN.set(model, Date.now() + TIMEOUT_COOLDOWN_MS);
+    }
 }
 
-function orderModelsWithCooldown(client, models, hasTools = false) {
-    if (process.env.NODE_ENV === 'test' || !(client instanceof GoogleGenAI) || !MODEL_RATE_LIMIT_COOLDOWN.size) return models;
+function orderModelsWithCooldown(client, models) {
+    if (process.env.NODE_ENV === 'test' || !(client instanceof GoogleGenAI)
+        || (!MODEL_RATE_LIMIT_COOLDOWN.size && !MODEL_TIMEOUT_COOLDOWN.size)) {
+        return models;
+    }
     const now = Date.now();
     const fresh = [];
-    const cooled = [];
+    const slow = [];
+    const quotaCooled = [];
     for (const model of models) {
-        const key = cooldownKey(model, hasTools);
-        const until = MODEL_RATE_LIMIT_COOLDOWN.get(key);
-        if (until && until > now) cooled.push(model);
-        else {
-            if (until) MODEL_RATE_LIMIT_COOLDOWN.delete(key);
-            fresh.push(model);
+        const quotaUntil = MODEL_RATE_LIMIT_COOLDOWN.get(model);
+        if (quotaUntil && quotaUntil > now) {
+            quotaCooled.push(model);
+            continue;
         }
+        if (quotaUntil) MODEL_RATE_LIMIT_COOLDOWN.delete(model);
+
+        const slowUntil = MODEL_TIMEOUT_COOLDOWN.get(model);
+        if (slowUntil && slowUntil > now) {
+            slow.push(model);
+            continue;
+        }
+        if (slowUntil) MODEL_TIMEOUT_COOLDOWN.delete(model);
+
+        fresh.push(model);
     }
-    return fresh.length ? [...fresh, ...cooled] : models;
+    // Si hay modelos frescos o solo lentos, omitimos los que ya reportaron cuota 429 agotada.
+    if (fresh.length || slow.length) return [...fresh, ...slow];
+    return quotaCooled.length ? [quotaCooled[0]] : models;
 }
 
 function clearModelCooldowns() {
     MODEL_RATE_LIMIT_COOLDOWN.clear();
+    MODEL_TIMEOUT_COOLDOWN.clear();
 }
 
 // Gemini recibe esta herramienta sólo en consultas que requieren contrastar

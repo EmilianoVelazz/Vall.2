@@ -30,15 +30,25 @@ const jobs = startBackgroundJobs({
     isServerless: false,
 });
 
-// Heartbeat para healthchecks de Docker/Dokploy sin abrir un puerto HTTP.
+// Heartbeat estructurado para healthchecks de Docker/Dokploy sin abrir puerto HTTP.
 const HEARTBEAT_FILE = path.join(os.tmpdir(), 'vallnews-worker.heartbeat');
+const startedAt = Date.now();
+let shuttingDown = false;
 const touchHeartbeat = () => {
-    try { fs.writeFileSync(HEARTBEAT_FILE, String(Date.now())); } catch { /* ignorar */ }
+    try {
+        const payload = JSON.stringify({
+            status: shuttingDown ? 'stopping' : 'ok',
+            ts: Date.now(),
+            pid: process.pid,
+            uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+            rssMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+        });
+        fs.writeFileSync(HEARTBEAT_FILE, payload);
+    } catch { /* ignorar */ }
 };
 touchHeartbeat();
 const keepAlive = setInterval(touchHeartbeat, 30 * 1000);
 
-let shuttingDown = false;
 function shutdown(signal) {
     if (shuttingDown) return;
     shuttingDown = true;

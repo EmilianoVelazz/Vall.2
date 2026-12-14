@@ -14,6 +14,7 @@ let client;
 let unavailableLogged = false;
 
 function getSupabase() {
+    if (process.env.VALL_ML_LOCAL_ONLY === 'true' || process.env.NODE_ENV === 'test') return null;
     if (client) return client;
     const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;

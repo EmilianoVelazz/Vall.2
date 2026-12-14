@@ -1,7 +1,6 @@
 'use strict';
-const crypto=require('node:crypto');
 const {createClient}=require('@supabase/supabase-js');
-const {journal,priceIdentity}=require('./forecast-journal');
+const {journal,physicalSeriesKey,priceIdentity}=require('./forecast-journal');
 const {sourceDate}=require('../ai/evidence-coverage');
 let client;
 function database() {
@@ -19,7 +18,7 @@ function createPhysicalPriceStore({getClient=database,now=Date.now}={}) {
             const observations=records.slice(0,128).flatMap(record=>{
                 const identity=priceIdentity(record),date=sourceDate(record.date);
                 if(!identity||!date||date>today||!Number.isFinite(record.value)||record.value<=0||record.value>=1e12) return [];
-                const key=crypto.createHash('sha256').update(JSON.stringify(['physical',identity])).digest('hex');
+                const key=physicalSeriesKey(identity);
                 return [{key,identity,date,value:record.value}];
             });
             if(!observations.length) return 0;
@@ -28,7 +27,8 @@ function createPhysicalPriceStore({getClient=database,now=Date.now}={}) {
             return new Set(observations.map(row=>row.key)).size;
         },
         async series(profile={}) {
-            let query=getClient().from('orion_market_series').select('key,identity').limit(24);
+            const limit=Math.max(1,Math.min(128,Number(profile.limit)||24));
+            let query=getClient().from('orion_market_series').select('key,identity').limit(limit);
             if(profile.products?.length) query=query.in('identity->>productId',profile.products);
             if(profile.countries?.length) query=query.in('identity->>countryCode',profile.countries);
             if(profile.mexicoStates?.length) query=query.in('identity->>stateCode',profile.mexicoStates);

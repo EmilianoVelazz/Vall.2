@@ -62,8 +62,14 @@ async function refreshLocalProteinObservations() {
     running = (async () => {
         const { fetchMexicoSniimHistory, refreshToday, fetchDgAgriMultiYear, fetchUsdaAmsDaily } = require('../../scripts/train-protein-ml.cjs');
         const today = refreshToday();
+        const sourceFailures = {};
         const loaded = await Promise.allSettled([
-            fetchMexicoSniimHistory({ monthsBack: 2, maxPlazasPerSpecies: 128, minObservations: 1 }),
+            fetchMexicoSniimHistory({
+                monthsBack: 2,
+                maxPlazasPerSpecies: 128,
+                minObservations: 1,
+                onRequestFailure: ({ species }) => { sourceFailures[`sniim:${species}`] = (sourceFailures[`sniim:${species}`] || 0) + 1; },
+            }),
             fetchDgAgriMultiYear({ recentOnly: true }),
             fetchUsdaAmsDaily({ recentOnly: true }),
         ]);
@@ -77,6 +83,7 @@ async function refreshLocalProteinObservations() {
         // Adquirir lock sólo alrededor de la re-lectura, merge y escritura atómica del corpus.
         let additions = 0;
         let revisions = 0;
+        let metadataChanges = 0;
         let latestCatalog = [];
         const releaseCorpus = acquireLocalProteinLock(corpusFile + '.lock');
         try {
@@ -95,10 +102,17 @@ async function refreshLocalProteinObservations() {
                 const merged = mergeSeriesWithRevisions(series.points, fresh.points, series.revisions, nowIso);
                 additions += merged.additions;
                 revisions += merged.revisionCount;
-                return { ...series, points: merged.points, revisions: merged.revisions };
+                const priceType = fresh.priceType || series.priceType || 'reported_price';
+                if (series.priceType !== priceType) metadataChanges += 1;
+                return {
+                    ...series,
+                    priceType,
+                    points: merged.points,
+                    revisions: merged.revisions,
+                };
             });
             latestCatalog = corpus.seriesCatalog;
-            if (additions || revisions) {
+            if (additions || revisions || metadataChanges) {
                 corpus.observedAt = nowIso;
                 atomicWrite(corpusFile, corpus);
             }
@@ -120,15 +134,19 @@ async function refreshLocalProteinObservations() {
             .filter(series => series.available && ['MX', 'US', 'EU'].includes(series.region) && !bySymbol.has(series.symbol))
             .map(series => series.symbol);
         const status = {
-            status: loaded.some(result => result.status === 'rejected') || missingSources.length || missingModelSeries.length ? 'partial' : 'ready',
+            status: loaded.some(result => result.status === 'rejected') || Object.keys(sourceFailures).length || missingSources.length || missingModelSeries.length ? 'partial' : 'ready',
             localOnly: true,
             checkedAt: new Date().toISOString(),
             sources,
             missingSources,
             missingModelSeries,
+            sourceFailures,
+            fetchedSeries: { mexico: mexico.length, europe: europe.length, us: us.length },
             newObservations: additions,
             revisions,
+            metadataChanges,
             evaluated: audit.summary.totalEvaluated,
+            evaluationCoverage: audit.evaluationCoverage,
         };
         atomicWrite(path.join(CACHE_DIR, 'protein-local-observer.json'), status);
         return status;

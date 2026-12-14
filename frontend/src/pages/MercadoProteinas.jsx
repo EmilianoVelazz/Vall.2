@@ -18,6 +18,153 @@ function safeHttpUrl(raw) {
   }
 }
 
+function formatNewsDate(value) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  const normalized = raw.replace(
+    /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/,
+    '$1-$2-$3T$4:$5:$6Z',
+  );
+  const timestamp = Date.parse(normalized);
+  if (!Number.isFinite(timestamp)) return 'Fecha de publicación no disponible';
+  if (timestamp > Date.now() + 5 * 60 * 1000) return 'Fecha de publicación por verificar';
+  return new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp);
+}
+
+function priceFreshness(date, cadence) {
+  const dateValue = String(date || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) {
+    return { kind: 'unknown', label: 'Fecha no publicada' };
+  }
+  const [year, month, day] = dateValue.split('-').map(Number);
+  const ageDays = Math.floor((Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate())
+    - Date.UTC(year, month - 1, day)) / 86400000);
+  if (ageDays < 0) return { kind: 'unknown', label: 'Fecha por verificar' };
+  const maxFreshDays = cadence === 'daily' ? 3 : cadence === 'weekly' ? 14 : cadence === 'monthly' ? 45 : 14;
+  return {
+    kind: ageDays <= maxFreshDays ? 'fresh' : 'stale',
+    label: ageDays === 0 ? 'Publicado hoy' : `Publicado hace ${ageDays} días`,
+  };
+}
+
+function observationFreshness(value, cadence) {
+  const raw = String(value || '').trim();
+  const monthMatch = raw.match(/^(\d{4})[-/](0[1-9]|1[0-2])$/);
+  let timestamp;
+  let vintageLabel;
+  if (monthMatch) {
+    const year = Number(monthMatch[1]);
+    const month = Number(monthMatch[2]);
+    timestamp = Date.UTC(year, month, 0);
+    vintageLabel = new Intl.DateTimeFormat('es-MX', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(timestamp);
+  } else if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    timestamp = Date.parse(`${raw}T00:00:00Z`);
+    if (Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === raw) {
+      vintageLabel = new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeZone: 'UTC' }).format(timestamp);
+    }
+  }
+  if (!Number.isFinite(timestamp) || !vintageLabel) {
+    return { kind: 'unknown', label: 'La fuente no publica fecha de corte' };
+  }
+  const ageDays = Math.floor((Date.now() - timestamp) / 86400000);
+  if (ageDays < 0) return { kind: 'unknown', label: 'Fecha de corte por verificar' };
+  const maxFreshDays = cadence === 'daily' ? 3 : cadence === 'weekly' ? 14 : cadence === 'monthly' ? 75 : cadence === 'continuous' ? 30 : 14;
+  const ageLabel = ageDays === 0 ? 'hoy' : `hace ${ageDays} días`;
+  return {
+    kind: ageDays <= maxFreshDays ? 'fresh' : 'stale',
+    label: `${vintageLabel} · ${ageLabel}`,
+  };
+}
+
+function ProteinHistoryChart({ species, rows, days }) {
+  const [selectedKey, setSelectedKey] = useState('');
+  useEffect(() => {
+    if (!rows.some(row => row.key === selectedKey)) setSelectedKey(rows[0]?.key || '');
+  }, [rows, selectedKey]);
+
+  const selected = rows.find(row => row.key === selectedKey) || rows[0];
+  if (!selected) return null;
+  const points = selected.points;
+  const values = points.map(point => point.value);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const spread = max - min || Math.max(Math.abs(max) * 0.02, 1);
+  const low = min - spread * 0.08;
+  const high = max + spread * 0.08;
+  const start = Date.now() - days * 86400000;
+  const width = 760;
+  const height = 170;
+  const mapped = points.map(point => ({
+    ...point,
+    timestamp: Date.parse(`${point.date}T00:00:00Z`),
+    x: 12 + ((Date.parse(`${point.date}T00:00:00Z`) - start) / (days * 86400000)) * (width - 24),
+    y: 12 + ((high - point.value) / (high - low)) * (height - 24),
+  }));
+  const maxGap = selected.identity.frequency === 'weekly' ? 14 : 3;
+  const segments = [];
+  let segment = [];
+  mapped.forEach((point, index) => {
+    if (index && (point.timestamp - mapped[index - 1].timestamp) / 86400000 > maxGap) {
+      if (segment.length) segments.push(segment);
+      segment = [];
+    }
+    segment.push(point);
+  });
+  if (segment.length) segments.push(segment);
+  const speciesLabel = species === 'pollo' ? 'Pollo' : 'Huevo';
+
+  return (
+    <div className="mp-history-chart">
+      {rows.length > 1 && (
+        <label className="mp-history-market">
+          Mercado:
+          <select aria-label={`Mercado histórico de ${speciesLabel}`} value={selected.key} onChange={event => setSelectedKey(event.target.value)}>
+            {rows.map(row => (
+              <option key={row.key} value={row.key}>
+                {[row.identity.market, row.identity.category].filter(Boolean).join(' · ')}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <div className="mp-history-chart-title">
+        <strong>{speciesLabel}</strong>
+        <span>{selected.identity.market || selected.identity.category} · {selected.identity.unit}</span>
+      </div>
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Histórico de ${speciesLabel} en ${selected.identity.market || selected.identity.category}, últimos ${days} días`}>
+        {[0, 0.5, 1].map(fraction => {
+          const y = 12 + fraction * (height - 24);
+          const value = high - fraction * (high - low);
+          return (
+            <g key={fraction}>
+              <line x1="12" x2={width - 12} y1={y} y2={y} className="mp-history-gridline" />
+              <text x="12" y={y - 4} className="mp-history-axis">${value.toFixed(2)}</text>
+            </g>
+          );
+        })}
+        {segments.map((items, index) => (
+          <g key={index}>
+            {items.length > 1 && <polyline points={items.map(point => `${point.x},${point.y}`).join(' ')} className="mp-history-line" />}
+            {items.map(point => <circle key={point.date} cx={point.x} cy={point.y} r="3" className="mp-history-point"><title>{point.date}: ${point.value.toFixed(2)}</title></circle>)}
+          </g>
+        ))}
+      </svg>
+      <div className="mp-history-range">
+        <span>{points[0].date}</span>
+        <span>{points.length} observaciones puntuales</span>
+        <span>{points[points.length - 1].date}</span>
+      </div>
+      {selected.possibleGaps?.length > 0 && (
+        <p className="mp-history-gap-note">
+          {selected.possibleGaps.length} intervalo(s) posiblemente faltante(s):{' '}
+          {selected.possibleGaps.slice(0, 3).map(gap => `${gap.from}–${gap.to} (${gap.missingDays} días)`).join(' · ')}
+          {selected.possibleGaps.length > 3 ? ' · y otros' : ''}. Son señales de cobertura, no precios estimados.
+        </p>
+      )}
+      {points.length < 2 && <p className="mp-history-message">Aún se necesita otra captura para mostrar una evolución.</p>}
+    </div>
+  );
+}
+
 /*
  * Mercado Proteínas en React idiomático (antes pages/mercadoproteinas.html).
  *
@@ -56,7 +203,6 @@ const CATEGORIAS = [
 ];
 
 const ETIQUETA = { cerdo: 'Cerdo · Mercado', pollo: 'Pollo · Tendencias', res: 'Res · Comercio', huevo: 'Huevo · Abasto' };
-const IMPACTO = { cerdo: 'alto', pollo: 'medio', res: 'bajo', huevo: 'medio' };
 const ESPECIES = ['cerdo', 'pollo', 'res', 'huevo'];
 const ESPECIES_PRECIO = ['cerdo', 'pollo', 'res', 'huevo'];
 
@@ -95,7 +241,6 @@ function clasificar(titulo) {
    ~70 llamadas a getElementById. */
 async function calcular(VDS) {
   const ahora = new Date();
-  const hora = ahora.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
   const fechaFmt = ahora
     .toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })
     .toUpperCase();
@@ -121,9 +266,16 @@ async function calcular(VDS) {
   const woah = woahR.status === 'fulfilled' ? woahR.value : null;
   const catalogo = catalogoR.status === 'fulfilled' ? catalogoR.value : null;
 
+  const conOrigen = (articulos, origen) => articulos.map(articulo => ({ ...articulo, origen }));
+  const articulosConOrigen = [
+    ...conOrigen(gdProt, 'GDELT'),
+    ...conOrigen(usar(gdFeedR), 'GDELT'),
+    ...conOrigen(usar(fhR), 'Finnhub'),
+  ];
+
   // Deduplicado por los primeros 60 caracteres del titular.
   const vistos = new Set();
-  const unicas = [...gdProt, ...usar(gdFeedR), ...usar(fhR)].filter((a) => {
+  const unicas = articulosConOrigen.filter((a) => {
     const k = (a.title || '').trim().toLowerCase().slice(0, 60);
     if (!k || k.length < 8 || vistos.has(k)) return false;
     vistos.add(k);
@@ -168,6 +320,7 @@ async function calcular(VDS) {
       level: item.level || 'Mercado físico nacional',
       source: item.source || sniim?.source || 'SNIIM',
       sourceUrl: item.sourceUrl || 'https://www.economia-sniim.gob.mx/nuevo/',
+      cadence: item.cadence || null,
       states: Array.isArray(item.states) ? item.states : [],
     };
   };
@@ -222,16 +375,23 @@ async function calcular(VDS) {
 
   const noticias = ESPECIES.map((especie, i) => {
     const a = grupos[especie][0];
-    const base = { especie, categoria: ETIQUETA[especie], impacto: IMPACTO[especie], fecha: `${fechaFmt} · ${hora}`, img: IMGS[i % IMGS.length] };
+    const base = { especie, categoria: ETIQUETA[especie], img: IMGS[i % IMGS.length] };
     if (a?.title) {
       return {
         ...base,
         titulo: a.title.slice(0, 120),
         desc: (a.description || a.desc || a.summary || '').slice(0, 380),
-        fuente: (a.source || a.domain || (i < gdProt.length ? 'GDELT' : 'FINNHUB')).toUpperCase(),
+        fecha: formatNewsDate(a.publishedAt),
+        fuente: String(a.source || a.domain || a.origen || 'Fuente no identificada').trim(),
+        url: a.url || '',
       };
     }
-    return { ...base, ...sintetica[especie], fuente: (especie === 'cerdo' && hogs) || (especie === 'res' && cattle) ? 'CME / YAHOO' : 'VALL · SNIIM' };
+    return {
+      ...base,
+      ...sintetica[especie],
+      fecha: 'Sin noticia verificada en este corte',
+      fuente: (especie === 'cerdo' && hogs) || (especie === 'res' && cattle) ? 'CME / YAHOO' : 'VALL · SNIIM',
+    };
   });
 
   const ratio = nacional.cerdo && nacional.pollo ? (nacional.cerdo.price / nacional.pollo.price).toFixed(2) : null;
@@ -246,8 +406,14 @@ async function calcular(VDS) {
     {
       nombre: 'CME / Yahoo Finance',
       nivel: 'Futuros de ganado y cerdo · Estados Unidos · USD/kg derivado',
-      estado: Boolean(hogs || cattle),
+      estado: Boolean(hogs || cattle || corn || soy),
       detalle: hogs || cattle ? 'Cierre de mercado disponible para contraste internacional.' : 'No respondió la cotización de futuros.',
+      productos: [
+        { label: 'Lean Hogs', date: hogs?.dataDate, cadence: 'monthly' },
+        { label: 'Live Cattle', date: cattle?.dataDate, cadence: 'monthly' },
+        { label: 'Maíz', date: corn?.dataDate, cadence: 'monthly' },
+        { label: 'Soya', date: soy?.dataDate, cadence: 'monthly' },
+      ],
     },
     {
       nombre: 'INEGI · BIE',
@@ -256,6 +422,11 @@ async function calcular(VDS) {
       detalle: inegi?.precios && Object.keys(inegi.precios).length
         ? `Series disponibles: ${Object.keys(inegi.precios).join(', ')}. No se compara como si fuera precio de rastro.`
         : 'No respondió una serie mensual del INEGI.',
+      productos: Object.entries(inegi?.precios || {}).map(([product, item]) => ({
+        label: product,
+        date: item.periodo,
+        cadence: 'monthly',
+      })),
     },
     {
       nombre: 'BLS',
@@ -264,6 +435,11 @@ async function calcular(VDS) {
       detalle: bls?.prices && Object.keys(bls.prices).length
         ? `Series disponibles: ${Object.keys(bls.prices).join(', ')}.`
         : 'No respondió una serie mensual del BLS.',
+      productos: Object.entries(bls?.prices || {}).map(([product, item]) => ({
+        label: product,
+        date: item.periodo,
+        cadence: 'monthly',
+      })),
     },
     {
       nombre: 'SNIIM + Porcicultura.com (México Nacional)',
@@ -272,6 +448,11 @@ async function calcular(VDS) {
       detalle: sniim?.available
         ? `Corte nacional disponible (${sniim.retrievedAt ? new Date(sniim.retrievedAt).toLocaleString('es-MX') : 'vigente'}). Cada entidad conserva su fecha y unidad.`
         : 'No respondió el corte nacional SNIIM en esta consulta.',
+      productos: Object.entries(sniim?.prices || {}).map(([product, item]) => ({
+        label: item.label || NOMBRE_PRECIO[{ pork: 'cerdo', chicken: 'pollo', beef: 'res', egg: 'huevo' }[product]] || product,
+        date: item.date || item.states?.map(state => state.date).filter(Boolean).sort().at(-1),
+        cadence: item.cadence || 'weekly',
+      })),
     },
     {
       nombre: 'WOAH / WAHIS',
@@ -280,6 +461,9 @@ async function calcular(VDS) {
       detalle: woah?.alerts
         ? `${woah.alerts.length} alerta(s) sanitaria(s) disponible(s) para el contexto de oferta.`
         : 'No hubo alertas disponibles en la consulta actual.',
+      productos: woah?.alerts?.length
+        ? [{ label: 'Alerta más reciente', date: woah.alerts.map(alert => alert.date).filter(Boolean).sort().at(-1), cadence: 'continuous' }]
+        : [],
     },
   ];
 
@@ -328,7 +512,39 @@ export default function MercadoProteinas() {
   const [analisisIA, setAnalisisIA] = useState('');
   const [evidenciaFuentes, setEvidenciaFuentes] = useState(null);
   const [estadoEvidencia, setEstadoEvidencia] = useState('idle');
+  const [historico, setHistorico] = useState({ status: 'idle', series: [] });
+  const [diasHistorico, setDiasHistorico] = useState(90);
   const evidenciaAbortRef = useRef(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const species = ['pollo', 'huevo'].includes(filtro) ? filtro : 'all';
+    if (estadoSeleccionado === 'ALL' || ['cerdo', 'res'].includes(filtro)) {
+      setHistorico({ status: estadoSeleccionado === 'ALL' ? 'select-state' : 'not-tracked', series: [] });
+      return () => controller.abort();
+    }
+    setHistorico({ status: 'loading', series: [] });
+    fetch(`/api/sniim/historico?species=${species}&state=${encodeURIComponent(estadoSeleccionado)}&days=${diasHistorico}`, { signal: controller.signal })
+      .then(response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      })
+      .then(data => {
+        if (!controller.signal.aborted) setHistorico({
+          status: data.available ? 'ready' : 'empty',
+          series: data.series || [],
+          coverage: data.coverage || null,
+          lastIngestion: data.lastIngestion || null,
+        });
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) {
+          console.error('Proteínas: no se pudo cargar el histórico físico.', error);
+          setHistorico({ status: 'failed', series: [] });
+        }
+      });
+    return () => controller.abort();
+  }, [estadoSeleccionado, filtro, diasHistorico]);
 
   useEffect(() => {
     let vivo = true;
@@ -469,13 +685,15 @@ export default function MercadoProteinas() {
               <div className="mp-nc-body">
                 <span className="mp-nc-cat">{n.categoria}</span>
                 <span className="mp-nc-date">{n.fecha}</span>
-                <h3 className="mp-nc-title">{n.titulo}</h3>
+                <h3 className="mp-nc-title">
+                  {safeHttpUrl(n.url)
+                    ? <a href={safeHttpUrl(n.url)} target="_blank" rel="noreferrer">{n.titulo}</a>
+                    : n.titulo}
+                </h3>
                 <p className="mp-nc-desc">{n.desc}</p>
                 <div className="mp-nc-foot">
                   <span className="mp-tag-src">{n.fuente}</span>
-                  {n.impacto === 'alto' && <span className="mp-tag-high">CRÍTICO</span>}
-                  {n.impacto === 'medio' && <span className="mp-tag-med">MEDIA</span>}
-                  {n.impacto === 'bajo' && <span className="mp-tag-low">BAJA</span>}
+                  <span className="mp-tag-unrated">Impacto no evaluado</span>
                 </div>
               </div>
             </article>
@@ -521,6 +739,7 @@ export default function MercadoProteinas() {
                   : (stateRow?.markets?.join(', ') || stateRow?.state || 'Sin registro en esta entidad');
                 const activeUnit = stateRow?.unit || nat?.unit || 'MXN/kg';
                 const activeLevel = stateRow?.level || nat?.level || '';
+                const freshness = priceFreshness(activeDate, stateRow?.cadence || nat?.cadence);
                 const sourceUrl = stateRow?.sourceUrl || nat?.sourceUrl;
                 return (
                   <div className="mp-price-row" key={especie} style={{ alignItems: 'flex-start' }}>
@@ -533,6 +752,11 @@ export default function MercadoProteinas() {
                             ? 'Cotización nacional temporalmente no disponible.'
                             : 'Sin publicación reciente para esta entidad.')}
                       </span>
+                      {hasPrice && (
+                        <span className={`mp-freshness ${freshness.kind}`} aria-label={`Frescura del precio: ${freshness.label}`}>
+                          {freshness.label}{freshness.kind === 'stale' ? ' · revisar vigencia' : ''}
+                        </span>
+                      )}
                     </div>
                     <div style={{ textAlign: 'right', minWidth: '135px' }}>
                       <span className="mp-price-val" style={{ color: '#00213A' }}>
@@ -554,6 +778,56 @@ export default function MercadoProteinas() {
               </div>
             </div>
 
+            <div className="mp-panel mp-history-panel">
+              <div className="mp-section-lbl">
+                Histórico físico · {diasHistorico} días
+                <label className="mp-history-period">
+                  Periodo:
+                  <select aria-label="Periodo del histórico" value={diasHistorico} onChange={event => setDiasHistorico(Number(event.target.value))}>
+                    <option value={30}>30 días</option>
+                    <option value={90}>90 días</option>
+                  </select>
+                </label>
+              </div>
+              <p className="mp-sources-intro">
+                Observaciones puntuales guardadas por entidad. Los rangos de precio no se convierten en puntos ni se grafican.
+              </p>
+              {estadoSeleccionado === 'ALL' && <p className="mp-history-message">Selecciona una entidad para ver su serie comparable; no se grafica un promedio de mercados distintos.</p>}
+              {['cerdo', 'res'].includes(filtro) && <p className="mp-history-message">El seguimiento histórico solo incluye observaciones puntuales verificadas. No se muestran proxies derivados de rangos de SNIIM.</p>}
+              {historico.status === 'loading' && <p className="mp-history-message">Cargando observaciones almacenadas…</p>}
+              {historico.status === 'failed' && <p className="mp-history-message error">No se pudo consultar el histórico. Intenta de nuevo más tarde.</p>}
+              {historico.status === 'empty' && <p className="mp-history-message">Todavía no hay capturas puntuales suficientes para esta entidad y especie. El histórico crecerá con las siguientes ingestas.</p>}
+              {historico.coverage && (
+                <div className="mp-history-coverage" aria-label="Cobertura del histórico físico">
+                  {['pollo', 'huevo'].filter(species => filtro === 'all' || filtro === species).map(species => {
+                    const product = species === 'pollo' ? 'poultry' : 'eggs';
+                    const coverage = historico.coverage.byProduct?.[product];
+                    if (!coverage) return null;
+                    return (
+                      <div className="mp-history-coverage-row" key={species}>
+                        <strong>{species === 'pollo' ? 'Pollo' : 'Huevo'}</strong>
+                        <span>{coverage.marketsWithRecentPoints} de {coverage.cataloguedMarkets} mercados con observaciones en el periodo</span>
+                        <span>{coverage.observations} observaciones · {coverage.possibleGapCount} intervalos posiblemente faltantes</span>
+                      </div>
+                    );
+                  })}
+                  {historico.coverage.cataloguedMarkets === 0 && (
+                    <p className="mp-history-message">No hay series de esta especie y entidad en el corpus. Esto no confirma que la fuente no haya publicado precios.</p>
+                  )}
+                  {historico.lastIngestion?.checkedAt && (
+                    <p className={`mp-history-ingestion ${historico.lastIngestion.status === 'partial' ? 'partial' : ''}`}>
+                      Última ingesta local: {new Date(historico.lastIngestion.checkedAt).toLocaleString('es-MX')}
+                      {historico.lastIngestion.status === 'partial' ? ' · parcial; algunas fuentes o series no respondieron.' : ` · ${historico.lastIngestion.status || 'estado desconocido'}.`}
+                    </p>
+                  )}
+                </div>
+              )}
+              {historico.status === 'ready' && ['pollo', 'huevo'].map(species => {
+                const rows = historico.series.filter(row => row.identity?.productId === (species === 'pollo' ? 'poultry' : 'eggs') && row.points.length);
+                return rows.length ? <ProteinHistoryChart key={species} species={species} rows={rows} days={diasHistorico} /> : null;
+              })}
+            </div>
+
             <div className="mp-panel mp-sources-panel">
               <div className="mp-section-lbl">
                 Contraste de fuentes
@@ -570,6 +844,20 @@ export default function MercadoProteinas() {
                       <strong>{fuente.nombre}</strong>
                       <span>{fuente.nivel}</span>
                       <small>{fuente.detalle}</small>
+                      {fuente.productos?.length > 0 ? (
+                        <div className="mp-source-vintages">
+                          {fuente.productos.map((producto) => {
+                            const vintage = observationFreshness(producto.date, producto.cadence);
+                            return (
+                              <small className="mp-source-vintage" key={`${fuente.nombre}-${producto.label}`}>
+                                {producto.label}: <span className={`mp-freshness ${vintage.kind}`}>{vintage.label}</span>
+                              </small>
+                            );
+                          })}
+                        </div>
+                      ) : fuente.estado ? (
+                        <small className="mp-source-vintage mp-freshness unknown">La fuente no expone fecha de corte para sus datos.</small>
+                      ) : null}
                     </div>
                   </div>
                 ))}

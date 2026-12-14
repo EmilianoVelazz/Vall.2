@@ -33,6 +33,7 @@ const {MODEL_VERSION, VALIDATION_PROTOCOL, targetDate, seriesFreshness, publicat
 
 const PROTEIN_ML_BRAND = 'VALL-Proteínas';
 const PROTEIN_ML_VERSION = MODEL_VERSION;
+const TRAINING_RECIPE_HASH = require('./model-recipe').trainingRecipeHash('protein');
 const PROTEIN_ML_CACHE_FILE = path.resolve(__dirname, '../cache/protein-ml-forecasts.json');
 
 const SPECIES_META = Object.freeze({
@@ -1273,6 +1274,7 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
             unit: seriesDef.unit,
             cadence: seriesDef.cadence,
             source: seriesDef.source,
+            priceType: seriesDef.priceType || 'reported_price',
             observations: points.length,
             available: false,
             reason: `Serie insuficiente (${points.length} observaciones; mínimo 10).`,
@@ -1292,6 +1294,7 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
     if (!freshness.fresh) return {symbol: seriesDef.symbol, label: seriesDef.label, species: seriesDef.species,
         region: seriesDef.region, country: seriesDef.country, unit: seriesDef.unit, cadence: seriesDef.cadence,
         available: false, observations: points.length, lastDate: last.date, freshness,
+        priceType: seriesDef.priceType || 'reported_price',
         reason: 'Observaciones atrasadas; se conserva la referencia histórica sin publicar un pronóstico.',
         publicationReasons: ['stale_observations'], baselineReference: {value: last.value, observedAt: last.date},
         primaryForecast: null, horizons: []};
@@ -1375,8 +1378,13 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
         const maeImprovementPct = point?.improvementPct ?? null;
         const conformal80CoveragePct = point?.conformal80CoveragePct ?? null;
         const expectedChangePct = ((predictedValue - last.value) / last.value) * 100;
-        const probUpPct = meta.available ? meta.probUpPct : null;
-        const probDownPct = meta.available ? meta.probDownPct : null;
+        const prospectiveCalibration = require('./protein-prospective-calibration').fitProspectiveCalibration({
+            audit: feedback?.audit, symbol: seriesDef.symbol, horizonCode: hSpec.code, unit: seriesDef.unit, now,
+        });
+        const probUpPct = meta.available ? (prospectiveCalibration.applied
+            ? round(require('./protein-prospective-calibration').shrink(meta.probUpPct / 100, prospectiveCalibration.weight) * 100, 1)
+            : meta.probUpPct) : null;
+        const probDownPct = probUpPct == null ? null : round(100 - probUpPct, 1);
         const direction = meta.available ? classifyDirectionCoherent(probUpPct, expectedChangePct) : 'LATERAL';
         const dirAcc = meta.available ? meta.directionalAccuracyPct : null;
         const brierSkill = meta.available ? meta.brierSkillPct : null;
@@ -1387,7 +1395,7 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
             rejected.push('invalid_prediction_interval');
         }
         const confidence = rejected.length ? 'Sin validar'
-            : meta.evalWindows >= 24 && brierSkill >= 5 && dirAcc >= meta.baselineAccuracyPct + 5 ? 'Alta' : 'Media';
+            : !prospectiveCalibration.applied && meta.evalWindows >= 24 && brierSkill >= 5 && dirAcc >= meta.baselineAccuracyPct + 5 ? 'Alta' : 'Media';
 
         const marginState = meta.marginZ != null
             ? (meta.marginZ <= -1.0 ? 'Margen comprimido vs ración (presión alcista futura)'
@@ -1398,12 +1406,14 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
         const safeLow80 = low80, safeHigh80 = high80;
         const safeLow90 = low90, safeHigh90 = high90;
 
-        const explainability = buildCausalExplanation({
-            featureContribs: meta.logOddsAttribution?.contribs || [],
-            baseLogOdds: meta.logOddsAttribution?.baseLogOdds ?? Math.log(clamp(probUpPct / 100, 0.1, 0.9) / (1 - clamp(probUpPct / 100, 0.1, 0.9))),
-            probUpPct,
-            direction,
-        });
+        const explainability = meta.available && Number.isFinite(probUpPct) && !prospectiveCalibration.applied
+            ? buildCausalExplanation({
+                featureContribs: meta.logOddsAttribution?.contribs || [],
+                baseLogOdds: meta.logOddsAttribution?.baseLogOdds ?? Math.log(clamp(probUpPct / 100, 0.1, 0.9) / (1 - clamp(probUpPct / 100, 0.1, 0.9))),
+                probUpPct,
+                direction,
+            })
+            : null;
 
         horizonForecasts.push({
             code: hSpec.code,
@@ -1423,6 +1433,7 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
             high90: safeHigh90 != null ? round(safeHigh90, 4) : null,
             modelUsed,
             stackMode: meta.mode || 'continuous_only',
+            prospectiveCalibration,
             modelWeights: meta.modelWeights || null,
             confidence,
             feedMarginZScore: meta.marginZ ?? null,
@@ -1437,6 +1448,7 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
                 brierSkillPct: brierSkill,
                 neutralBrierSkillPct:meta.neutralBrierSkillPct ?? null,
                 probabilityCalibration:meta.calibration || null,
+                historicalMetricsBeforeProspectiveCalibration: prospectiveCalibration.applied,
                 maeImprovementPct,
                 conformal80CoveragePct,
                 calibration80CoveragePct: point?.calibration80CoveragePct ?? null,
@@ -1489,6 +1501,7 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
         category: seriesDef.category || null,
         source: seriesDef.source,
         sourceUrl: seriesDef.url || null,
+        priceType: seriesDef.priceType || 'reported_price',
         available: Boolean(primary),
         validationProtocol: VALIDATION_PROTOCOL,
         freshness,
@@ -1507,11 +1520,17 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
         primaryUpstreamLead: primaryUpstream,
         regime,
         anomaly: anomaly ? {
-            status: anomaly.status || 'normal',
+            status: anomaly.isAnomaly ? (anomaly.severity || 'anomaly') : 'normal',
             isAnomaly: Boolean(anomaly.isAnomaly),
-            madZScore: round(anomaly.madZScore, 2),
+            severity: anomaly.severity || null,
+            madZScore: anomaly.madZScore != null ? round(anomaly.madZScore, 2) : null,
+            isolationScore: anomaly.isolationScore != null ? round(anomaly.isolationScore, 3) : null,
+            returnPct: anomaly.returnPct != null ? round(anomaly.returnPct, 2) : null,
+            date: anomaly.date || null,
+            clusteredRegime: anomaly.clusteredRegime || null,
             regimeShift: Boolean(anomaly.regimeShift),
-            summary: anomaly.summary || null,
+            summary: anomaly.detail || null,
+            detail: anomaly.detail || null,
         } : null,
         primaryForecast: primary,
         horizons: publishedHorizons,
@@ -1521,7 +1540,8 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
             conformal80CoveragePct: feedback.conformal80CoveragePct,
             avgMapePct: feedback.avgMapePct,
             calibration: feedback.calibration,
-            calibrationApplied: false,
+            calibrationApplied: publishedHorizons.some(h => h.prospectiveCalibration?.applied),
+            calibrationStatus: publishedHorizons.map(h => ({ horizon: h.code, ...h.prospectiveCalibration })),
         } : null,
     };
 }
@@ -1850,14 +1870,14 @@ function buildProteinMLReport({ seriesCatalog = [], exogenousPools = {}, ingesti
 
     const activeNlpEvents = nlpSnapshotAsOf(nlpEvents || loadCachedNlpEvents(), now);
 
-    const fbBySym = closedLoopFeedback?.feedbackBySymbol || {};
-    const fbBySp = closedLoopFeedback?.bySpecies || {};
+    const verifiedFeedback = require('./protein-audit-policy').usableProteinAudit(closedLoopFeedback, { now }) ? closedLoopFeedback : null;
+    const fbBySym = verifiedFeedback?.feedbackBySymbol || {};
     const results = seriesCatalog.map((def, index) => {
         onProgress?.({completed: index, total: seriesCatalog.length, symbol: def.symbol});
         const raw = forecastProteinSeries(def, enrichedExog, {
             now,
             panelPrior: panelPriors[def.species] || null,
-            feedback: fbBySym[def.symbol] || fbBySp[def.species] || null,
+            feedback: verifiedFeedback ? { ...(fbBySym[def.symbol] || {}), audit: verifiedFeedback } : null,
         });
         return applyNlpOverlayToForecast(raw, activeNlpEvents);
     });
@@ -1878,10 +1898,11 @@ function buildProteinMLReport({ seriesCatalog = [], exogenousPools = {}, ingesti
         version: PROTEIN_ML_VERSION,
         validationProtocol: VALIDATION_PROTOCOL,
         dataFingerprint: require('node:crypto').createHash('sha256').update(JSON.stringify({
-            series: seriesCatalog.map(def => ({symbol: def.symbol, unit: def.unit, cadence: def.cadence, points: sanitizeSeries(def.points, now)})),
+            series: seriesCatalog.map(def => ({symbol: def.symbol, unit: def.unit, cadence: def.cadence, priceType: def.priceType || 'reported_price', points: sanitizeSeries(def.points, now)})),
             drivers: Object.fromEntries(Object.entries(enrichedExog).map(([key, points]) => [key, sanitizeSeries(points, now)])),
         })).digest('hex'),
         generatedAt: new Date(now).toISOString(),
+        trainingRecipeHash: TRAINING_RECIPE_HASH,
         stats: {
             totalSeriesEvaluated: seriesCatalog.length,
             activeModels: valid.length,
@@ -1897,7 +1918,7 @@ function buildProteinMLReport({ seriesCatalog = [], exogenousPools = {}, ingesti
             speciesCovered: Object.keys(SPECIES_META).filter(sp => (summary.bySpecies[sp]?.seriesCount || 0) > 0),
             regionsCovered: Object.keys(REGION_META).filter(reg => (summary.byRegion[reg]?.seriesCount || 0) > 0),
             ingestion: ingestionStats,
-            closedLoopAudit: closedLoopFeedback?.summary || null,
+            closedLoopAudit: verifiedFeedback?.summary || null,
             nlpEventsStats: activeNlpEvents?.stats || null,
         },
         summary,
@@ -1911,14 +1932,7 @@ function buildProteinMLReport({ seriesCatalog = [], exogenousPools = {}, ingesti
 }
 
 function saveProteinMLArtifact(artifact, filePath = PROTEIN_ML_CACHE_FILE) {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const temporary = filePath + '.' + require('node:crypto').randomUUID() + '.tmp';
-    try {
-        fs.writeFileSync(temporary, JSON.stringify(artifact, null, 2), {encoding: 'utf8', mode: 0o600});
-        fs.renameSync(temporary, filePath);
-    } finally {
-        if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
-    }
+    require('../lib/atomic-json').writeJsonAtomicSync(filePath, artifact);
     return filePath;
 }
 
@@ -1961,6 +1975,8 @@ function loadCachedProteinML(filePath = PROTEIN_ML_CACHE_FILE) {
         if (!Number.isFinite(Date.parse(cachedArtifact.generatedAt)) || Date.parse(cachedArtifact.generatedAt) > Date.now()) return null;
         const now = Date.now(), today = new Date(now).toISOString().slice(0, 10);
         const forecasts = (cachedArtifact.forecasts || []).map(item => {
+            const priceType = item.priceType
+                || (/^MX-SNIIM-(?:CERDO|RES)-/i.test(String(item.symbol || '')) ? 'reported_range' : 'reported_price');
             const freshness = seriesFreshness(item.lastDate, item.cadence, now);
             const horizons = freshness.fresh ? (item.horizons || []).filter(h => h.eligible && h.targetDate > today
                 && h.validation?.protocol === VALIDATION_PROTOCOL) : [];
@@ -1970,7 +1986,7 @@ function loadCachedProteinML(filePath = PROTEIN_ML_CACHE_FILE) {
                 ...(!freshness.fresh ? ['stale_observations'] : []),
                 ...(!primaryForecast && freshness.fresh && (item.horizons || []).some(h => h.eligible) ? ['target_not_in_future'] : []),
             ])];
-            return {...item, freshness, horizons, primaryForecast, available: Boolean(primaryForecast), publicationReasons};
+            return {...item, priceType, freshness, horizons, primaryForecast, available: Boolean(primaryForecast), publicationReasons};
         });
         const activeModels = forecasts.filter(item => item.available).length;
         return {...cachedArtifact, model: PROTEIN_ML_BRAND,
@@ -2100,6 +2116,11 @@ function getProteinMLContextForQuery(queryText = '', { stripNumbers = false, lim
         'Cada horizonte se cuenta desde la última observación de su serie. La fecha objetivo publicada no se desplaza al día de consulta: indica el corte y la fecha explícitos, y no prometas que equivalen a una semana o un mes a partir de hoy.',
         coverageNotice,
     ];
+    const prospective = require('./protein-prospective-summary').proteinProspectiveSummary(artifact);
+    if (prospective) lines.push(`[SEGUIMIENTO PROSPECTIVO DE LA VERSIÓN · ${prospective.checkedAt.slice(0, 10)}]: ${prospective.evaluated} resultados evaluados; ${prospective.directionalEvaluations ?? 'sin dato'} con dirección evaluable; acierto observado ${prospective.directionalHitRatePct ?? 'sin dato'}%; mejora del error frente a referencia simple ${prospective.baselineImprovementPct ?? 'sin dato'}%. ${prospective.note} Una mejora negativa significa más error que la referencia simple. No atribuyas este resultado agregado a cada plaza o producto.`);
+    if (picked.some(item => item.priceType === 'reported_range')) {
+        lines.push('Las series SNIIM de cerdo y res son rangos publicados; su punto medio se usa solo como aproximación interna de modelado, no como cotización puntual, y se excluye de la evaluación prospectiva.');
+    }
 
     for (const sp of (wantedSpecies.length ? wantedSpecies : Object.keys(SPECIES_META))) {
         const sum = selectedSummary.bySpecies?.[sp];
@@ -2144,9 +2165,13 @@ function getProteinMLContextForQuery(queryText = '', { stripNumbers = false, lim
         const shockTxt = item.anomaly?.isAnomaly ? ` | ALERTA CHOQUE ACTIVO (z-MAD=${item.anomaly.madZScore ?? '—'})` : '';
         const shapTxt = p.explainability?.narrative ? ` | Factores asociados: ${p.explainability.narrative}` : '';
         const intervalNote = p.validation?.intervalCoverageScope === 'calibration_only' ? ' | Banda P80 calibrada; cobertura fuera de muestra no acreditada' : '';
-        const calibrationNote=p.validation?.probabilityCalibration?` | Calibración causal: ${p.validation.probabilityCalibration.adopted?'aplicada tras superar el control previo':'no aplicada; se conserva la probabilidad original al no acreditarse ventaja previa'}`:'';
+        const prospectiveNote = p.prospectiveCalibration?.applied
+            ? ' | Ajuste prospectivo validado en resultados posteriores separados; las métricas WF anteriores corresponden al modelo previo a ese ajuste'
+            : p.prospectiveCalibration ? ' | Ajuste prospectivo no aplicado: aún no acredita muestra suficiente y mejora en validación separada' : '';
+        const calibrationNote=(p.validation?.probabilityCalibration?` | Calibración causal: ${p.validation.probabilityCalibration.adopted?'aplicada tras superar el control previo':'no aplicada; se conserva la probabilidad original al no acreditarse ventaja previa'}`:'') + prospectiveNote;
+        const priceTypeNote = item.priceType === 'reported_range' ? ' | SNIIM reporta un rango; punto medio aproximado, no precio puntual' : '';
         lines.push(
-            `- ${item.label} [${item.regionLabel} · ${item.species}]: último=${item.lastValue} ${item.unit} (${item.lastDate}) -> ${p.horizonLabel} (objetivo ${p.targetDate}): ${p.direction} (Subida ${p.probUpPct}% vs Baja ${p.probDownPct}%, objetivo ${p.projectedValue} ${item.unit}, ${p.expectedChangePct > 0 ? '+' : ''}${p.expectedChangePct}%, P80 [${p.low80}, ${p.high80}])${accTxt}${maeTxt}${intervalNote}${marginTxt}${shockTxt}${shapTxt}${calibrationNote}`
+            `- ${item.label} [${item.regionLabel} · ${item.species}]: último=${item.lastValue} ${item.unit} (${item.lastDate}) -> ${p.horizonLabel} (objetivo ${p.targetDate}): ${p.direction} (Subida ${p.probUpPct}% vs Baja ${p.probDownPct}%, objetivo ${p.projectedValue} ${item.unit}, ${p.expectedChangePct > 0 ? '+' : ''}${p.expectedChangePct}%, P80 [${p.low80}, ${p.high80}])${priceTypeNote}${accTxt}${maeTxt}${intervalNote}${marginTxt}${shockTxt}${shapTxt}${calibrationNote}`
         );
     }
 

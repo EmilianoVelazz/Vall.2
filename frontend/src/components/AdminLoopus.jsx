@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiGet, apiPost } from '../api/client.js';
 import './AdminProfiles.css';
+import MlOperationsPanel from './MlOperationsPanel.jsx';
 
 const STATUS_LABELS = {
   pending_human_review: 'Pendiente de revisión',
@@ -202,12 +203,14 @@ function WalkForwardChart({ trace = [], forecast = null, unit = '' }) {
 }
 
 export default function AdminLoopus() {
-  const [view, setView] = useState('rules');
+  const [view, setView] = useState('operations');
   const [rows, setRows] = useState([]);
   const [reviews, setReviews] = useState([]);
   const [showcase, setShowcase] = useState(null);
   const [intelligence, setIntelligence] = useState(null);
   const [selectedSymbol, setSelectedSymbol] = useState('ZC=F');
+  const selectedSymbolRef = useRef(selectedSymbol);
+  selectedSymbolRef.current = selectedSymbol;
   const [selectedHorizon, setSelectedHorizon] = useState(3);
   const [trainingPredictions, setTrainingPredictions] = useState(false);
   const [reindexingVector, setReindexingVector] = useState(false);
@@ -237,6 +240,7 @@ export default function AdminLoopus() {
     const controller = new AbortController();
     setLoading(true);
     setError('');
+    if (view === 'operations' || view === 'laboratory') { setLoading(false); return () => controller.abort(); }
     if (view === 'predictions') {
       Promise.all([
         apiGet('/api/admin/loopus-predictions', { signal: controller.signal }),
@@ -250,12 +254,10 @@ export default function AdminLoopus() {
             setIntelligence(intelRes.data.intelligence || null);
           }
           if (sc?.assets?.length) {
-            setSelectedSymbol(cur => {
-              const found = sc.assets.find(a => a.symbol === cur) || sc.assets[0];
-              const bestH = found.horizons?.find(h => h.eligible) || found.horizons?.[0];
-              if (bestH) setSelectedHorizon(bestH.horizon);
-              return found.symbol;
-            });
+            const found = sc.assets.find(a => a.symbol === selectedSymbolRef.current) || sc.assets[0];
+            const bestH = found.horizons?.find(h => h.eligible) || found.horizons?.[0];
+            setSelectedSymbol(found.symbol);
+            if (bestH) setSelectedHorizon(bestH.horizon);
           }
         })
         .catch(e => {
@@ -319,9 +321,14 @@ export default function AdminLoopus() {
 
   useEffect(() => {
     if (view !== 'marranas' || !marranasJob?.running) return undefined;
+    const controller = new AbortController();
+    let inFlight = false;
     const timer = setInterval(() => {
-      apiGet('/api/admin/vall-proteinas/health')
+      if (inFlight || controller.signal.aborted) return;
+      inFlight = true;
+      apiGet('/api/admin/vall-proteinas/health', { signal: controller.signal })
         .then(({ ok, data }) => {
+          if (controller.signal.aborted) return;
           if (ok && data?.success) {
             setMarranasHealth(data.health || null);
             setMarranasJob(data.jobStatus || null);
@@ -334,9 +341,13 @@ export default function AdminLoopus() {
             }
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => { inFlight = false; });
     }, 12000);
-    return () => clearInterval(timer);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
   }, [view, marranasJob?.running]);
 
   async function triggerMarranasAction(mode) {
@@ -494,10 +505,11 @@ export default function AdminLoopus() {
     <section className="ap-profiles" aria-label="Revisión de Proyecto Loopus">
       <div className="ap-intro">
         <div>
-          <h3>Propuestas y Validaciones de Proyecto Loopus</h3>
-          <p>Supervisa el conocimiento almacenado en PostgreSQL (Dokploy) para Chat ORION e Informes, inspecciona cadenas causales y valida auditorías de mercado.</p>
+          <h3>Proyecto Loopus · Calidad de modelos</h3>
+          <p>Supervisa la vigencia de los datos, la cobertura y el desempeño de los modelos que respaldan ORION y los informes.</p>
           <p>La aprobación de una regla y el permiso para compartirla son revisiones distintas. Las conversaciones privadas y las preguntas de evaluación quedan fuera del conocimiento compartido.</p>
           <div className="ap-loopus-tabs" role="tablist" aria-label="Vistas de Loopus">
+            {[["operations", "Salud de modelos"], ["laboratory", "Laboratorio ML"]].map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={view === key} className={`ap-tab-btn${view === key ? ' is-active' : ''}`} onClick={() => setView(key)}>{label}</button>)}
             <button
               type="button"
               role="tab"
@@ -661,7 +673,7 @@ export default function AdminLoopus() {
               Actualizar
             </button>
           </div>
-        ) : (
+        ) : view === 'reviews' ? (
           <div className="ap-actions">
             <button
               type="button"
@@ -672,10 +684,12 @@ export default function AdminLoopus() {
               Actualizar auditorías
             </button>
           </div>
-        )}
+        ) : null}
       </div>
 
-      {stats && (
+      {(view === 'operations' || view === 'laboratory') && <MlOperationsPanel key={view} view={view} />}
+
+      {stats && !['operations', 'laboratory'].includes(view) && (
         <div className="ap-loopus-kpis" aria-label="Resumen en PostgreSQL">
           <article className="ap-loopus-kpi">
             <span>Acervo en PostgreSQL</span>

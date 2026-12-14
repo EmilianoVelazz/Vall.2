@@ -1,7 +1,10 @@
 'use strict';
-process.env.PROTEIN_ML_LOCAL_ONLY='true';process.env.VALL_REPORT_STORAGE_LOCAL_ONLY='true';process.env.RUN_BACKGROUND_JOBS='false';process.env.VALL_REPORT_EMAIL_AUTOMATION_ENABLED='false';
+process.env.PROTEIN_ML_LOCAL_ONLY='true';process.env.VALL_ML_LOCAL_ONLY='true';process.env.VALL_REPORT_STORAGE_LOCAL_ONLY='true';process.env.RUN_BACKGROUND_JOBS='false';process.env.VALL_REPORT_EMAIL_AUTOMATION_ENABLED='false';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const root=path.resolve(__dirname,'..'),cache=path.join(root,'backend/cache'),folder=path.join(root,'output/ml-improvements-20261201');
+const root=path.resolve(__dirname,'..'),cache=path.join(root,'backend/cache');
+const outputArg=process.argv.find(arg=>arg.startsWith('--output-dir='));
+const folder=path.resolve(root,outputArg?outputArg.slice('--output-dir='.length):'output/ml-improvements-'+new Date().toISOString().slice(0,10).replace(/-/g,''));
+if(!folder.startsWith(path.join(root,'output')+path.sep))throw Error('El resultado local debe quedar dentro de output/.');
 fs.mkdirSync(folder,{recursive:true});
 const {atomicWrite,updateLocalProteinTracking}=require('../backend/ml/local-protein-tracking');
 const read=file=>JSON.parse(fs.readFileSync(path.join(cache,file),'utf8'));
@@ -32,13 +35,24 @@ async function main(){
  }
  const {buildProteinMLReport}=require('../backend/ml/protein-ml-engine'),now=Date.now();
  console.log('[local] Entrenando candidato calibrado con información pública; correos y escrituras compartidas desactivados.');
- const artifact=buildProteinMLReport({seriesCatalog:corpus.seriesCatalog,exogenousPools:corpus.exogenousPools,nlpEvents:old.nlpEvents,now,onProgress:({completed,total,symbol})=>console.log(`[local ML] ${completed+1}/${total} ${symbol}`)});
+ const prospective=require('../backend/ml/local-protein-tracking').reviewLocalProteinForecasts({journal:read('protein-local-journal.json'),artifact:old,seriesCatalog:corpus.seriesCatalog,now}).audit;
+ const artifact=buildProteinMLReport({seriesCatalog:corpus.seriesCatalog,exogenousPools:corpus.exogenousPools,closedLoopFeedback:prospective,nlpEvents:old.nlpEvents,now,onProgress:({completed,total,symbol})=>console.log(`[local ML] ${completed+1}/${total} ${symbol}`)});
  artifact.trainingCutoffAt=new Date(now).toISOString();artifact.generatedAt=new Date().toISOString();artifact.localOnly=true;
  const comparisons=artifact.forecasts.flatMap(series=>[...(series.horizons || []),...(series.rejectedHorizons || [])].filter(h=>h.validation?.probabilityCalibration).map(h=>({symbol:series.symbol,code:h.code,eligible:Boolean(h.eligible),...h.validation.probabilityCalibration})));
  atomicWrite(path.join(folder,'calibration-comparison.json'),comparisons);atomicWrite(path.join(folder,'candidate-model.json'),artifact);
  if(!artifact.stats.activeModels)throw Error('El candidato no tiene series publicables; no se activa.');
- atomicWrite(path.join(cache,'protein-ml-training-corpus.json'),corpus);atomicWrite(path.join(cache,'protein-ml-forecasts.json'),artifact);
- const audit=updateLocalProteinTracking({artifact,seriesCatalog:corpus.seriesCatalog,force:true});
- const summary={localOnly:true,version:artifact.version,stats:artifact.stats,mexicoSeries:corpus.seriesCatalog.filter(s=>s.region==='MX').length,localProspective:audit.summary};atomicWrite(path.join(folder,'result.json'),summary);console.log('[local result] '+JSON.stringify(summary));
+ const {loadCachedProteinML}=require('../backend/ml/protein-ml-engine');
+ const validated=loadCachedProteinML(path.join(folder,'candidate-model.json'));
+ if(!validated||validated.stats.activeModels!==artifact.stats.activeModels)throw Error('El candidato no supera la comprobación de vigencia.');
+ atomicWrite(path.join(folder,'comparison.json'),{checkedAt:new Date().toISOString(),scope:'Data refresh and historically validated candidate; not a prospective accuracy gain claim.',
+  previous:{generatedAt:old.generatedAt,observations:old.stats.totalObservationsIngested,activeNow:loadCachedProteinML()?.stats.activeModels},
+  candidate:{generatedAt:artifact.generatedAt,observations:artifact.stats.totalObservationsIngested,activeNow:validated.stats.activeModels,byRegion:validated.summary.byRegion},
+  prospective:prospective.summary});
+ // Observations may advance, but a model candidate never replaces the active model here.
+ atomicWrite(path.join(cache,'protein-ml-training-corpus.json'),corpus);
+ const {mlOperationsStore}=require('../backend/ml/ml-operations-store');
+ mlOperationsStore.registerCandidate('protein',artifact);
+ const audit=updateLocalProteinTracking({artifact:old,seriesCatalog:corpus.seriesCatalog,force:true});
+ const summary={localOnly:true,staged:true,version:artifact.version,stats:artifact.stats,mexicoSeries:corpus.seriesCatalog.filter(s=>s.region==='MX').length,localProspective:audit.summary};atomicWrite(path.join(folder,'result.json'),summary);console.log('[local result] '+JSON.stringify(summary));
 }
 main().catch(error=>{console.error(error.code || error.message);process.exitCode=1;});

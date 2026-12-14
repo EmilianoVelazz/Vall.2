@@ -44,9 +44,8 @@ function readEvents(cacheFile = DEFAULT_FEEDBACK_FILE) {
 }
 
 function writeEvents(events, cacheFile = DEFAULT_FEEDBACK_FILE) {
-    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
     const trimmed = (Array.isArray(events) ? events : []).slice(-MAX_EVENTS);
-    fs.writeFileSync(cacheFile, JSON.stringify(trimmed, null, 2), 'utf8');
+    require('../lib/atomic-json').writeJsonAtomicSync(cacheFile, trimmed);
     return trimmed;
 }
 
@@ -258,8 +257,7 @@ async function distillClosedLoopProposals({
         const seen = new Set(existingProps.map(p => p.fingerprint || `${p.condition_trigger}|${p.learned_rule}`));
         const fresh = createdProposals.filter(p => !seen.has(p.fingerprint));
         if (fresh.length) {
-            fs.mkdirSync(path.dirname(proposalsFile), { recursive: true });
-            fs.writeFileSync(proposalsFile, JSON.stringify([...existingProps, ...fresh].slice(-400), null, 2), 'utf8');
+            require('../lib/atomic-json').writeJsonAtomicSync(proposalsFile, [...existingProps, ...fresh].slice(-400));
         }
     }
 

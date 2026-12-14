@@ -5,6 +5,8 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { CACHE_DIR } = require('../lib/config');
+const { writeJsonAtomicSync } = require('../lib/atomic-json');
+const { acquireLocalProteinLock } = require('./local-protein-lock');
 const { isProteinTrainingRunning, runProteinTrainingIsolated } = require('./protein-ml-runner');
 
 const JOB_FILE = path.join(CACHE_DIR, 'protein-ml-admin-job.json');
@@ -40,22 +42,7 @@ function readJobFile(filePath = JOB_FILE) {
 }
 
 function writeJobFile(state, filePath = JOB_FILE) {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
-    try {
-        for (let attempt = 0; attempt < 3; attempt++) {
-            try {
-                fs.renameSync(tmp, filePath);
-                return;
-            } catch (err) {
-                if (!['EPERM', 'EACCES', 'EBUSY'].includes(err?.code) || attempt === 2) throw err;
-            }
-        }
-    } catch (err) {
-        try { fs.unlinkSync(tmp); } catch { /* ignore */ }
-        throw err;
-    }
+    writeJsonAtomicSync(filePath, state);
 }
 
 function getAdminRetrainJobStatus({ filePath = JOB_FILE, nowMs = Date.now(), liveRunning = isProteinTrainingRunning() } = {}) {
@@ -75,7 +62,9 @@ function getAdminRetrainJobStatus({ filePath = JOB_FILE, nowMs = Date.now(), liv
         }
     } else if (state.status === 'running' && !liveRunning) {
         const startedAt = Date.parse(state.startedAt || '');
-        if (Number.isFinite(startedAt) && nowMs - startedAt > RUNNING_GRACE_MS) {
+        const sameHost = !state.workerHost || state.workerHost === os.hostname();
+        const graceMs = sameHost ? RUNNING_GRACE_MS : QUEUE_STALE_MS;
+        if (Number.isFinite(startedAt) && nowMs - startedAt > graceMs) {
             const recovered = {
                 ...state,
                 status: 'failed',
@@ -93,21 +82,32 @@ function getAdminRetrainJobStatus({ filePath = JOB_FILE, nowMs = Date.now(), liv
 }
 
 function enqueueAdminRetrainJob({ requestedBy = 'admin', mode = 'full', filePath = JOB_FILE, nowMs = Date.now(), liveRunning = isProteinTrainingRunning() } = {}) {
-    const current = getAdminRetrainJobStatus({ filePath, nowMs, liveRunning });
-    if (current.running || current.queued) {
-        return { conflict: true, jobStatus: current };
+    const lockFile = `${filePath}.enqueue.lock`;
+    let release;
+    try {
+        release = acquireLocalProteinLock(lockFile);
+    } catch {
+        return { conflict: true, jobStatus: getAdminRetrainJobStatus({ filePath, nowMs, liveRunning }) };
     }
-    const next = {
-        ...emptyJobState(),
-        id: crypto.randomUUID(),
-        status: 'queued',
-        mode,
-        requestedBy: String(requestedBy || 'admin').slice(0, 120),
-        requestedAt: new Date(nowMs).toISOString(),
-        lastSummary: current.lastSummary || null,
-    };
-    writeJobFile(next, filePath);
-    return { conflict: false, jobStatus: { ...next, running: true, queued: true } };
+    try {
+        const current = getAdminRetrainJobStatus({ filePath, nowMs, liveRunning });
+        if (current.running || current.queued) {
+            return { conflict: true, jobStatus: current };
+        }
+        const next = {
+            ...emptyJobState(),
+            id: crypto.randomUUID(),
+            status: 'queued',
+            mode,
+            requestedBy: String(requestedBy || 'admin').slice(0, 120),
+            requestedAt: new Date(nowMs).toISOString(),
+            lastSummary: current.lastSummary || null,
+        };
+        writeJobFile(next, filePath);
+        return { conflict: false, jobStatus: { ...next, running: true, queued: true } };
+    } finally {
+        release?.();
+    }
 }
 
 async function processQueuedAdminRetrainJob({ filePath = JOB_FILE, runTraining = runProteinTrainingIsolated } = {}) {

@@ -59,9 +59,9 @@ function readJson(file, fallback) {
     try { const data = JSON.parse(fs.readFileSync(file, 'utf8')); return data ?? fallback; } catch { return fallback; }
 }
 
+const { writeJsonAtomicSync } = require('../lib/atomic-json');
 function writeJson(file, value) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(value, null, 2), 'utf8');
+    writeJsonAtomicSync(file, value);
 }
 
 function cleanText(value, max) { return String(value || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max); }

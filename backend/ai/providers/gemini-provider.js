@@ -11,7 +11,7 @@ const MODELS = Object.freeze({
     flash: process.env.GEMINI_MODEL_FLASH || 'gemini-3.8-flash',
     pro: process.env.GEMINI_MODEL_PRO || 'gemini-3.1-pro-preview',
     // Separate report routing from the interactive ORION profiles.
-    report: process.env.GEMINI_MODEL_REPORTS || 'gemini-4-argon',
+    report: process.env.GEMINI_MODEL_REPORTS || 'gemini-4-carbon',
 });
 
 const EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-001';

@@ -345,7 +345,8 @@ function distillPredictiveRulesFromShowcase(showcase) {
     return rules;
 }
 
-async function buildPredictiveShowcase({ offlineOnly = false, persistSupabase = false, now = Date.now() } = {}) {
+async function buildPredictiveShowcase({ offlineOnly = false, persistSupabase = false, persistCache = true, now = Date.now() } = {}) {
+    const trainingRecipeHash = require('./model-recipe').trainingRecipeHash('general');
     const assets = [];
     const supabaseSynced = [];
     const rawSeriesBySymbol = new Map();
@@ -537,6 +538,7 @@ async function buildPredictiveShowcase({ offlineOnly = false, persistSupabase = 
             supabaseSyncedCount: supabaseSynced.filter(s => s.predictionId).length,
         },
         supabaseSynced,
+        trainingRecipeHash,
         crossAssetDemo,
         multivariateModels,
         empiricalElasticities,
@@ -546,9 +548,13 @@ async function buildPredictiveShowcase({ offlineOnly = false, persistSupabase = 
     };
 
     try {
-        if ((!offlineOnly && process.env.NODE_ENV !== 'test') || !fs.existsSync(SHOWCASE_CACHE_FILE)) {
+        const hasAnyCache = fs.existsSync(SHOWCASE_CACHE_FILE) || fs.existsSync(REPO_SHOWCASE_CACHE_FILE);
+        if (persistCache && !offlineOnly && process.env.NODE_ENV !== 'test') {
             fs.mkdirSync(path.dirname(SHOWCASE_CACHE_FILE), { recursive: true });
-            fs.writeFileSync(SHOWCASE_CACHE_FILE, JSON.stringify(showcase, null, 2), 'utf8');
+            require('../lib/atomic-json').writeJsonAtomicSync(SHOWCASE_CACHE_FILE, showcase);
+        } else if (persistCache && !hasAnyCache && process.env.NODE_ENV !== 'test') {
+            fs.mkdirSync(path.dirname(SHOWCASE_CACHE_FILE), { recursive: true });
+            require('../lib/atomic-json').writeJsonAtomicSync(SHOWCASE_CACHE_FILE, showcase);
         }
     } catch { /* escritura opcional en entornos read-only */ }
 
@@ -559,23 +565,42 @@ let _showcaseMemCache = { mtimeMs: 0, data: null };
 
 function loadCachedPredictiveShowcase() {
     try {
-        const target = fs.existsSync(SHOWCASE_CACHE_FILE)
-            ? SHOWCASE_CACHE_FILE
-            : (fs.existsSync(REPO_SHOWCASE_CACHE_FILE) ? REPO_SHOWCASE_CACHE_FILE : null);
-        if (!target) return null;
-        const stat = fs.statSync(target);
-        if (_showcaseMemCache.data && _showcaseMemCache.file === target && _showcaseMemCache.mtimeMs === stat.mtimeMs) {
-            return publishableShowcase(_showcaseMemCache.data);
+        const candidates = SHOWCASE_CACHE_FILE === REPO_SHOWCASE_CACHE_FILE
+            ? [SHOWCASE_CACHE_FILE]
+            : [SHOWCASE_CACHE_FILE, REPO_SHOWCASE_CACHE_FILE];
+        const existing = candidates.filter(file => fs.existsSync(file));
+        if (!existing.length) return null;
+
+        let best = null;
+        for (const file of existing) {
+            const stat = fs.statSync(file);
+            let parsed;
+            if (_showcaseMemCache.data && _showcaseMemCache.file === file && _showcaseMemCache.mtimeMs === stat.mtimeMs) {
+                parsed = _showcaseMemCache.data;
+            } else {
+                parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+            }
+            const assetCount = Array.isArray(parsed?.assets) ? parsed.assets.length : 0;
+            const generatedMs = Date.parse(parsed?.generatedAt || '') || 0;
+            if (!best) {
+                best = { file, mtimeMs: stat.mtimeMs, data: parsed, assetCount, generatedMs };
+            } else {
+                const bestRich = best.assetCount >= 6;
+                const candRich = assetCount >= 6;
+                if ((!bestRich && candRich) || (bestRich === candRich && generatedMs > best.generatedMs)) {
+                    best = { file, mtimeMs: stat.mtimeMs, data: parsed, assetCount, generatedMs };
+                }
+            }
         }
-        const parsed = JSON.parse(fs.readFileSync(target, 'utf8'));
-        _showcaseMemCache = { file: target, mtimeMs: stat.mtimeMs, data: parsed };
-        return publishableShowcase(parsed);
+        if (!best) return null;
+        _showcaseMemCache = { file: best.file, mtimeMs: best.mtimeMs, data: best.data };
+        return publishableShowcase(best.data);
     } catch { /* recalcular */ }
     return null;
 }
 
-function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, includeProtein = true } = {}) {
-    const showcase = loadCachedPredictiveShowcase();
+function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, includeProtein = true, now = Date.now(), showcaseArtifact } = {}) {
+    const showcase = publishableShowcase(showcaseArtifact !== undefined ? showcaseArtifact : loadCachedPredictiveShowcase(), now);
     if (!showcase?.assets?.length) return '';
     const folded = String(queryText || '').toLowerCase();
     const relevant = showcase.assets.filter(asset => {
@@ -649,7 +674,7 @@ function getPredictiveContextForQuery(queryText = '', { stripNumbers = false, in
             const driverList = Array.isArray(mv.exogenousUsed) && mv.exogenousUsed.length ? mv.exogenousUsed : (mv.exogenousDrivers || []);
             const rawImp = mv.evaluation?.improvementVsBaselinePct ?? mv.evaluation?.improvementPct;
             const imp = Number.isFinite(Number(rawImp)) ? `, mejora MAE +${rawImp}%` : '';
-            lines.push(`- ${mv.label || mv.target} (${mv.target}): impulsores ${driverList.join(', ')}${imp}${mv.beatsUnivariate ? ' (supera al univariado)' : ''}.`);
+            lines.push(`- ${mv.label || mv.target} (${mv.target}, ${mv.interval}, corte ${mv.cutoff}, objetivo ${mv.targetDate}): impulsores ${driverList.join(', ')}${imp}${mv.beatsUnivariate ? ' (supera al univariado)' : ''}.`);
         }
     }
     if (showcase.crossAssetDemo && /ma[ií]z|soya|cerdo|pollo|prote[ií]na|alimento|margen| raci[oó]n|costo/.test(folded)) {

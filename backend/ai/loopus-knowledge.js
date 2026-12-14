@@ -203,7 +203,9 @@ function triggerRemoteSupabaseHydration() {
                         if (!item?.condition_trigger || !item?.learned_rule || !isPublicRule(item)) return false;
                         if (item.status === 'rejected') return false;
                         if (remoteRejectedKeys.has(ruleKey(item.condition_trigger, item.learned_rule))) return false;
-                        return item.status === 'approved' || (process.env.VALL_LOOPUS_ALLOW_PENDING === 'true' && Number(item.confidence_score) >= 0.82);
+                        const rawScore = Number(item.confidence_score);
+                        const meetsPendingThreshold = Number.isFinite(rawScore) && (rawScore > 1 ? rawScore >= 82 : rawScore >= 0.82);
+                        return item.status === 'approved' || (process.env.VALL_LOOPUS_ALLOW_PENDING === 'true' && meetsPendingThreshold);
                     })
                     .map(item => ({
                         id: item.id || item.fingerprint || `sb-${fold(item.condition_trigger).slice(0, 32)}`,
@@ -375,7 +377,8 @@ function getChatReasoningContext({ message = '', plan = {}, limit = 3 } = {}) {
         const chain = r.reasoning_chain ? clean(r.reasoning_chain, 90) : '';
         lines.push(`- Cuando: ${cond} -> Criterio: ${crit}${chain ? ` (Cadena lógica: ${chain})` : ''}`);
     }
-    if (predictiveCtx) lines.push('', predictiveCtx.slice(0, 2200));
+    const expandedMlBudget = Boolean(plan?.asksForecast || plan?.needsVallProteinasML || plan?.needsMarranasML);
+    if (predictiveCtx) lines.push('', predictiveCtx.slice(0, expandedMlBudget ? 2200 : 1050));
     if (vallProteinasCtx) {
         lines.push(
             '',
@@ -385,7 +388,7 @@ function getChatReasoningContext({ message = '', plan = {}, limit = 3 } = {}) {
         );
     }
     const joined = lines.join('\n');
-    const maxBudget = vallProteinasCtx ? 5800 : (predictiveCtx ? 3600 : 1980);
+    const maxBudget = vallProteinasCtx ? 5800 : (predictiveCtx && expandedMlBudget ? 3600 : 1980);
     return joined.length <= maxBudget ? joined : `${joined.slice(0, maxBudget - 3).replace(/\n[^\n]*$/, '')}...`.slice(0, maxBudget);
 }
 
@@ -489,13 +492,12 @@ function updateReasoningPlaybook(newEntries = []) {
     }
     const finalEntries = [...byKey.values()].slice(-220);
     try {
-        fs.mkdirSync(path.dirname(PLAYBOOK_FILE), { recursive: true });
-        fs.writeFileSync(PLAYBOOK_FILE, JSON.stringify({
+        require('../lib/atomic-json').writeJsonAtomicSync(PLAYBOOK_FILE, {
             project: 'Proyecto Loopus Reasoning Playbook',
             updatedAt: new Date().toISOString(),
             totalRules: finalEntries.length,
             entries: finalEntries,
-        }, null, 2), 'utf8');
+        });
     } catch { /* escritura local opcional en entornos serverless solo lectura */ }
     cachedCustomRules = null;
     return added;

@@ -56,7 +56,7 @@ async function cachedQueryEmbedding(cleanQuery, customProvider, allowRemote) {
 
 let supabaseClient = null;
 function getSupabase() {
-    if (process.env.NODE_ENV === 'test') return null;
+    if (process.env.NODE_ENV === 'test' || process.env.VALL_ML_LOCAL_ONLY === 'true') return null;
     if (supabaseClient) return supabaseClient;
     const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -115,22 +115,26 @@ function writeLocalIndex(index, cacheFile = DEFAULT_CACHE_FILE) {
         updatedAt: new Date().toISOString(),
         docs: (index?.docs || []).slice(-MAX_LOCAL_DOCS),
     };
-    const temporary=cacheFile+'.'+crypto.randomUUID()+'.tmp';
-    try{fs.writeFileSync(temporary,JSON.stringify(payload,null,2),{flag:'wx',mode:0o600});fs.renameSync(temporary,cacheFile);}finally{if(fs.existsSync(temporary))fs.unlinkSync(temporary);}
+    require('../lib/atomic-json').writeJsonAtomicSync(cacheFile, payload);
     localIndexes.delete(cacheFile);
     return payload;
 }
 
-async function indexKnowledgeDocuments(docs, { provider = null, persistSupabase = true, cacheFile = DEFAULT_CACHE_FILE, generateEmbeddings = true } = {}) {
+async function indexKnowledgeDocuments(docs, { provider = null, persistSupabase = true, cacheFile = DEFAULT_CACHE_FILE, generateEmbeddings = true, requireRemote = false, client = null,
+    replaceExisting = false, outputDimensionality = 768, onProgress = null } = {}) {
     const allowedKinds = new Set(['report', 'news', 'loopus_rule', 'few_shot_exemplar', 'market_snapshot', 'protein_benchmark']);
     const allowedDomains = new Set(['chat', 'reports', 'both']);
     const existing = readLocalIndex(cacheFile);
-    const byKey = new Map(existing.docs.filter(doc=>knowledgeDecision(doc).allowed).map(doc => [doc.doc_key, doc]));
+    const previousByKey = new Map(existing.docs.filter(doc=>knowledgeDecision(doc).allowed).map(doc => [doc.doc_key, doc]));
+    const byKey = replaceExisting ? new Map() : new Map(previousByKey);
+    const validEmbedding = vec => Array.isArray(vec) && vec.length === outputDimensionality
+        && vec.every(n => typeof n === 'number' && Number.isFinite(n)) && vec.some(n => n !== 0);
 
     const activeProvider = generateEmbeddings && provider ? provider : null;
     let embeddedCount = 0;
     let indexedCount = 0;
     let rejectedCount=0;
+    let embeddingFailures = 0;
 
     for (const raw of Array.isArray(docs) ? docs : []) {
         if(!knowledgeDecision(raw).allowed){rejectedCount++;continue;}
@@ -140,22 +144,26 @@ async function indexKnowledgeDocuments(docs, { provider = null, persistSupabase 
         const docKey = safeDocKey(raw?.doc_key, 'kv');
         const sourceKind = allowedKinds.has(raw?.source_kind) ? raw.source_kind : 'report';
         const domain = allowedDomains.has(raw?.domain) ? raw.domain : 'both';
-        const prev = byKey.get(docKey);
+        const prev = previousByKey.get(docKey);
         const embeddingModel=raw.metadata?.embedding_model||process.env.GEMINI_EMBEDDING_MODEL||'gemini-embedding-001';
-        const contentChanged = !prev || prev.content !== content || prev.title !== title || prev.metadata?.embedding_model!==embeddingModel;
+        const contentHash = provenanceHash({...raw,title,content});
+        const contentChanged = !prev || prev.content !== content || prev.title !== title || prev.as_of_date !== (raw.as_of_date ?? null)
+            || prev.metadata?.embedding_model!==embeddingModel;
 
-        let embedding = Array.isArray(raw?.embedding) && raw.embedding.length
+        let embedding = validEmbedding(raw?.embedding) && raw.metadata?.content_sha256 === contentHash
             ? normalizeVector(raw.embedding)
-            : (!contentChanged && Array.isArray(prev?.embedding) ? prev.embedding : null);
+            : (!contentChanged && validEmbedding(prev?.embedding) ? normalizeVector(prev.embedding) : null);
 
         if (!embedding && activeProvider && typeof activeProvider.embed === 'function') {
             try {
                 embedding = await activeProvider.embed({
                     text: `${title}\n${content}`,
                     taskType: 'RETRIEVAL_DOCUMENT',
-                    outputDimensionality: 768,
+                    outputDimensionality,
                 });
+                embedding = validEmbedding(embedding) ? normalizeVector(embedding) : null;
             } catch { /* embedding opcional */ }
+            if (!embedding) embeddingFailures++;
         }
         if (embedding) embeddedCount++;
 
@@ -168,13 +176,14 @@ async function indexKnowledgeDocuments(docs, { provider = null, persistSupabase 
             domain,
             title,
             content,
-            metadata: {...raw.metadata,embedding_model:embeddingModel,content_sha256:provenanceHash({...raw,title,content})},
+            metadata: {...raw.metadata,embedding_model:embeddingModel,content_sha256:contentHash},
             quality_score: qualityScore,
             as_of_date: normalizeDate(raw?.as_of_date) || prev?.as_of_date || null,
             embedding: embedding || null,
             updated_at: new Date().toISOString(),
         });
         indexedCount++;
+        onProgress?.({ indexedCount, embeddedCount, embeddingFailures });
     }
 
     const nextDocs = [...byKey.values()]
@@ -187,10 +196,12 @@ async function indexKnowledgeDocuments(docs, { provider = null, persistSupabase 
     } catch { /* escritura local opcional en entornos serverless solo lectura */ }
 
     let supabaseUpserted = 0;
-    const supabase = persistSupabase ? getSupabase() : null;
+    const supabase = persistSupabase && process.env.VALL_ML_LOCAL_ONLY !== 'true' ? (client || getSupabase()) : null;
+    if (requireRemote && !supabase) throw Object.assign(Error('El almacén compartido de conocimiento no está configurado.'), { code: 'KNOWLEDGE_REMOTE_UNAVAILABLE' });
     if (supabase && nextDocs.length) {
-        try {
-            const batch = nextDocs.slice(0, 120).map(doc => ({
+        for (let offset = 0; offset < nextDocs.length; offset += 120) {
+          try {
+            const batch = nextDocs.slice(offset, offset + 120).map(doc => ({
                 doc_key: doc.doc_key,
                 source_kind: doc.source_kind,
                 domain: doc.domain,
@@ -203,11 +214,16 @@ async function indexKnowledgeDocuments(docs, { provider = null, persistSupabase 
                 updated_at: new Date().toISOString(),
             }));
             const { error } = await supabase.from('orion_knowledge_vectors').upsert(batch, { onConflict: 'doc_key' });
-            if (!error) supabaseUpserted = batch.length;
-        } catch { /* Supabase es respaldo cloud no bloqueante */ }
+            if (error) throw error;
+            supabaseUpserted += batch.length;
+          } catch {
+            if (requireRemote) throw Object.assign(Error('No se pudo sincronizar todo el conocimiento compartido.'), { code: 'KNOWLEDGE_REMOTE_SYNC_FAILED' });
+            // La consulta puede continuar con su índice local si no se pidió sincronización estricta.
+          }
+        }
     }
 
-    return { indexedCount, embeddedCount,rejectedCount, totalDocs: saved.docs.length, supabaseUpserted, updatedAt: saved.updatedAt };
+    return { indexedCount, embeddedCount,embeddingFailures,rejectedCount, totalDocs: saved.docs.length, supabaseUpserted, updatedAt: saved.updatedAt };
 }
 
 function buildDefaultKnowledgeCorpus({ rootDir = path.resolve(__dirname, '../..') } = {}) {

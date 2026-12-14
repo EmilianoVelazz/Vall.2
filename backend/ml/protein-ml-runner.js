@@ -46,6 +46,17 @@ function isTransactionPoolerConfig(cfg) {
     return false;
 }
 
+function removeStaleLockAtomically(file) {
+    const tombstone = `${file}.stale.${process.pid}.${crypto.randomUUID()}`;
+    try {
+        fs.renameSync(file, tombstone);
+    } catch {
+        return false;
+    }
+    try { fs.unlinkSync(tombstone); } catch { /* ignore */ }
+    return true;
+}
+
 function readLock(nowMs = Date.now(), hostId = HOST_ID) {
     if (!fs.existsSync(LOCK_FILE)) return null;
     try {
@@ -58,17 +69,17 @@ function readLock(nowMs = Date.now(), hostId = HOST_ID) {
         const stale = age > STALE_LOCK_MS
             || (sameHost ? !isPidAlive(Number(parsed?.pid)) : heartbeatAge > HEARTBEAT_STALE_MS);
         if (stale) {
-            try { fs.unlinkSync(LOCK_FILE); } catch { /* ignore */ }
+            removeStaleLockAtomically(LOCK_FILE);
             return null;
         }
         return parsed;
     } catch {
         // Si el lockfile quedó truncado o vacío por un corte abrupto y ya superó
-        // el margen de creación, purgarlo para no dejar el runner bloqueado.
+        // el margen de creación, purgarlo atómicamente para no borrar un lock recién adquirido.
         try {
             const stat = fs.statSync(LOCK_FILE);
             if (nowMs - stat.mtimeMs > CORRUPT_LOCK_GRACE_MS) {
-                fs.unlinkSync(LOCK_FILE);
+                removeStaleLockAtomically(LOCK_FILE);
             }
         } catch { /* ignore */ }
         return null;

@@ -5,7 +5,7 @@
 // (Cerdo, Res, Pollo, Huevo) · México, EE. UU., Europa, Latinoamérica y Global
 //
 // Fuentes 100% reales y verificables:
-//  - México: SNIIM histórico (12 meses) + series semanales verificadas
+//  - México: SNIIM histórico (36 meses) + series semanales verificadas
 //  - EE. UU.: USDA AMS MPR diario (2498/2453), FRED/BLS 10 años, CME 5 años
 //  - Europa: Comisión Europea DG AGRI 4 años (ES, DE, FR, DK, NL, PL, IE, IT) + RNM
 //  - Latinoamérica: Brasil CEPEA, Argentina Cañuelas, Chile ODEPA, Colombia SIPSA, Perú MIDAGRI
@@ -29,6 +29,7 @@ const { textOnly } = require('../backend/services/mercolleida-public');
 const { stateFromMarket } = require('../backend/services/mexico-price-scope');
 const { fetchYahooHistory } = require('../backend/ml/forecasting-service');
 const { withMarketDataGateway } = require('../backend/lib/market-data-gateway');
+const { canonicalPhysicalIdentity, physicalSeriesKey } = require('../backend/ml/forecast-journal');
 const {
     PROTEIN_ML_VERSION,
     buildProteinMLReport,
@@ -43,7 +44,7 @@ function refreshToday(now = Date.now()) {
 const MARKET_REPORTS_FILE = path.resolve(__dirname, '../backend/cache/market_executive_reports.json');
 
 function getDokployClient() {
-    if(process.env.PROTEIN_ML_LOCAL_ONLY==='true')return null;
+    if(process.env.PROTEIN_ML_LOCAL_ONLY==='true' || process.env.VALL_ML_LOCAL_ONLY==='true')return null;
     const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (!url || !key) return null;
@@ -446,16 +447,21 @@ function parseSniimAllRows(html, id) {
 
         let category = null;
         let value = null;
+        let priceType = 'reported_price';
+        let rangeMin = null;
+        let rangeMax = null;
         if (id === 'pork' && cells.length === 7) {
             category = `Canal de cerdo · ${cells[1]}`;
-            const min = sniimPos(cells[3]);
-            const max = sniimPos(cells[4]);
-            if (min != null && max != null && max >= min) value = Number(((min + max) / 2).toFixed(2));
+            rangeMin = sniimPos(cells[3]);
+            rangeMax = sniimPos(cells[4]);
+            priceType = 'reported_range';
+            if (rangeMin != null && rangeMax != null && rangeMax >= rangeMin) value = Number(((rangeMin + rangeMax) / 2).toFixed(2));
         } else if (id === 'beef' && cells.length === 5 && !/total/i.test(cells[0])) {
             category = `Canal de res · ${cells[0]}`;
-            const min = sniimPos(cells[3]);
-            const max = sniimPos(cells[4]);
-            if (min != null && max != null && max >= min) value = Number(((min + max) / 2).toFixed(2));
+            rangeMin = sniimPos(cells[3]);
+            rangeMax = sniimPos(cells[4]);
+            priceType = 'reported_range';
+            if (rangeMin != null && rangeMax != null && rangeMax >= rangeMin) value = Number(((rangeMin + rangeMax) / 2).toFixed(2));
         } else if (id === 'poultry' && cells.length === 7 && /^pollo entero$/i.test(cells[1])) {
             category = `Pollo entero · ${cells[2]} · origen ${cells[3]}`;
             value = sniimPos(cells[6]);
@@ -464,13 +470,20 @@ function parseSniimAllRows(html, id) {
             value = sniimPos(cells[3]);
         }
         if (category && value != null) {
-            out.push({ market, category: category.replace(/\s+/g, ' ').trim(), date, value });
+            out.push({
+                market,
+                category: category.replace(/\s+/g, ' ').trim(),
+                date,
+                value,
+                priceType,
+                ...(priceType === 'reported_range' ? { rangeMin, rangeMax } : {}),
+            });
         }
     }
     return out;
 }
 
-async function fetchMexicoSniimHistory({ monthsBack = 36, maxPlazasPerSpecies=24, minObservations=20,requestText=fetchText } = {}) {
+async function fetchMexicoSniimHistory({ monthsBack = 36, maxPlazasPerSpecies=24, minObservations=20,requestText=fetchText,onRequestFailure } = {}) {
     const BASE = 'https://www.economia-sniim.gob.mx/SNIIM-Pecuarios-Nacionales/';
     const specs = [
         { id: 'pork', species: 'cerdo', endpoint: 'e_Can.asp', params: { Var: 'Por' }, cadence: 'daily', priceBasis: 'carcass', topPlazas: 6 },
@@ -516,12 +529,21 @@ async function fetchMexicoSniimHistory({ monthsBack = 36, maxPlazasPerSpecies=24
                 return parseSniimAllRows(html, sp.id);
             }));
             for (const res of settled) {
-                if (res.status !== 'fulfilled') continue;
+                if (res.status !== 'fulfilled') {
+                    onRequestFailure?.({ species: sp.species, error: res.reason });
+                    continue;
+                }
                 for (const row of res.value) {
                     const key = `${row.market}|||${row.category}`;
-                    if (!byMarketCat.has(key)) byMarketCat.set(key, { market: row.market, category: row.category, map: new Map(),conflicts:new Set() });
-                    const entry=byMarketCat.get(key);if(entry.map.has(row.date)&&entry.map.get(row.date)!==row.value)entry.conflicts.add(row.date);
-                    entry.map.set(row.date, row.value);
+                    if (!byMarketCat.has(key)) byMarketCat.set(key, { market: row.market, category: row.category, map: new Map(), conflicts: new Set() });
+                    const entry = byMarketCat.get(key);
+                    const observation = {
+                        value: row.value,
+                        ...(row.priceType === 'reported_range' ? { rangeMin: row.rangeMin, rangeMax: row.rangeMax } : {}),
+                    };
+                    const previous = entry.map.get(row.date);
+                    if (previous && JSON.stringify(previous) !== JSON.stringify(observation)) entry.conflicts.add(row.date);
+                    entry.map.set(row.date, observation);
                 }
             }
         }
@@ -532,7 +554,7 @@ async function fetchMexicoSniimHistory({ monthsBack = 36, maxPlazasPerSpecies=24
                 const points = [...entry.map.entries()]
                     .filter(([date])=>!entry.conflicts.has(date))
                     .sort(([a], [b]) => a.localeCompare(b))
-                    .map(([date, value]) => ({ date, value }));
+                    .map(([date, observation]) => ({ date, ...observation }));
                 return { ...entry, points, lastDate: points.at(-1)?.date || '' };
             })
             .filter(c => c.points.length >= minObservations && c.lastDate >= new Date(Date.parse(TODAY)-120*86400000).toISOString().slice(0,10))
@@ -564,6 +586,7 @@ async function fetchMexicoSniimHistory({ monthsBack = 36, maxPlazasPerSpecies=24
                 currency: 'MXN',
                 cadence: sp.cadence,
                 priceBasis: sp.priceBasis,
+                priceType: ['pork', 'beef'].includes(sp.id) ? 'reported_range' : 'reported_price',
                 basis: `Serie histórica oficial SNIIM (${cand.category}, ${cand.market})`,
                 source: 'SNIIM · Secretaría de Economía México',
                 url: `${BASE}${sp.endpoint}`,
@@ -651,10 +674,11 @@ async function persistToDokploy(seriesCatalog, artifact) {
     // 6a) Persist physical/benchmark series & observations into orion_market_series / orion_market_observations
     let persistedObservations = 0;
     const allObs = [];
+    const physicalSeriesKeysBySymbol = new Map();
     for (const s of seriesCatalog) {
-        if (!Array.isArray(s.points) || !s.points.length) continue;
+        if (s.priceType === 'reported_range' || !Array.isArray(s.points) || !s.points.length) continue;
         const productIdMap = { cerdo: 'pork', res: 'beef', pollo: 'poultry', huevo: 'eggs' };
-        const identity = {
+        const identity = canonicalPhysicalIdentity({
             productId: productIdMap[s.species] || s.species,
             countryCode: s.countryCode || s.region,
             stateCode: s.stateCode || null,
@@ -666,8 +690,12 @@ async function persistToDokploy(seriesCatalog, artifact) {
             frequency: s.cadence === 'daily' ? 'daily' : s.cadence === 'monthly' ? 'monthly' : 'weekly',
             source: String(s.source || 'Protein-ML').slice(0, 120),
             sourceEndpoint: String(s.url || s.symbol).slice(0, 220),
-        };
-        const key = crypto.createHash('sha256').update(JSON.stringify(['physical', identity])).digest('hex');
+        });
+        const key = physicalSeriesKey(identity);
+        if (s.region === 'MX' && s.countryCode === 'MX' && /^SNIIM\b/i.test(String(s.source || ''))
+            && /^https:\/\/www\.economia-sniim\.gob\.mx\/SNIIM-Pecuarios-Nacionales\//i.test(String(s.url || ''))) {
+            physicalSeriesKeysBySymbol.set(s.symbol, key);
+        }
         // Keep last 300 observations per series to populate multi-year history in Dokploy
         for (const pt of s.points.slice(-300)) {
             if (!pt?.date || !Number.isFinite(pt.value) || pt.value <= 0) continue;
@@ -701,7 +729,7 @@ async function persistToDokploy(seriesCatalog, artifact) {
 
         // Save series observations into forecast_observations too so automatic evaluation works!
         const srcSeries = catalogBySym.get(f.symbol);
-        if (srcSeries?.points?.length) {
+        if (srcSeries?.priceType !== 'reported_range' && srcSeries?.points?.length) {
             const obsRows = srcSeries.points.slice(-260).map(pt => ({
                 symbol: symCode,
                 interval_code: intervalCode,
@@ -729,6 +757,7 @@ async function persistToDokploy(seriesCatalog, artifact) {
             algorithm: p.modelUsed,
             status: p.eligible === true ? 'accepted' : 'rejected_baseline',
             parameters: {
+                variant: require('../backend/ml/protein-audit-policy').variantFor(artifact),
                 species: f.species,
                 region: f.region,
                 country: f.country,
@@ -772,6 +801,11 @@ async function persistToDokploy(seriesCatalog, artifact) {
                 confidence_score: h.confidence === 'Alta' ? 88 : h.confidence === 'Media' ? 74 : 58,
                 explanation: `[${f.species.toUpperCase()} · ${f.country}] Señal ${h.direction} (Prob. Subida ${h.probUpPct}% / Baja ${h.probDownPct}%) a ${h.horizonLabel}. Modelo ${h.modelUsed} con ${f.observations} obs.`,
                 evidence: {
+                    variant: require('../backend/ml/protein-audit-policy').variantFor(artifact),
+                    ...(srcSeries?.priceType ? { priceType: srcSeries.priceType } : {}),
+                    ...(physicalSeriesKeysBySymbol.has(f.symbol)
+                        ? { physicalSeriesKey: physicalSeriesKeysBySymbol.get(f.symbol) }
+                        : {}),
                     latestObservedAt: f.lastDate,
                     lastValue: f.lastValue,
                     unit: f.unit,
@@ -972,7 +1006,7 @@ async function runProteinTrainingPipeline({ closedLoopFeedback = null, seedOutOf
 
     const corpusFile = path.resolve(__dirname, '../backend/cache/protein-ml-training-corpus.json');
     fs.mkdirSync(path.dirname(corpusFile), {recursive: true});
-    fs.writeFileSync(corpusFile, JSON.stringify({generatedAt: new Date(now).toISOString(), seriesCatalog, exogenousPools}), 'utf8');
+    require('../backend/lib/atomic-json').writeJsonAtomicSync(corpusFile, {generatedAt: new Date(now).toISOString(), seriesCatalog, exogenousPools});
     console.log('[4/5] Entrenando modelos con separación temporal y comparación contra referencia...');
     const artifact = buildProteinMLReport({
         seriesCatalog,
@@ -993,6 +1027,12 @@ async function runProteinTrainingPipeline({ closedLoopFeedback = null, seedOutOf
     // ── D) Persistencia en Disco + Dokploy PostgreSQL ────────────────────────
     artifact.trainingCutoffAt = new Date(now).toISOString();
     artifact.generatedAt = new Date().toISOString();
+    if (process.env.VALL_ML_LOCAL_ONLY === 'true') {
+        artifact.localOnly = true;
+        require('../backend/ml/ml-operations-store').mlOperationsStore.registerCandidate('protein', artifact);
+        console.log('[local] Candidato registrado en el laboratorio; se conserva el modelo activo.');
+        return { artifact, savedFile: null, staged: true, dbStats: { localOnly: true, staged: true }, closedLoopAudit: activeFeedback };
+    }
     const savedFile = saveProteinMLArtifact(artifact);
     console.log(`[5/5] Guardando observaciones y pronósticos entrenados en PostgreSQL de Dokploy...`);
     const dbStats = await persistToDokploy(seriesCatalog, artifact);

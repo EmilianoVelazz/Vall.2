@@ -200,6 +200,11 @@ export default function ProteinMLRadar({ activeSpecies = 'all', onSelectSpecies 
         La validación histórica no equivale a resultados comprobados en producción. {stats.abstainedSeries || 0} series
         {' '}quedaron sin pronóstico por datos atrasados o evidencia insuficiente. Noticias y paridad aportan contexto.
       </p>
+      {data.forecasts?.some(forecast => forecast.priceType === 'reported_range') && (
+        <p className="mp-ml-cell-sub">
+          Las series SNIIM de cerdo y res se modelan usando el punto medio del rango publicado como aproximación; no se consideran cotizaciones puntuales ni se usan para evaluar resultados prospectivos.
+        </p>
+      )}
 
       <ForecastTrackRecord audit={data.closedLoopAudit} modelVersion={data.version} />
       {(data.validationProtocol === 'purged_prequential_calibrated_v2' || String(data.version || '').includes('-v8.')) && <p className="mp-ml-cell-sub">Cada objetivo publicado supera la referencia de último precio y la probabilidad neutral de 50/50 en validación histórica. La recalibración numérica sólo se aplica cuando los resultados anteriores demuestran ventaja; no se fuerza para cambiar una señal.</p>}

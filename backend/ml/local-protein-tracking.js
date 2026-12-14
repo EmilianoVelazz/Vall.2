@@ -7,6 +7,16 @@ const { CACHE_DIR } = require('../lib/config');
 const { validatedPriceSeries } = require('./validated-series');
 
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function isVerifiedMexicanSniimSeries(series) {
+    return series?.region === 'MX'
+        && series.countryCode === 'MX'
+        && ['cerdo', 'res', 'pollo', 'huevo'].includes(series.species)
+        && series.currency === 'MXN'
+        && series.unit === 'MXN/kg'
+        && ['daily', 'weekly'].includes(series.cadence)
+        && /^SNIIM\b/i.test(String(series.source || ''))
+        && /^https:\/\/www\.economia-sniim\.gob\.mx\/SNIIM-Pecuarios-Nacionales\/(?:e_Can|e_Ent|e_Hue)\.asp$/i.test(String(series.url || ''));
+}
 const identity = series => hash([
     series.species,
     series.countryCode || series.country,
@@ -82,25 +92,54 @@ function reviewLocalProteinForecasts({ journal = { schemaVersion: 1, predictions
         }
     }
 
-    const evaluated = new Set(result.evaluations.map(r => r.id));
+    const evaluated = new Set(result.evaluations.filter(record => {
+        const source = series.get(record.symbol);
+        return source?.priceType !== 'reported_range'
+            && (!isVerifiedMexicanSniimSeries(source) || record.evaluatedAt === record.targetAt);
+    }).map(r => r.id));
     let awaiting = 0;
+    let awaitingExactTarget = 0;
+    const awaitingObservationBySpecies = {};
+    const awaitingExactTargetBySpecies = {};
+    const awaitingWindowKeys = new Set();
     let future = 0;
     let revised = 0;
+    const predictionWindow = record => [record.symbol, record.horizonCode, record.targetAt, record.identity].join('|');
 
     for (const pred of result.predictions) {
         if (evaluated.has(pred.id) || pred.modelVersion !== artifact?.version || pred.variant !== variant) continue;
         if (pred.targetAt > today) { future += 1; continue; }
         const source = series.get(pred.symbol);
-        if (!source || identity(source) !== pred.identity) { awaiting += 1; continue; }
+        if (!source || identity(source) !== pred.identity) {
+            awaiting += 1;
+            awaitingWindowKeys.add(predictionWindow(pred));
+            awaitingObservationBySpecies[pred.species] = (awaitingObservationBySpecies[pred.species] || 0) + 1;
+            continue;
+        }
+        if (source.priceType === 'reported_range') {
+            awaiting += 1;
+            awaitingWindowKeys.add(predictionWindow(pred));
+            awaitingObservationBySpecies[pred.species] = (awaitingObservationBySpecies[pred.species] || 0) + 1;
+            continue;
+        }
         const points = validatedPriceSeries(source.points, now);
-        // Tolerancia de festivos sin invadir la siguiente semana (+7 días).
+        const exactTargetOnly = isVerifiedMexicanSniimSeries(source);
         const maxLag = pred.cadence === 'daily' ? 5 : pred.cadence === 'weekly' ? 5 : 31;
-        const actual = points.find(point =>
-            point.date >= pred.targetAt
-            && (Date.parse(point.date) - Date.parse(pred.targetAt)) / 86400000 <= maxLag
-            && (pred.cadence !== 'monthly' || point.date.slice(0, 7) === pred.targetAt.slice(0, 7))
-        );
-        if (!actual) { awaiting += 1; continue; }
+        const actual = points.find(point => exactTargetOnly
+            ? point.date === pred.targetAt
+            : point.date >= pred.targetAt
+                && (Date.parse(point.date) - Date.parse(pred.targetAt)) / 86400000 <= maxLag
+                && (pred.cadence !== 'monthly' || point.date.slice(0, 7) === pred.targetAt.slice(0, 7)));
+        if (!actual) {
+            awaiting += 1;
+            awaitingWindowKeys.add(predictionWindow(pred));
+            awaitingObservationBySpecies[pred.species] = (awaitingObservationBySpecies[pred.species] || 0) + 1;
+            if (exactTargetOnly) {
+                awaitingExactTarget += 1;
+                awaitingExactTargetBySpecies[pred.species] = (awaitingExactTargetBySpecies[pred.species] || 0) + 1;
+            }
+            continue;
+        }
         if (Math.max(Date.parse(pred.generatedAt), Date.parse(pred.firstSeenAt)) >= Date.parse(pred.targetAt)) {
             revised += 1;
             continue;
@@ -132,18 +171,71 @@ function reviewLocalProteinForecasts({ journal = { schemaVersion: 1, predictions
             || series.get(r.symbol)?.revisions?.some(point => point.date === r.evaluatedAt))
     );
     const changedIds = new Set(changed.map(r => r.id));
+    const verified = record => {
+        const source = series.get(record.symbol);
+        return source && record.identity === identity(source) && record.unit === source.unit
+            && !record.synthetic && !record.testOnly && !/^(SYNTHETIC|FIXTURE|TEST)(?:$|[-_:])/i.test(record.symbol)
+            && source.priceType !== 'reported_range'
+            && (!isVerifiedMexicanSniimSeries(source) || record.evaluatedAt === record.targetAt)
+            && Number.isFinite(record.actualValue) && record.actualValue > 0
+            && source.points?.some(point => point.date === record.evaluatedAt && point.value === record.actualValue)
+            && Date.parse(record.generatedAt) < Date.parse(record.targetAt)
+            && Date.parse(record.firstSeenAt) < Date.parse(record.targetAt)
+            && Date.parse(record.evaluatedAt) >= Date.parse(record.targetAt)
+            && Date.parse(record.evaluatedOn) >= Date.parse(record.evaluatedAt) && Date.parse(record.evaluatedOn) <= now;
+    };
     const unique = new Map();
     for (const record of result.evaluations
-        .filter(r => r.modelVersion === artifact?.version && r.variant === variant && !changedIds.has(r.id))
+        .filter(r => r.modelVersion === artifact?.version && r.variant === variant && !changedIds.has(r.id) && verified(r))
         .sort((a, b) => a.generatedAt.localeCompare(b.generatedAt))) {
         const key = [record.symbol, record.horizonCode, record.targetAt, record.identity].join('|');
         if (!unique.has(key)) unique.set(key, record);
     }
     const current = [...unique.values()];
+    const dueWindows = new Map();
+    for (const pred of result.predictions) {
+        if (pred.modelVersion !== artifact?.version || pred.variant !== variant || pred.targetAt > today) continue;
+        const key = predictionWindow(pred);
+        if (!dueWindows.has(key)) dueWindows.set(key, pred);
+    }
+    const evaluatedWindows = new Set(current.map(predictionWindow));
+    const evaluationCoverage = {
+        generatedAt: new Date(now).toISOString(),
+        totalDue: dueWindows.size,
+        evaluated: 0,
+        pending: 0,
+        awaitingObservation: 0,
+        truncated: false,
+        bySpecies: {},
+        byHorizon: {},
+    };
+    const recordCoverage = (group, key, evaluatedResult, awaitingResult) => {
+        const groupKey = String(key || 'desconocida');
+        const item = group[groupKey] || (group[groupKey] = {
+            totalDue: 0,
+            evaluated: 0,
+            pending: 0,
+            awaitingObservation: 0,
+        });
+        item.totalDue += 1;
+        if (evaluatedResult) item.evaluated += 1;
+        else item.pending += 1;
+        if (awaitingResult) item.awaitingObservation += 1;
+    };
+    for (const [key, pred] of dueWindows) {
+        const evaluatedResult = evaluatedWindows.has(key);
+        const awaitingResult = awaitingWindowKeys.has(key) && !evaluatedResult;
+        if (evaluatedResult) evaluationCoverage.evaluated += 1;
+        else evaluationCoverage.pending += 1;
+        if (awaitingResult) evaluationCoverage.awaitingObservation += 1;
+        recordCoverage(evaluationCoverage.bySpecies, pred.species, evaluatedResult, awaitingResult);
+        recordCoverage(evaluationCoverage.byHorizon, pred.horizonCode, evaluatedResult, awaitingResult);
+    }
     const by = field => Object.fromEntries(
         [...new Set(current.map(r => r[field]))].map(key => [key, summarize(current.filter(r => r[field] === key))])
     );
     const audit = {
+        schemaVersion: 1,
         localOnly: true,
         origin: 'local_prospective_journal',
         generatedAt: new Date(now).toISOString(),
@@ -154,6 +246,10 @@ function reviewLocalProteinForecasts({ journal = { schemaVersion: 1, predictions
             variant,
             evaluationScope: 'prospective_current_model_only',
             awaitingObservation: awaiting,
+            awaitingObservationBySpecies,
+            awaitingExactTarget,
+            awaitingExactTargetBySpecies,
+            evaluationCoverage,
             futureTargets: future,
             invalidProspectiveRecords: revised,
             revisedObservations: changed.length,
@@ -162,28 +258,16 @@ function reviewLocalProteinForecasts({ journal = { schemaVersion: 1, predictions
         bySpecies: by('species'),
         byRegion: by('region'),
         byHorizon: by('horizonCode'),
+        evaluationCoverage,
         feedbackBySymbol: by('symbol'),
         recentEvaluations: current.slice(-25).reverse(),
+        calibrationRecords: current,
     };
     return { journal: result, audit };
 }
 
 function atomicWrite(file, data) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${crypto.randomUUID()}.tmp`;
-    try {
-        fs.writeFileSync(tmp, JSON.stringify(data), { flag: 'wx', mode: 0o600 });
-        for (let attempt = 0; attempt < 3; attempt++) {
-            try {
-                fs.renameSync(tmp, file);
-                return;
-            } catch (error) {
-                if (!['EPERM', 'EACCES', 'EBUSY'].includes(error?.code) || attempt === 2) throw error;
-            }
-        }
-    } finally {
-        try { fs.unlinkSync(tmp); } catch { /* no temporary file remains */ }
-    }
+    require('../lib/atomic-json').writeJsonAtomicSync(file, data, { spaces: 0 });
 }
 
 let cached = null;
@@ -220,6 +304,10 @@ function updateLocalProteinTracking({ artifact, seriesCatalog, now = Date.now(),
         const reviewed = reviewLocalProteinForecasts({ journal, artifact, seriesCatalog, now });
         atomicWrite(file, reviewed.journal);
         atomicWrite(path.join(folder, 'protein-ml-closed-loop-audit.json'), reviewed.audit);
+        if (process.env.VALL_ML_LOCAL_ONLY === 'true' && process.env.NODE_ENV !== 'test') {
+            try { require('./ml-operations-store').mlOperationsStore.review(now); }
+            catch (error) { if (error.code !== 'ML_LOCAL_BUSY') console.warn('[ml-lab] El seguimiento se revisará en la próxima actualización.'); }
+        }
         cached = reviewed.audit;
         cachedKey = artifactKey;
         lastReview = now;

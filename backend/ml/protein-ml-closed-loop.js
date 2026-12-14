@@ -19,6 +19,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { CALIBRATED_VARIANT, usableProteinAudit } = require('./protein-audit-policy');
 const { createClient } = require('@supabase/supabase-js');
 
 require('dotenv').config({ path: path.resolve(__dirname, '../.env'), quiet: true });
@@ -32,7 +33,7 @@ let cachedClient = null;
 let runningCycle = null;
 
 function getDokployClient() {
-    if(process.env.PROTEIN_ML_LOCAL_ONLY==='true')return null;
+    if(process.env.PROTEIN_ML_LOCAL_ONLY==='true' || process.env.VALL_ML_LOCAL_ONLY==='true')return null;
     if (cachedClient) return cachedClient;
     const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -52,10 +53,22 @@ function maxLagDaysForInterval(intervalCode) {
     if (intervalCode === '1wk') return 16;
     return 45;
 }
+function isVerifiedMexicanSniimSeries(identity) {
+    return identity?.countryCode === 'MX'
+        && ['pork', 'beef', 'poultry', 'eggs'].includes(identity.productId)
+        && identity.currency === 'MXN'
+        && identity.unit === 'MXN/kg'
+        && ['daily', 'weekly'].includes(identity.frequency)
+        && /^SNIIM\b/i.test(String(identity.source || ''))
+        && /^https:\/\/www\.economia-sniim\.gob\.mx\/SNIIM-Pecuarios-Nacionales\/(?:e_Can|e_Ent|e_Hue)\.asp$/i.test(String(identity.sourceEndpoint || ''));
+}
+function isSniimRangeProxySymbol(symbol) {
+    return /^MX-SNIIM-(?:CERDO|RES)-/i.test(String(symbol || ''));
+}
 
 // ── 1. Auditar pronósticos vencidos contra observaciones reales ────────────
 async function evaluateDueProteinPredictions({ supabase = getDokployClient(), now = Date.now(), limit = 400 } = {}) {
-    if (!supabase) return { status: 'disabled', evaluated: 0, skipped: 0, pendingDue: 0 };
+    if (!supabase) return { status: 'disabled', evaluated: 0, skipped: 0, pendingDue: 0, coverage: null };
     const todayIso = new Date(now).toISOString().slice(0, 10);
 
     // Fetch matured predictions from MARRANAS (including legacy protein-ml% runs for continuity)
@@ -70,7 +83,7 @@ async function evaluateDueProteinPredictions({ supabase = getDokployClient(), no
     if (predErr) throw predErr;
     const rows = Array.isArray(preds) ? preds : [];
     if (!rows.length) {
-        return { status: 'connected', evaluated: 0, skipped: 0, pendingDue: 0 };
+        return { status: 'connected', evaluated: 0, skipped: 0, pendingDue: 0, coverage: { generatedAt: new Date(now).toISOString(), totalDue: 0, evaluated: 0, pending: 0, awaitingObservation: 0, truncated: false, bySpecies: {}, byHorizon: {} } };
     }
 
     // Check which prediction_ids are already evaluated
@@ -88,24 +101,51 @@ async function evaluateDueProteinPredictions({ supabase = getDokployClient(), no
     const due = rows.filter(r => !existingSet.has(r.id));
     let evaluated = 0;
     let skipped = 0;
+    const awaitingObservationIds = new Set();
 
     // Agrupar pronósticos vencidos por (symbol, interval_code) para evitar N+1 consultas.
     const groups = new Map();
     for (const pred of due) {
-        const key = `${pred.symbol || ''}\0${pred.interval_code || ''}`;
-        if (!groups.has(key)) groups.set(key, { symbol: pred.symbol, intervalCode: pred.interval_code, items: [] });
+        const physicalSeriesKey = pred.evidence?.physicalSeriesKey;
+        if (pred.evidence?.priceType === 'reported_range' || isSniimRangeProxySymbol(pred.symbol)) {
+            skipped += 1;
+            awaitingObservationIds.add(pred.id);
+            continue;
+        }
+        const validPhysicalKey = typeof physicalSeriesKey === 'string' && /^[a-f0-9]{64}$/.test(physicalSeriesKey);
+        if (physicalSeriesKey != null && (!validPhysicalKey || !String(pred.symbol || '').startsWith('MX-SNIIM-'))) {
+            skipped += 1;
+            continue;
+        }
+        const verifiedPhysicalKey = validPhysicalKey ? physicalSeriesKey : null;
+        const key = `${pred.symbol || ''}\0${pred.interval_code || ''}\0${verifiedPhysicalKey || ''}`;
+        if (!groups.has(key)) groups.set(key, {
+            symbol: pred.symbol,
+            intervalCode: pred.interval_code,
+            physicalSeriesKey: verifiedPhysicalKey,
+            items: [],
+        });
         groups.get(key).items.push(pred);
     }
 
+    const parseIsoDay = raw => {
+        const day = String(raw || '').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+        const ms = Date.parse(`${day}T00:00:00Z`);
+        return Number.isFinite(ms) ? { day, ms } : null;
+    };
+
     const recordsToUpsert = [];
     for (const group of groups.values()) {
-        const lagMs = maxLagDaysForInterval(group.intervalCode) * DAY_MS;
+        const exactTargetOnly = Boolean(group.physicalSeriesKey);
+        const lagMs = exactTargetOnly ? 0 : maxLagDaysForInterval(group.intervalCode) * DAY_MS;
         let minTargetAt = null;
         let maxEndDate = null;
         for (const pred of group.items) {
-            if (!pred.target_at) continue;
-            if (!minTargetAt || pred.target_at < minTargetAt) minTargetAt = pred.target_at;
-            const endIso = new Date(Date.parse(pred.target_at + 'T00:00:00Z') + lagMs).toISOString().slice(0, 10);
+            const parsedTarget = parseIsoDay(pred.target_at);
+            if (!parsedTarget) continue;
+            if (!minTargetAt || parsedTarget.day < minTargetAt) minTargetAt = parsedTarget.day;
+            const endIso = new Date(parsedTarget.ms + lagMs).toISOString().slice(0, 10);
             const cappedEnd = endIso <= todayIso ? endIso : todayIso;
             if (!maxEndDate || cappedEnd > maxEndDate) maxEndDate = cappedEnd;
         }
@@ -114,16 +154,44 @@ async function evaluateDueProteinPredictions({ supabase = getDokployClient(), no
             continue;
         }
 
-        const obsQuery = supabase
-            .from('forecast_observations')
-            .select('value, observed_at')
-            .eq('symbol', group.symbol)
-            .eq('interval_code', group.intervalCode)
-            .gte('observed_at', minTargetAt)
-            .lte('observed_at', maxEndDate)
-            .lte('observed_at', todayIso)
-            .order('observed_at', { ascending: true })
-            .limit(2000);
+        let obsQuery;
+        if (group.physicalSeriesKey) {
+            if (!String(group.symbol || '').startsWith('MX-SNIIM-')) {
+                skipped += group.items.length;
+                continue;
+            }
+            const { data: seriesRow, error: seriesError } = await supabase
+                .from('orion_market_series')
+                .select('identity')
+                .eq('key', group.physicalSeriesKey)
+                .maybeSingle();
+            const identity = seriesRow?.identity;
+            if (seriesError || !isVerifiedMexicanSniimSeries(identity)) {
+                skipped += group.items.length;
+                continue;
+            }
+            obsQuery = supabase
+                .from('orion_market_observations')
+                .select('date,value')
+                .eq('series_key', group.physicalSeriesKey)
+                .eq('revised', false)
+                .gte('date', minTargetAt)
+                .lte('date', maxEndDate)
+                .lte('date', todayIso)
+                .order('date', { ascending: true })
+                .limit(2000);
+        } else {
+            obsQuery = supabase
+                .from('forecast_observations')
+                .select('value, observed_at')
+                .eq('symbol', group.symbol)
+                .eq('interval_code', group.intervalCode)
+                .gte('observed_at', minTargetAt)
+                .lte('observed_at', maxEndDate)
+                .lte('observed_at', todayIso)
+                .order('observed_at', { ascending: true })
+                .limit(2000);
+        }
         let obsRes = await obsQuery;
         if (obsRes && !Array.isArray(obsRes.data) && !obsRes.error && typeof obsRes.maybeSingle === 'function') {
             const single = await obsRes.maybeSingle();
@@ -134,15 +202,20 @@ async function evaluateDueProteinPredictions({ supabase = getDokployClient(), no
             continue;
         }
         const observations = (Array.isArray(obsRes?.data) ? obsRes.data : [])
+            .map(o => group.physicalSeriesKey ? { ...o, observed_at: o.date } : o)
             .filter(o => o && typeof o.observed_at === 'string' && Number.isFinite(Number(o.value)) && Number(o.value) > 0);
 
         for (const pred of group.items) {
-            if (!pred.target_at) { skipped += 1; continue; }
-            const endIso = new Date(Date.parse(pred.target_at + 'T00:00:00Z') + lagMs).toISOString().slice(0, 10);
+            const parsedTarget = parseIsoDay(pred.target_at);
+            if (!parsedTarget) { skipped += 1; continue; }
+            const endIso = new Date(parsedTarget.ms + lagMs).toISOString().slice(0, 10);
             const cappedEnd = endIso <= todayIso ? endIso : todayIso;
-            const obsRow = observations.find(o => o.observed_at >= pred.target_at && o.observed_at <= cappedEnd);
+            const obsRow = observations.find(o => exactTargetOnly
+                ? o.observed_at === parsedTarget.day
+                : o.observed_at >= parsedTarget.day && o.observed_at <= cappedEnd);
             if (!obsRow) {
                 skipped += 1;
+                awaitingObservationIds.add(pred.id);
                 continue;
             }
 
@@ -166,9 +239,13 @@ async function evaluateDueProteinPredictions({ supabase = getDokployClient(), no
         }
     }
 
+    const successfullyEvaluatedIds = new Set();
     if (recordsToUpsert.length === 1) {
         const { error: insErr } = await supabase.from('forecast_evaluations').upsert(recordsToUpsert[0], { onConflict: 'prediction_id', ignoreDuplicates: true });
-        if (!insErr) evaluated += 1;
+        if (!insErr) {
+            evaluated += 1;
+            successfullyEvaluatedIds.add(recordsToUpsert[0].prediction_id);
+        }
         else skipped += 1;
     } else {
         for (let i = 0; i < recordsToUpsert.length; i += 100) {
@@ -176,14 +253,42 @@ async function evaluateDueProteinPredictions({ supabase = getDokployClient(), no
             const { error: batchErr } = await supabase.from('forecast_evaluations').upsert(batch, { onConflict: 'prediction_id', ignoreDuplicates: true });
             if (!batchErr) {
                 evaluated += batch.length;
+                for (const record of batch) successfullyEvaluatedIds.add(record.prediction_id);
             } else {
                 for (const rec of batch) {
                     const { error: singleErr } = await supabase.from('forecast_evaluations').upsert(rec, { onConflict: 'prediction_id', ignoreDuplicates: true });
-                    if (!singleErr) evaluated += 1;
+                    if (!singleErr) {
+                        evaluated += 1;
+                        successfullyEvaluatedIds.add(rec.prediction_id);
+                    }
                     else skipped += 1;
                 }
             }
         }
+    }
+
+    const { PROTEIN_ML_VERSION } = require('./protein-ml-engine');
+    const coverage = { generatedAt: new Date(now).toISOString(), totalDue: 0, evaluated: 0, pending: 0, awaitingObservation: 0, truncated: rows.length === limit, bySpecies: {}, byHorizon: {} };
+    const addCoverage = (group, key, isEvaluated, isAwaitingObservation) => {
+        const groupKey = String(key || 'desconocida');
+        const item = group[groupKey] || (group[groupKey] = { totalDue: 0, evaluated: 0, pending: 0, awaitingObservation: 0 });
+        item.totalDue += 1;
+        if (isEvaluated) item.evaluated += 1;
+        else item.pending += 1;
+        if (isAwaitingObservation) item.awaitingObservation += 1;
+    };
+    for (const pred of rows) {
+        if (pred.forecast_runs?.model_version !== PROTEIN_ML_VERSION || Date.parse(pred.target_at) > now) continue;
+        const params = pred.forecast_runs?.parameters || {};
+        const rangeProxy = pred.evidence?.priceType === 'reported_range' || isSniimRangeProxySymbol(pred.symbol);
+        const isEvaluated = !rangeProxy && (existingSet.has(pred.id) || successfullyEvaluatedIds.has(pred.id));
+        const isAwaitingObservation = rangeProxy || awaitingObservationIds.has(pred.id);
+        coverage.totalDue += 1;
+        if (isEvaluated) coverage.evaluated += 1;
+        else coverage.pending += 1;
+        if (isAwaitingObservation) coverage.awaitingObservation += 1;
+        addCoverage(coverage.bySpecies, params.species, isEvaluated, isAwaitingObservation);
+        addCoverage(coverage.byHorizon, pred.horizon_code, isEvaluated, isAwaitingObservation);
     }
 
     return {
@@ -192,12 +297,13 @@ async function evaluateDueProteinPredictions({ supabase = getDokployClient(), no
         pendingDue: due.length,
         evaluated,
         skipped,
+        coverage,
         evaluatedAt: new Date(now).toISOString(),
     };
 }
 
 // ── 2. Cargar auditoría real desde Dokploy y derivar calibración adaptativa ─
-async function buildClosedLoopAuditAndFeedback({ supabase = getDokployClient(), now = Date.now(), limit = 600 } = {}) {
+async function buildClosedLoopAuditAndFeedback({ supabase = getDokployClient(), now = Date.now(), limit = 600, evaluationCoverage = null } = {}) {
     if (!supabase) {
         return {
             status: 'disabled',
@@ -245,6 +351,12 @@ async function buildClosedLoopAuditAndFeedback({ supabase = getDokployClient(), 
         }
         const params = run?.parameters && typeof run.parameters === 'object' ? run.parameters : {};
         const ev = pred?.evidence && typeof pred.evidence === 'object' ? pred.evidence : {};
+        const variant = ev.variant || params.variant || (params.validation?.probabilityCalibration?.selectionProtocol ? CALIBRATED_VARIANT : null);
+        if (variant !== CALIBRATED_VARIANT || ev.testOnly || params.testOnly
+            || ev.priceType === 'reported_range' || isSniimRangeProxySymbol(pred?.symbol)
+            || /^(SYNTHETIC|FIXTURE|TEST)(?:$|[-_:])/i.test(String(pred.symbol || ''))) {
+            excludedUnverified++; continue;
+        }
 
         const actual = Number(row.actual_value);
         const predicted=Number(pred.predicted_value);
@@ -284,6 +396,7 @@ async function buildClosedLoopAuditAndFeedback({ supabase = getDokployClient(), 
         }
 
         records.push({
+            variant,
             symbol: pred.symbol,
             species: params.species || 'desconocida',
             region: params.region || 'GLOBAL',
@@ -291,6 +404,7 @@ async function buildClosedLoopAuditAndFeedback({ supabase = getDokployClient(), 
             horizonCode: pred.horizon_code,
             targetAt: pred.target_at,
             generatedAt:pred.generated_at,
+            recordedAt: row.created_at,
             unit:ev.unit || '',
             evaluatedAt: row.evaluated_observation_at,
             lastValue: Number.isFinite(lastVal) ? lastVal : null,
@@ -300,6 +414,7 @@ async function buildClosedLoopAuditAndFeedback({ supabase = getDokployClient(), 
             intervalCovered: covered,
             probabilityUp: probUp,
             directionalHit: dirHit,
+            actualUp,
             flatActual,
             brier,
             modelVersion: run?.model_version || null,
@@ -386,6 +501,8 @@ async function buildClosedLoopAuditAndFeedback({ supabase = getDokployClient(), 
     };
 
     const audit = {
+        schemaVersion: 1,
+        origin: 'database_prospective',
         status: 'connected',
         generatedAt: new Date(now).toISOString(),
         summary: {
@@ -393,6 +510,7 @@ async function buildClosedLoopAuditAndFeedback({ supabase = getDokployClient(), 
             rawEvaluations: rows.length,
             excludedUnverified,
             modelVersion: PROTEIN_ML_VERSION,
+            variant: CALIBRATED_VARIANT,
             evaluationScope: 'prospective_current_model_only',
             duplicatesRemoved,
             uniqueSymbolsEvaluated: symGroups.size,
@@ -401,12 +519,13 @@ async function buildClosedLoopAuditAndFeedback({ supabase = getDokployClient(), 
         bySpecies: feedbackBySpecies,
         byRegion: feedbackByRegion,
         byHorizon:Object.fromEntries([...horizonGroups].map(([key,items])=>[key,summarize(items)])),
+        evaluationCoverage,
         feedbackBySymbol,
         recentEvaluations: records.slice(0, 25),
+        calibrationRecords: records,
     };
 
-    fs.mkdirSync(path.dirname(AUDIT_CACHE_FILE), { recursive: true });
-    fs.writeFileSync(AUDIT_CACHE_FILE, JSON.stringify(audit, null, 2), 'utf8');
+    require('../lib/atomic-json').writeJsonAtomicSync(AUDIT_CACHE_FILE, audit);
     return audit;
 }
 
@@ -458,10 +577,26 @@ async function runStrictOutOfTimeBacktestAudit({
     let seededPredictions = 0;
     const active = (pastArtifact.forecasts || []).filter(f => f.available && f.primaryForecast);
 
+    const todayIso = new Date(now).toISOString().slice(0, 10);
     for (const f of active) {
         const symCode = f.symbol.slice(0, 40);
         if (alreadySeeded.has(symCode)) continue;
         const p = f.primaryForecast;
+        const lastDay = String(f.lastDate || '').slice(0, 10);
+        const lastMs = /^\d{4}-\d{2}-\d{2}$/.test(lastDay) ? Date.parse(`${lastDay}T00:00:00Z`) : NaN;
+        const explicitTarget = String(p.targetDate || '').slice(0, 10);
+        const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(explicitTarget)
+            ? explicitTarget
+            : (Number.isFinite(lastMs)
+                ? new Date(lastMs + (
+                    f.cadence === 'daily' ? Math.round(p.steps * 1.4) * DAY_MS
+                        : f.cadence === 'weekly' ? p.steps * 7 * DAY_MS
+                            : p.steps * 30 * DAY_MS
+                )).toISOString().slice(0, 10)
+                : '');
+        // Comprobar vencimiento ANTES de insertar en forecast_runs para evitar filas huérfanas.
+        if (!targetDate || targetDate > todayIso) continue;
+
         const intervalCode = f.cadence === 'daily' ? '1d' : f.cadence === 'weekly' ? '1wk' : '1mo';
         const runRow = {
             run_key: crypto.randomUUID(),
@@ -489,16 +624,6 @@ async function runStrictOutOfTimeBacktestAudit({
         const { data: runData, error: runErr } = await supabase.from('forecast_runs').insert(runRow).select('id').single();
         if (runErr) continue;
         seededRuns += 1;
-
-        const targetDate = new Date(Date.parse(f.lastDate + 'T00:00:00Z') + (
-            f.cadence === 'daily' ? Math.round(p.steps * 1.4) * DAY_MS
-                : f.cadence === 'weekly' ? p.steps * 7 * DAY_MS
-                    : p.steps * 30 * DAY_MS
-        )).toISOString().slice(0, 10);
-
-        // Only insert predictions whose target date has already matured by today
-        const todayIso = new Date(now).toISOString().slice(0, 10);
-        if (targetDate > todayIso) continue;
 
         const predRow = {
             forecast_run_id: runData.id,
@@ -534,15 +659,14 @@ function loadCachedClosedLoopAudit() {
         if (!fs.existsSync(AUDIT_CACHE_FILE)) return null;
         const audit = JSON.parse(fs.readFileSync(AUDIT_CACHE_FILE, 'utf8'));
         const {PROTEIN_ML_VERSION} = require('./protein-ml-engine');
-        return audit?.summary?.modelVersion === PROTEIN_ML_VERSION
-            && audit.summary.evaluationScope === 'prospective_current_model_only' ? audit : null;
+        return audit?.summary?.modelVersion === PROTEIN_ML_VERSION && usableProteinAudit(audit) ? audit : null;
     } catch {
         return null;
     }
 }
 
 // ── 4. Orquestador Completo del Ciclo Cerrado (Auto-Retrain + Auditoría) ───
-async function runProteinClosedLoopCycle({ retrain = true, seedAuditIfEmpty = false, now = Date.now() } = {}) {
+async function runProteinClosedLoopCycle({ retrain = true, now = Date.now() } = {}) {
     if (runningCycle) return runningCycle;
     runningCycle = (async () => {
         const startedAt = Date.now();
@@ -552,20 +676,22 @@ async function runProteinClosedLoopCycle({ retrain = true, seedAuditIfEmpty = fa
         const evalBefore = await evaluateDueProteinPredictions({ supabase, now }).catch(err => ({ status: 'error', error: err.message, evaluated: 0 }));
 
         // Paso 2: Construir mapa de retroalimentación real desde forecast_evaluations
-        let audit = await buildClosedLoopAuditAndFeedback({ supabase, now }).catch(() => loadCachedClosedLoopAudit());
+        let audit = await buildClosedLoopAuditAndFeedback({ supabase, now, evaluationCoverage: evalBefore.coverage || null }).catch(() => loadCachedClosedLoopAudit());
 
         // Paso 3: Si se solicita reentrenamiento completo, ejecutar pipeline en proceso hijo aislado
         let trainingResult = null;
         if (retrain) {
             const { runProteinTrainingIsolated } = require('./protein-ml-runner');
+            // La auditoría del ciclo cerrado es estrictamente prospectiva; no mezclar
+            // siembra retrospectiva (:audit) descartada por buildClosedLoopAuditAndFeedback.
             trainingResult = await runProteinTrainingIsolated({
-                seedOutOfTimeAudit: seedAuditIfEmpty && (audit?.summary?.totalEvaluated || 0) < 10,
+                seedOutOfTimeAudit: false,
                 now,
                 owner: 'closed-loop',
             });
             // Re-auditar después de ingestar nuevas observaciones frescas!
             const evalAfter = await evaluateDueProteinPredictions({ supabase, now }).catch(() => ({ evaluated: 0 }));
-            audit = await buildClosedLoopAuditAndFeedback({ supabase, now }).catch(() => audit);
+            audit = await buildClosedLoopAuditAndFeedback({ supabase, now, evaluationCoverage: evalAfter.coverage || null }).catch(() => audit);
             trainingResult.evalAfter = evalAfter;
         }
 

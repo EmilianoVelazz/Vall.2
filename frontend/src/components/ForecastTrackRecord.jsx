@@ -25,7 +25,12 @@ export default function ForecastTrackRecord({ audit, modelVersion }) {
     audit?.summary?.modelVersion === modelVersion &&
     audit?.summary?.evaluationScope === 'prospective_current_model_only';
   const summary = valid ? audit.summary : {};
+  const coverage = valid ? audit.evaluationCoverage : null;
   const count = summary.totalEvaluated || 0;
+  const coverageRows = coverage
+    ? [...Object.entries(coverage.bySpecies || {}).map(([key, item]) => [`species:${key}`, LABELS[key] || key, item]),
+      ...Object.entries(coverage.byHorizon || {}).map(([key, item]) => [`horizon:${key}`, LABELS[key] || key, item])]
+    : [];
 
   return (
     <section className="vn-decision-tool" aria-labelledby="forecast-track-title">
@@ -41,6 +46,34 @@ export default function ForecastTrackRecord({ audit, modelVersion }) {
       </header>
 
       {valid && audit.localOnly && <p className="vn-tool-notice">Seguimiento local: {summary.trackedPredictions || 0} objetivos registrados; {summary.futureTargets || 0} con fecha futura y {summary.awaitingObservation || 0} pendientes de precio observado. Las revisiones de precios se excluyen hasta su comprobación.</p>}
+      {coverage && (
+        <>
+          <p className="vn-tool-notice">
+            Cobertura de objetivos vencidos del modelo actual: {coverage.evaluated} de {coverage.totalDue} evaluados; {coverage.pending} pendientes y {coverage.awaitingObservation} esperando dato o serie.
+            {coverage.truncated ? ' La consulta está limitada a los 400 objetivos vencidos más recientes.' : ''}
+          </p>
+          {coverageRows.length > 0 && (
+            <div className="vn-tool-table" tabIndex={0} role="region" aria-label="Cobertura de evaluación por especie y horizonte">
+              <table>
+                <thead>
+                  <tr><th>Grupo</th><th>Vencidos</th><th>Evaluados</th><th>Pendientes</th><th>Esperando dato/serie</th></tr>
+                </thead>
+                <tbody>
+                  {coverageRows.map(([key, label, item]) => (
+                    <tr key={key}>
+                      <th scope="row">{label}</th>
+                      <td>{item.totalDue}</td>
+                      <td>{item.evaluated}</td>
+                      <td>{item.pending}</td>
+                      <td>{item.awaitingObservation}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
       {!count ? (
         <>
           <p className="vn-tool-notice">

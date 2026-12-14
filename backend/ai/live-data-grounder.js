@@ -23,11 +23,11 @@ function formatted(value, digits = 4) {
     return Number(value).toLocaleString('en-US', { maximumFractionDigits: digits });
 }
 
-async function yahooQuote(rule, get = externalGet) {
+async function yahooQuote(rule, get = externalGet, { signal } = {}) {
     const cached = quoteCache.get(rule.symbol);
     if (get === externalGet && cached && Date.now() - cached.savedAt < CACHE_MS) return cached.value;
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(rule.symbol)}?range=5d&interval=1d`;
-    const response = await get(url, { Accept: 'application/json' }, 7000);
+    const response = await get(url, { Accept: 'application/json' }, 7000, signal ? { signal } : undefined);
     if (!response.ok) throw new Error(`Yahoo Finance no disponible (${response.status}).`);
     const payload = await response.json();
     const result = payload?.chart?.result?.[0];
@@ -106,7 +106,7 @@ function quoteCitations(quotes) {
     }));
 }
 
-async function liveNews(message, get = externalGet, { profile = null, now = Date.now() } = {}) {
+async function liveNews(message, get = externalGet, { profile = null, now = Date.now(), signal } = {}) {
     const protein = !!profile?.products?.length;
     const terms = protein ? proteinNewsQuery(profile) : searchTerms(message).split(' ').slice(0, 3).join(' ');
     if (!terms) return [];
@@ -114,20 +114,22 @@ async function liveNews(message, get = externalGet, { profile = null, now = Date
     const period = requested.assumption ? researchPeriod('últimas dos semanas', now) : requested;
     if (process.env.NEWSAPI_KEY) {
         try {
-            const url = `https://newsapi.org/v2/everything?q=${encodeURIComponent(terms)}&from=${period.start}&to=${period.end}T23:59:59&sortBy=publishedAt${protein ? '' : '&language=es'}&pageSize=${protein ? 12 : 3}&apiKey=${encodeURIComponent(process.env.NEWSAPI_KEY)}`;
-            const response = await get(url, {}, protein ? 2500 : 7000);
+            const url = `https://newsapi.org/v2/everything?q=${encodeURIComponent(terms)}&from=${period.start}&to=${period.end}T23:59:59&sortBy=publishedAt${protein ? '' : '&language=es'}&pageSize=${protein ? 12 : 3}`;
+            const response = await get(url, { 'X-Api-Key': process.env.NEWSAPI_KEY }, protein ? 2500 : 7000, signal ? { signal } : undefined);
             if (!response.ok) throw new Error(`NewsAPI no disponible (${response.status}).`);
             const payload = await response.json();
             const articles = selectNews(payload?.articles, profile, period, now);
             if (articles.length) return articles;
         } catch (error) {
+            if (signal?.aborted) throw error;
             console.warn('[live-data] NewsAPI no disponible; se intenta GDELT:', error.message);
         }
     }
+    if (signal?.aborted) throw Object.assign(new Error('Consulta cancelada.'), { code: 'MCP_CANCELLED' });
     // GDELT no requiere clave y amplía el alcance a fuentes internacionales.
     // Es una segunda fuente de titulares, no se usa para inventar cotizaciones.
     const gdeltUrl = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(terms)}&mode=artlist&format=json&maxrecords=${protein ? 18 : 3}&sort=datedesc&startdatetime=${period.start.replaceAll('-', '')}000000&enddatetime=${period.end.replaceAll('-', '')}235959`;
-    const response = await get(gdeltUrl, { Accept: 'application/json' }, protein ? 4000 : 12_000);
+    const response = await get(gdeltUrl, { Accept: 'application/json' }, protein ? 4000 : 12_000, signal ? { signal } : undefined);
     if (!response.ok) throw new Error(`GDELT no disponible (${response.status}).`);
     const payload = await response.json();
     return selectNews((Array.isArray(payload?.articles) ? payload.articles : []).map(article => ({
@@ -189,8 +191,9 @@ function newsContext(articles, offset = 0) {
     };
 }
 
-async function groundMarketData(plan, message, { get = externalGet, currencyQuote = getCurrencyQuote } = {}) {
+async function groundMarketData(plan, message, { get = externalGet, currencyQuote = getCurrencyQuote, signal } = {}) {
     if (!plan.needsLiveQuote && !plan.needsLiveNews) return null;
+    if (signal?.aborted) throw Object.assign(new Error('Consulta cancelada.'), { code: 'MCP_CANCELLED' });
     const contexts = [];
     const citations = [];
     const sourceCodes = [];
@@ -218,7 +221,7 @@ async function groundMarketData(plan, message, { get = externalGet, currencyQuot
     if (plan.needsLiveQuote) tasks.push((async () => {
         const rules = rulesForMessage(message, plan);
         if (rules.length) {
-            const settled = await Promise.allSettled(rules.map(rule => yahooQuote(rule, get)));
+            const settled = await Promise.allSettled(rules.map(rule => yahooQuote(rule, get, { signal })));
             const quotes = settled.filter(item => item.status === 'fulfilled').map(item => item.value);
             settled.filter(item => item.status === 'rejected').forEach(item => warnings.push(`Mercado: ${item.reason?.message || 'fuente no disponible'}`));
             if (quotes.length) {
@@ -236,7 +239,7 @@ async function groundMarketData(plan, message, { get = externalGet, currencyQuot
 
     if (plan.needsLiveNews) tasks.push((async () => {
         try {
-            const articles = await liveNews(message, get, { profile: plan.proteinProfile });
+            const articles = await liveNews(message, get, { profile: plan.proteinProfile, signal });
             const news = newsContext(articles, 8);
             if (news.context) {
                 available = true;
@@ -262,19 +265,29 @@ async function groundMarketData(plan, message, { get = externalGet, currencyQuot
     };
 }
 
-function boundedSource(promise, milliseconds) {
+function boundedSource(promise, milliseconds, signal) {
+    if (signal?.aborted) return Promise.reject(Object.assign(new Error('Consulta cancelada.'), { code: 'MCP_CANCELLED' }));
     let timer;
+    let onAbort;
     return Promise.race([promise, new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('La fuente excedió el tiempo de consulta')), milliseconds);
-    })]).finally(() => clearTimeout(timer));
+        if (signal) {
+            onAbort = () => reject(Object.assign(new Error('Consulta cancelada.'), { code: 'MCP_CANCELLED' }));
+            signal.addEventListener('abort', onAbort, { once: true });
+        }
+    })]).finally(() => {
+        clearTimeout(timer);
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+    });
 }
 
-async function groundLiveData(plan, message, { mercolleidaClient, tradeClient, rabobankClient, proteinPriceClient, issuerClient, fxRatesClient, fxRates: providedFxRates, marketGrounder = groundMarketData, sourceTimeoutMs = 10_000 } = {}) {
+async function groundLiveData(plan, message, { mercolleidaClient, tradeClient, rabobankClient, proteinPriceClient, issuerClient, fxRatesClient, fxRates: providedFxRates, marketGrounder = groundMarketData, sourceTimeoutMs = 10_000, signal } = {}) {
+    if (signal?.aborted) throw Object.assign(new Error('Consulta cancelada.'), { code: 'MCP_CANCELLED' });
     const tasks = [];
     if (plan.needsTradeResearch) tasks.push(tradeResearchEvidence(plan.tradeResearchQuery || message, tradeClient));
     if (plan.needsMercolleida) tasks.push(mercolleidaEvidence(plan.mercolleidaQuery || message, mercolleidaClient)
         .then(result => ({ ...result, mercolleida: { available: result.available, stale: result.stale } })));
-    if (plan.needsLiveQuote || plan.needsLiveNews) tasks.push(marketGrounder(plan, plan.marketQuery || plan.proteinQuery || message)
+    if (plan.needsLiveQuote || plan.needsLiveNews) tasks.push(marketGrounder(plan, plan.marketQuery || plan.proteinQuery || message, signal ? { signal } : undefined)
         .then(result => ({ ...result, marketDataAvailable: !!result?.available })));
     if (plan.needsRabobank) tasks.push(rabobankEvidence(plan.rabobankQuery || message, rabobankClient));
     if (plan.needsProteinPrices) tasks.push(proteinPriceEvidence(plan.proteinProfile, proteinPriceClient));
@@ -284,10 +297,10 @@ async function groundLiveData(plan, message, { mercolleidaClient, tradeClient, r
         && (!proteinPriceClient || providedFxRates !== undefined || typeof fxRatesClient === 'function');
     const fxTask = !shouldResolveFx ? Promise.resolve(null)
         : providedFxRates !== undefined ? Promise.resolve(providedFxRates)
-            : typeof fxRatesClient === 'function' ? boundedSource(fxRatesClient(), Math.min(sourceTimeoutMs, 2200)).catch(() => null)
-                : resolveProteinFxRates({ timeoutMs: Math.min(sourceTimeoutMs, 1800) }).catch(() => null);
+            : typeof fxRatesClient === 'function' ? boundedSource(fxRatesClient(), Math.min(sourceTimeoutMs, 2200), signal).catch(() => null)
+                : boundedSource(resolveProteinFxRates({ timeoutMs: Math.min(sourceTimeoutMs, 1800) }), Math.min(sourceTimeoutMs, 2000), signal).catch(() => null);
     const [settled, resolvedFx] = await Promise.all([
-        Promise.allSettled(tasks.map(task => boundedSource(task, sourceTimeoutMs))),
+        Promise.allSettled(tasks.map(task => boundedSource(task, sourceTimeoutMs, signal))),
         fxTask,
     ]);
     const results = settled.filter(item => item.status === 'fulfilled' && item.value).map(item => item.value);

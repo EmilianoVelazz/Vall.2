@@ -64,7 +64,8 @@ async function createOrionMcpSession(handlers, { signal, timeoutMs = 12_000 } = 
                     entry.status = 'completed';
                     return { content: [{ type: 'text', text: json }], structuredContent: JSON.parse(json) };
                 } catch (error) {
-                    entry.status = signal?.aborted ? 'cancelled' : requestSignal.aborted ? 'timeout' : 'failed';
+                    const clientAborted = Boolean(signal?.aborted || context.mcpReq?.signal?.aborted);
+                    entry.status = clientAborted ? 'cancelled' : controller.signal.aborted ? 'timeout' : requestSignal.aborted ? 'cancelled' : 'failed';
                     // Provider errors can contain URLs or credentials. They are
                     // not forwarded to the model, UI, or protocol client.
                     return failure(entry.status === 'timeout' ? 'MCP_TIMEOUT' : entry.status === 'cancelled' ? 'MCP_CANCELLED' : error.code === 'MCP_CANCELLED' ? 'MCP_CANCELLED' : 'MCP_TOOL_FAILED');

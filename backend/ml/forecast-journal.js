@@ -6,9 +6,15 @@ const crypto = require('node:crypto');
 const { sourceDate } = require('../ai/evidence-coverage');
 
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const identityFields = ['productId','countryCode','stateCode','market','category','priceBasis','currency','unit','frequency','source'];
+function canonicalPhysicalIdentity(identity) {
+    return Object.fromEntries([...identityFields.map(key => [key, identity[key] || null]), ['sourceEndpoint', identity.sourceEndpoint || null]]);
+}
+function physicalSeriesKey(identity) {
+    return hash(['physical', canonicalPhysicalIdentity(identity)]);
+}
 const DEFAULT_DIRECTORY = process.env.ORION_FORECAST_DIRECTORY || path.join(__dirname, '..', 'data', 'orion-forecast');
 const queues = new Map();
-const identityFields = ['productId','countryCode','stateCode','market','category','priceBasis','currency','unit','frequency','source'];
 function priceIdentity(record) {
     if (record && !record.market && typeof record.country === 'string') record = { ...record, market:record.country };
     if (!record?.verified || !identityFields.every(key => key === 'stateCode' || typeof record[key] === 'string' && record[key].trim() && record[key].length <= 250)) return null;
@@ -16,7 +22,7 @@ function priceIdentity(record) {
     try {
         const url = new URL(record.url);
         if (url.protocol !== 'https:' || url.username || url.password) return null;
-        return Object.fromEntries([...identityFields.map(key => [key, record[key] || null]), ['sourceEndpoint', url.origin + url.pathname]]);
+        return canonicalPhysicalIdentity({ ...record, sourceEndpoint: url.origin + url.pathname });
     } catch { return null; }
 }
 function createForecastJournal({ directory = DEFAULT_DIRECTORY, now = Date.now, maxBytes = 64 * 1024 * 1024, maxFiles = 256 } = {}) {
@@ -134,7 +140,7 @@ function createForecastJournal({ directory = DEFAULT_DIRECTORY, now = Date.now, 
                 for (const record of records.slice(0,128)) {
                     const identity = priceIdentity(record), date = sourceDate(record.date);
                     if (!identity || !date || date > today || !Number.isFinite(record.value) || record.value <= 0 || record.value >= 1e12) continue;
-                    const key = hash(['physical',identity]);
+                    const key = physicalSeriesKey(identity);
                     if (!groups.has(key)) groups.set(key, { identity, rows: [] });
                     groups.get(key).rows.push({ date, value: record.value });
                 }
@@ -152,14 +158,21 @@ function createForecastJournal({ directory = DEFAULT_DIRECTORY, now = Date.now, 
                 return groups.size;
             });
         },
-        async series() {
+        async series(profile = {}) {
             const result = [];
             for (const file of await files()) {
                 const row = await read(file.slice(0,64));
-                if (row?.identity && Array.isArray(row.points)) result.push({ ...row, key: file.slice(0,64) });
+                if (!row?.identity || !Array.isArray(row.points)) continue;
+                if (profile.products?.length && !profile.products.includes(row.identity.productId)) continue;
+                if (profile.countries?.length && !profile.countries.includes(row.identity.countryCode)) continue;
+                if (profile.mexicoStates?.length && !profile.mexicoStates.includes(row.identity.stateCode)) continue;
+                result.push({ ...row, key: file.slice(0,64) });
             }
-            return result;
+            result.sort((a,b) => String(a.identity.stateCode || '').localeCompare(String(b.identity.stateCode || ''))
+                || String(a.identity.productId || '').localeCompare(String(b.identity.productId || ''))
+                || String(a.identity.market || '').localeCompare(String(b.identity.market || '')));
+            return result.slice(0, Math.max(1, Math.min(128, Number(profile.limit) || result.length || 1)));
         },
     };
 }
-module.exports = { createForecastJournal, priceIdentity, journal: createForecastJournal() };
+module.exports = { createForecastJournal, canonicalPhysicalIdentity, physicalSeriesKey, priceIdentity, journal: createForecastJournal() };

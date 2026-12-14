@@ -870,8 +870,11 @@ Corrección del usuario: ${row.correction_text || 'Ninguna'}
         try {
             // Encode the top search term
             const query = encodeURIComponent(terms.split(' ').slice(0, 2).join(' '));
-            const url = `https://newsapi.org/v2/everything?q=${query}&sortBy=publishedAt&language=es&pageSize=3&apiKey=${process.env.NEWSAPI_KEY}`;
-            const response = await fetch(url, { signal: abortController.signal });
+            const url = `https://newsapi.org/v2/everything?q=${query}&sortBy=publishedAt&language=es&pageSize=3`;
+            const response = await fetch(url, {
+                headers: { 'X-Api-Key': process.env.NEWSAPI_KEY },
+                signal: abortController.signal,
+            });
             if (!response.ok) return [];
             const data = await response.json();
             return data.articles && Array.isArray(data.articles) ? data.articles : [];
@@ -883,9 +886,10 @@ Corrección del usuario: ${row.correction_text || 'Ninguna'}
         }
     }
 
-    async retrieve(message, userKeyHash = null) {
+    async retrieve(message, userKeyHash = null, options = {}) {
         const started = Date.now();
         const profile = queryProfile(message);
+        const includeLiveNews = options?.includeLiveNews !== false;
         const [documents, events, economic, market, memory, neuralRules, liveNews, vectorHits] = await Promise.all([
             this.retrieveDocuments(message),
             this.retrieveEvents(message, profile),
@@ -893,7 +897,7 @@ Corrección del usuario: ${row.correction_text || 'Ninguna'}
             this.retrieveMarket(message),
             this.retrieveMemory(message, userKeyHash),
             this.retrieveNeuralRules(message),
-            this.retrieveLiveNews(message),
+            includeLiveNews ? this.retrieveLiveNews(message) : Promise.resolve([]),
             this.retrieveVectorKnowledge(message)
         ]);
         let filteredDocuments = documents;

@@ -6,6 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const STALE_LOCK_MS = 20 * 60 * 1000;
+const MAX_LIVE_LOCK_MS = 60 * 60 * 1000;
 const CORRUPT_GRACE_MS = 10 * 1000;
 const HOST_ID = os.hostname();
 
@@ -19,6 +20,17 @@ function isPidAlive(pid) {
     }
 }
 
+function removeStaleLockAtomically(file) {
+    const tombstone = `${file}.stale.${process.pid}.${crypto.randomUUID()}`;
+    try {
+        fs.renameSync(file, tombstone);
+    } catch {
+        return false;
+    }
+    try { fs.unlinkSync(tombstone); } catch { /* ignore */ }
+    return true;
+}
+
 function isLocalLockActive(file, nowMs = Date.now()) {
     if (!fs.existsSync(file)) return false;
     try {
@@ -26,9 +38,12 @@ function isLocalLockActive(file, nowMs = Date.now()) {
         const startedAtMs = Number(previous?.startedAtMs || Date.parse(previous?.startedAt || '') || 0);
         const age = startedAtMs ? nowMs - startedAtMs : 0;
         const sameHost = !previous?.host || previous.host === HOST_ID;
-        const alive = age <= STALE_LOCK_MS && (!sameHost || isPidAlive(Number(previous?.pid)));
+        const pidAlive = sameHost && isPidAlive(Number(previous?.pid));
+        const alive = sameHost
+            ? (pidAlive && age <= MAX_LIVE_LOCK_MS)
+            : (age <= STALE_LOCK_MS);
         if (!alive) {
-            try { fs.unlinkSync(file); } catch { /* ignore */ }
+            removeStaleLockAtomically(file);
             return false;
         }
         return true;
@@ -36,7 +51,7 @@ function isLocalLockActive(file, nowMs = Date.now()) {
         try {
             const stat = fs.statSync(file);
             if (nowMs - stat.mtimeMs > CORRUPT_GRACE_MS) {
-                fs.unlinkSync(file);
+                removeStaleLockAtomically(file);
                 return false;
             }
         } catch {

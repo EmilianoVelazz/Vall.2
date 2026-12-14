@@ -3561,16 +3561,16 @@ html.vn-dark-pilot body.vn-dark-finanzas :is(.vn-ticker-label, .is-primary) {
    escala del producto: #111827, #1F2937, #4B5563, #9CA3AF y #EDEDED.
    =========================================================================== */
 html.vn-dark-pilot body.vn-dark-finanzas {
-    --fin-bg: #111827 !important;
-    --fin-panel: #1F2937 !important;
-    --fin-panel-raised: #4B5563 !important;
-    --fin-control: #111827 !important;
-    --fin-line: #4B5563 !important;
-    --fin-text-main: #EDEDED !important;
-    --fin-text-muted: #9CA3AF !important;
-    --fin-accent-blue: #9CA3AF !important;
-    --fin-accent-green: #EDEDED !important;
-    --fin-accent-red: #9CA3AF !important;
+    --fin-bg: #0c1626 !important;
+    --fin-panel: #15243a !important;
+    --fin-panel-raised: #20344c !important;
+    --fin-control: #0c1626 !important;
+    --fin-line: #2c425c !important;
+    --fin-text-main: #eef4fc !important;
+    --fin-text-muted: #a3b6cd !important;
+    --fin-accent-blue: #6f9bd1 !important;
+    --fin-accent-green: #7cd7bb !important;
+    --fin-accent-red: #efa7b1 !important;
     --dp-bg: var(--fin-bg) !important;
     --dp-bg-raised: var(--fin-control) !important;
     --dp-surface: var(--fin-panel) !important;

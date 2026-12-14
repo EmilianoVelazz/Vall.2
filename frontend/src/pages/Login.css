@@ -1,6 +1,6 @@
 /* The public presentation continues in blue; the form gets its own quiet canvas. */
 .lg-wrap.lx-login {
-  --lx-navy: #0b1830; --lx-paper: #f5f8fc; --lx-ink: #152944; --lx-blue: #2864df; --lx-muted: #5f7390;
+  --lx-navy: #0b1830; --lx-paper: #f5f8fc; --lx-ink: #152944; --lx-blue: #2864df; --lx-muted: #4e627e;
   position: relative; isolation: isolate; display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh;
   color: #e5efff; background: var(--lx-navy) !important; overflow: clip;
   font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;

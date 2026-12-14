@@ -1175,6 +1175,12 @@ function computeSeriesRegime(points) {
 }
 
 function classifyDirectionCoherent(probUpPct, expectedChangePct) {
+    // Si el clasificador direccional y el modelo de precio se contradicen claramente
+    // (> 0.15% en signo opuesto), reportar LATERAL en lugar de una señal contradictoria.
+    if (Number.isFinite(expectedChangePct)) {
+        if (probUpPct >= 54 && expectedChangePct < -0.15) return 'LATERAL';
+        if (probUpPct <= 46 && expectedChangePct > 0.15) return 'LATERAL';
+    }
     if (probUpPct >= 58) return 'ALZA';
     if (probUpPct <= 42) return 'BAJA';
     if (probUpPct >= 54 && expectedChangePct >= 0.8) return 'ALZA';

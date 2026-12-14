@@ -1483,6 +1483,10 @@ router.get('/exchange-rates', async (req, res) => {
                 start.setUTCDate(start.getUTCDate() - 10);
                 const iso = date => date.toISOString().slice(0,10);
                 const historyResponse = await externalGet(`https://api.frankfurter.app/${iso(start)}..${iso(end)}?from=USD`, {}, 10000);
+                const contentType = String(historyResponse.headers?.get?.('content-type') || '');
+                if (!historyResponse.ok || !contentType.includes('json')) {
+                    throw new Error(`Frankfurter respondió HTTP ${historyResponse.status} (${contentType || 'sin content-type'})`);
+                }
                 const historyPayload = await historyResponse.json();
                 const dates = Object.keys(historyPayload?.rates || {}).sort();
                 if (dates.length >= 2) {

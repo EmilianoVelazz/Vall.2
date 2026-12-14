@@ -39,8 +39,7 @@ const SECCIONES = [
   { a: '/inicio', icono: 'fa-house', texto: 'Inicio', tono: null, claves: 'portada home principal resumen' },
   { a: '/informes', icono: 'fa-file-lines', texto: 'Informes', tono: 'finanzas', claves: 'reportes ejecutivos biblioteca decisiones pdf exportar evidencia' },
   { a: '/finanzas', icono: 'fa-chart-line', texto: 'Finanzas', tono: 'finanzas', claves: 'bolsa tasas deuda bonos divisas banxico tiie acciones' },
-  { a: '/mercados', icono: 'fa-globe', texto: 'Mercados', tono: 'mercados', claves: 'commodities materias primas petroleo wti maiz granos cobre indices' },
-  { a: '/mercado-proteinas', icono: 'fa-leaf', texto: 'Proteínas', tono: 'proteinas', claves: 'carne cerdo res pollo huevo maiz forraje raciones cme sniim radar ml' },
+  { a: '/mercados', icono: 'fa-globe', texto: 'Mercados', tono: 'mercados', claves: 'commodities materias primas petroleo wti maiz granos cobre indices proteinas carne cerdo res pollo huevo sniim radar ml' },
   { a: '/mexico', icono: 'fa-flag', texto: 'México', tono: 'mexico', claves: 'peso dolar tipo de cambio inflacion nacional mxn' },
   { a: '/noticias', icono: 'fa-newspaper', texto: 'Noticias', tono: null, claves: 'actualidad titulares noticias mexico mundo finanzas bolsa cosechas agricultura ganaderia' },
   { a: '/orion', icono: 'fa-wand-magic-sparkles', texto: 'ORION', tono: 'ai', claves: 'orion asistente inteligencia artificial chat analisis prediccion' },
@@ -92,7 +91,6 @@ const DESCRIPCIONES = {
   '/mexico': 'Economía y actividad productiva de México',
   '/noticias': 'Actualidad para entender tu sector',
   '/orion': 'Conecta tus preguntas con precios y contexto',
-  '/mercado-proteinas': 'Explora cerdo, res, pollo y sus cadenas',
   '/configuracion': 'Tu cuenta y tus preferencias',
 };
 
@@ -630,7 +628,7 @@ export default function Header() {
 
             {!consulta.trim() && (
               <div className="vn-search-shortcuts" role="group" aria-label="Accesos rápidos">
-                {['/noticias', '/mercado-proteinas', '/orion'].map((a) => {
+                {['/mercados', '/noticias', '/orion'].map((a) => {
                   const d = TODO.find(item => item.a === a);
                   return <button key={a} type="button" onClick={() => ejecutar(d)}><i className={`fas ${d.icono}`} aria-hidden="true" />{d.texto}<span aria-hidden="true">↗</span></button>;
                 })}

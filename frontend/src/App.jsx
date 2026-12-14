@@ -23,7 +23,7 @@ const Noticias          = lazy(() => precargarRuta('/noticias'));
 const Inicio            = lazy(() => precargarRuta('/inicio'));
 const Informes          = lazy(() => precargarRuta('/informes'));
 const Orion            = lazy(() => precargarRuta('/orion'));
-const MercadoProteinas  = lazy(() => precargarRuta('/mercado-proteinas'));
+// MercadoProteinas consolidado dentro de /mercados
 const Mercados          = lazy(() => precargarRuta('/mercados'));
 const Finanzas          = lazy(() => precargarRuta('/finanzas'));
 
@@ -43,7 +43,7 @@ const PROTEGIDAS = [
   ['/informes', Informes],
   ['/finanzas', Finanzas],
   ['/mercados', Mercados],
-  ['/mercado-proteinas', MercadoProteinas],
+  // '/mercado-proteinas' redirige a '/mercados'
   ['/mexico', Mexico],
   ['/noticias', Noticias],
   ['/orion', Orion],
@@ -147,6 +147,7 @@ export default function App() {
             <Route key={desde} path={desde} element={<RedirigirRuta destino={destino} />} />
           ))}
           <Route path="/vall-ai" element={<ProtectedRoute><RedirigirRuta destino="/orion" /></ProtectedRoute>} />
+          <Route path="/mercado-proteinas" element={<ProtectedRoute><RedirigirRuta destino="/mercados" /></ProtectedRoute>} />
           {PROTEGIDAS.map(([ruta, Pagina]) => (
             <Route
               key={ruta}

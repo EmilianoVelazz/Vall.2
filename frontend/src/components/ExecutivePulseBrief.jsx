@@ -114,7 +114,7 @@ export default function ExecutivePulseBrief() {
               <p>{opportunity.detail}</p>
             </div>
 
-            <Link to="/mercado-proteinas" className="ih-pulse-link">
+            <Link to="/mercados" className="ih-pulse-link">
               <span>Ver margen y paridad</span>
               <i className="fa-solid fa-arrow-right" aria-hidden="true" />
             </Link>
@@ -164,7 +164,7 @@ export default function ExecutivePulseBrief() {
               )}
             </div>
 
-            <Link to="/mercado-proteinas" className="ih-pulse-link">
+            <Link to="/mercados" className="ih-pulse-link">
               <span>Abrir radar sanitario</span>
               <i className="fa-solid fa-arrow-right" aria-hidden="true" />
             </Link>

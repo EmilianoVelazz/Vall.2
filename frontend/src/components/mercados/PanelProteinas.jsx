@@ -19,6 +19,7 @@ import {
 } from './MatricesProteinas.jsx';
 import PanelOpenInterest from './PanelOpenInterest.jsx';
 import { SimuladorOpcion } from './SimuladorOpcion.jsx';
+import ProteinMLRadar from '../ProteinMLRadar.jsx';
 
 export default function PanelProteinas({
   hora, proteinas, balanceMx, openInterest, simPutProt, simCallProt,
@@ -335,6 +336,7 @@ export default function PanelProteinas({
 
       <SimuladorOpcion tipo="put" s={simPutProt} />
       <SimuladorOpcion tipo="call" s={simCallProt} />
+      <ProteinMLRadar />
     </div>
   );
 }

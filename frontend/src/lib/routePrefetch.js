@@ -24,7 +24,6 @@ const ESTILOS_POR_RUTA = {
     ...ESQUELETO,
     DARK_PILOT,
   ],
-  '/mercado-proteinas': [...ESQUELETO],
   '/noticias': [...ESQUELETO],
   '/configuracion': [...ESQUELETO],
   '/orion': [
@@ -32,7 +31,7 @@ const ESTILOS_POR_RUTA = {
     '/assets/css/header.css?v=9',
     '/assets/css/responsive.css',
     '/assets/css/vall-ai-page.css?v=14',
-    '/assets/css/vall-ai-redesign.css?v=47',
+    '/assets/css/vall-ai-redesign.css?v=53',
   ],
 };
 
@@ -45,7 +44,6 @@ const CARGADORES = {
   '/mercados': () => import('../pages/Mercados.jsx'),
   '/mexico': () => import('../pages/Mexico.jsx'),
   '/noticias': () => import('../pages/Noticias.jsx'),
-  '/mercado-proteinas': () => import('../pages/MercadoProteinas.jsx'),
   '/configuracion': () => import('../pages/Configuracion.jsx'),
   '/orion': () => import('../pages/VallAi.jsx'),
 };
@@ -56,7 +54,9 @@ const ESPERA_ESTILOS_MS = 180;
 function rutaNormalizada(ruta) {
   try {
     const url = new URL(ruta, window.location.origin);
-    return url.pathname === '/vall-ai' ? '/orion' : url.pathname;
+    if (url.pathname === '/vall-ai') return '/orion';
+    if (url.pathname === '/mercado-proteinas') return '/mercados';
+    return url.pathname;
   } catch {
     return ruta;
   }

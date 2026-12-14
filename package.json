@@ -88,6 +88,7 @@
     "test:legacy": "node scripts/audit-legacy.mjs && node scripts/test-legacy-migration.mjs",
     "test:legacy:ui": "node scripts/test-legacy-ui.cjs",
     "audit:legacy": "node scripts/audit-legacy.mjs",
+    "test:smoke": "node scripts/test-security.cjs && node scripts/test-health-check.cjs && node scripts/test-gemini-reliability.cjs && node scripts/test-protein-ml-temporal-integrity.cjs && node scripts/test-recent-improvements.cjs && node scripts/test-project-structure.mjs && node scripts/audit-legacy.mjs",
     "test:all": "npm run test:legacy && npm run test:security && npm run test:intelligence && npm run test:proteins:general && npm run test:prices:local && npm run test:ai && npm run test:resilience && npm run test:data",
     "verify:mercados": "node scripts/verify-mercados.mjs",
     "lint": "eslint .",

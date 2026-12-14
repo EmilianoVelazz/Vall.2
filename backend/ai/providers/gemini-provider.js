@@ -406,5 +406,6 @@ class GeminiProvider {
 
 module.exports = {
     GeminiProvider, MODELS, PRO_FALLBACKS, FLASH_FALLBACKS, GOOGLE_SEARCH_TOOL, googleSearchTools,
-    groundingCitations, normalizeProviderError, thinkingFor, EMBEDDING_MODEL, cosineSimilarity, normalizeVector, clearModelCooldowns,
+    groundingCitations, normalizeProviderError, thinkingFor, EMBEDDING_MODEL, cosineSimilarity, normalizeVector,
+    clearModelCooldowns, markModelRateLimited, orderModelsWithCooldown,
 };

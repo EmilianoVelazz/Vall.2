@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { GeminiProvider, PRO_FALLBACKS, normalizeProviderError } = require('../backend/ai/providers/gemini-provider');
+const { GoogleGenAI } = require('@google/genai');
+const { GeminiProvider, PRO_FALLBACKS, normalizeProviderError, clearModelCooldowns, markModelRateLimited, orderModelsWithCooldown } = require('../backend/ai/providers/gemini-provider');
 const { AIOrchestrator } = require('../backend/ai/orchestrator');
 const { buildPrompt } = require('../backend/ai/prompt-builder');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -93,5 +94,21 @@ function provider(models, calls = []) {
     assert(!captured[0].prompt.includes('REGLAS NEURONALES APRENDIDAS AUTÓNOMAMENTE'));
     const pro = new AIOrchestrator({ provider: fallback });
     assert.equal((await pro.generateWithFallback({ prompt: 'Prueba' }, 'pro')).tier, 'pro');
-    console.log('Gemini reliability: OK · calidad, plazos, cuota, autorización, cancelación, fragmentos y recuperación de un modelo bloqueado en ambos modos; sin llamadas reales');
+
+    // Cooldown anti-429 (omite cuota agotada) y anti-504 (relega modelos lentos al final)
+    const prevNodeEnv = process.env.NODE_ENV;
+    try {
+        delete process.env.NODE_ENV;
+        clearModelCooldowns();
+        const realShapeClient = new GoogleGenAI({ apiKey: 'fixture-only-key' });
+        markModelRateLimited(realShapeClient, 'gemini-4-carbon', { code: 'AI_RATE_LIMIT', message: '429 You exceeded your current quota' });
+        markModelRateLimited(realShapeClient, 'gemini-3.8-flash', { code: 'AI_TIMEOUT', providerStatus: 504, message: '504 DEADLINE_EXCEEDED' });
+        const ordered = orderModelsWithCooldown(realShapeClient, ['gemini-4-carbon', 'gemini-3.8-flash', 'gemini-2.5-flash']);
+        assert.deepEqual(ordered, ['gemini-2.5-flash', 'gemini-3.8-flash'], '429 cuota agotada se omite y 504 se relega al final');
+    } finally {
+        clearModelCooldowns();
+        if (prevNodeEnv !== undefined) process.env.NODE_ENV = prevNodeEnv;
+    }
+
+    console.log('Gemini reliability: OK · calidad, plazos, cuota, cooldown 429/504, autorización, cancelación, fragmentos y recuperación de un modelo bloqueado en ambos modos; sin llamadas reales');
 })().catch(error => { console.error(error); process.exitCode = 1; });

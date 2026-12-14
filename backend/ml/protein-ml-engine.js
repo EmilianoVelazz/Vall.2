@@ -30,6 +30,7 @@ const { assessMultivariateForecast, alignMultivariateSeries, estimateCrossAssetE
 const { analyzeMarketAnomalies } = require('./anomaly-detector');
 const {
     SCHEMA_VERSION: DATA_CONTRACT_VERSION,
+    calendarDaysBetween,
     classifyDirection: classifyContractDirection,
     convertToMxnKg,
     normalizeUnitCode,
@@ -380,18 +381,43 @@ const PANEL_FEATURE_NAMES = Object.freeze([
     'Spread Paridad de Importación MXN (Z)',
 ]);
 
+function findCalendarLagIndex(aligned, idx, targetDays, fallbackSteps) {
+    if (idx <= 0) return 0;
+    const refDate = aligned[idx]?.date;
+    if (!refDate || !Number.isFinite(targetDays) || targetDays <= 0) {
+        return Math.max(0, idx - fallbackSteps);
+    }
+    let bestIdx = Math.max(0, idx - fallbackSteps);
+    let bestDiff = Infinity;
+    for (let k = idx - 1; k >= 0; k--) {
+        const elapsed = calendarDaysBetween(aligned[k]?.date, refDate);
+        if (!Number.isFinite(elapsed) || elapsed <= 0) continue;
+        const diff = Math.abs(elapsed - targetDays);
+        if (diff < bestDiff) {
+            bestDiff = diff;
+            bestIdx = k;
+        }
+        if (elapsed > targetDays + Math.max(7, Math.round(targetDays * 0.25))) break;
+    }
+    return bestIdx;
+}
+
 function buildUnifiedFeatures(aligned, idx, { feedLag = 4, cadence = 'weekly', fxDriver = null, fxInvert = false, upstreamKey = null, cotKey = null, spreadKey = null, parityKey = null } = {}) {
     const val = aligned[idx].value;
     const p1 = aligned[Math.max(0, idx - 1)].value;
-    const p3 = aligned[Math.max(0, idx - 3)].value;
-    const p6 = aligned[Math.max(0, idx - 6)].value;
+    const lag3Days = cadence === 'monthly' ? 90 : cadence === 'weekly' ? 21 : 5;
+    const lag6Days = cadence === 'monthly' ? 180 : cadence === 'weekly' ? 42 : 10;
     const yoyLag = cadence === 'monthly' ? 12 : cadence === 'weekly' ? 52 : 200;
-    const pYoy = aligned[Math.max(0, idx - yoyLag)].value;
+    const p3 = aligned[findCalendarLagIndex(aligned, idx, lag3Days, 3)].value;
+    const p6 = aligned[findCalendarLagIndex(aligned, idx, lag6Days, 6)].value;
+    const yoyIdx = findCalendarLagIndex(aligned, idx, 365, yoyLag);
+    const yoySpanDays = calendarDaysBetween(aligned[yoyIdx]?.date, aligned[idx]?.date);
+    const pYoy = aligned[yoyIdx].value;
 
     const ret1 = p1 > 0 ? clamp(Math.log(val / p1), -0.35, 0.35) : 0;
     const ret3 = p3 > 0 ? clamp(Math.log(val / p3), -0.45, 0.45) : 0;
     const ret6 = p6 > 0 ? clamp(Math.log(val / p6), -0.55, 0.55) : 0;
-    const retYoy = idx >= Math.min(12, yoyLag) && pYoy > 0 ? clamp(Math.log(val / pYoy), -0.65, 0.65) : ret6;
+    const retYoy = Number.isFinite(yoySpanDays) && yoySpanDays >= 270 && pYoy > 0 ? clamp(Math.log(val / pYoy), -0.65, 0.65) : ret6;
 
     const winStart = Math.max(0, idx - 19);
     const winVals = aligned.slice(winStart, idx + 1).map(p => p.value);
@@ -1392,12 +1418,34 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
             adaptive?.eligible ? {...extractPointForecast(adaptive), model: 'adaptive_' + (adaptive.learning?.selectedStrategy || adaptive.selectedStrategy || 'ensemble')} : null,
         ].filter(item => item && Number.isFinite(item.value))
             .sort((a, b) => (b.improvementPct ?? -Infinity) - (a.improvementPct ?? -Infinity))[0] || null;
-        const predictedValue = point?.value ?? last.value;
-        const low80 = point?.low80 ?? null, high80 = point?.high80 ?? null;
-        const low90 = point?.low90 ?? null, high90 = point?.high90 ?? null;
-        const modelUsed = point?.model || 'abstained_baseline';
+        const rawPredicted = point?.value ?? last.value;
         const maeImprovementPct = point?.improvementPct ?? null;
         const conformal80CoveragePct = point?.conformal80CoveragePct ?? null;
+        // Damped drift causal: atenúa saltos extremos en regímenes de alta volatilidad o ventaja MAE moderada
+        const driftDamp = !point ? 1
+            : regime?.state === 'alta_volatilidad' ? 0.78
+                : (Number.isFinite(maeImprovementPct) && maeImprovementPct < 10 ? 0.86 : 1);
+        const predictedValue = point && driftDamp < 1
+            ? round(last.value + (rawPredicted - last.value) * driftDamp, 4)
+            : rawPredicted;
+        const coverageScale = Number.isFinite(conformal80CoveragePct) && conformal80CoveragePct > 0 && conformal80CoveragePct < 80
+            ? Math.min(1.25, 80 / Math.max(60, conformal80CoveragePct))
+            : 1;
+        let low80 = point?.low80 ?? null;
+        let high80 = point?.high80 ?? null;
+        let low90 = point?.low90 ?? null;
+        let high90 = point?.high90 ?? null;
+        if ([low80, high80, low90, high90].every(Number.isFinite) && (driftDamp < 1 || coverageScale > 1)) {
+            const half80Down = Math.max(0, rawPredicted - low80) * coverageScale;
+            const half80Up = Math.max(0, high80 - rawPredicted) * coverageScale;
+            const half90Down = Math.max(half80Down, Math.max(0, rawPredicted - low90) * coverageScale);
+            const half90Up = Math.max(half80Up, Math.max(0, high90 - rawPredicted) * coverageScale);
+            low80 = round(Math.max(0.0001, predictedValue - half80Down), 4);
+            high80 = round(predictedValue + half80Up, 4);
+            low90 = round(Math.max(0.0001, Math.min(low80, predictedValue - half90Down)), 4);
+            high90 = round(Math.max(high80, predictedValue + half90Up), 4);
+        }
+        const modelUsed = point?.model || 'abstained_baseline';
         const expectedChangePct = ((predictedValue - last.value) / last.value) * 100;
         const prospectiveCalibration = require('./protein-prospective-calibration').fitProspectiveCalibration({
             audit: feedback?.audit, symbol: seriesDef.symbol, horizonCode: hSpec.code, unit: seriesDef.unit, now,

@@ -492,15 +492,16 @@ async function fetchMexicoSniimHistory({ monthsBack = 36, maxPlazasPerSpecies=24
         { id: 'eggs', species: 'huevo', endpoint: 'e_Hue.asp', params: { prod: 'H01', sem: '0' }, cadence: 'weekly', priceBasis: 'wholesale', topPlazas: 6 },
     ];
 
-    // Build month list ending at TODAY
+    // Build month list ending at TODAY (semanal de huevo usa 60 meses en producción para mayor muestra walk-forward)
     const nowDate = new Date(TODAY + 'T00:00:00Z');
-    const months = [];
-    for (let i = 0; i < monthsBack; i++) {
+    const maxMonths = monthsBack >= 36 ? Math.max(monthsBack, 60) : monthsBack;
+    const allMonths = [];
+    for (let i = 0; i < maxMonths; i++) {
         const d = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() - i, 1));
         const year = d.getUTCFullYear();
         const month = d.getUTCMonth() + 1;
         const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-        months.push({
+        allMonths.push({
             anio: String(year),
             mes: String(month).padStart(2, '0'),
             al: i === 0 ? TODAY.slice(8, 10) : String(lastDay).padStart(2, '0'),
@@ -509,10 +510,11 @@ async function fetchMexicoSniimHistory({ monthsBack = 36, maxPlazasPerSpecies=24
 
     const builtSeries = [];
     for (const sp of specs) {
+        const spMonths = sp.cadence === 'weekly' ? allMonths : allMonths.slice(0, monthsBack);
         const byMarketCat = new Map();
         // Fetch months in batches of 4 to be polite and fast
-        for (let i = 0; i < months.length; i += 4) {
-            const slice = months.slice(i, i + 4);
+        for (let i = 0; i < spMonths.length; i += 4) {
+            const slice = spMonths.slice(i, i + 4);
             const settled = await Promise.allSettled(slice.map(async m => {
                 const qs = new URLSearchParams({
                     RegPag: '1000',

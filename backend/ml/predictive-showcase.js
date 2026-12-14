@@ -21,13 +21,21 @@ const COMMODITY_CACHE_FILE = fs.existsSync(path.join(CACHE_DIR, 'commodity-cache
 const LIVE_SHOWCASE_CATALOG = Object.freeze([
     { symbol: 'USDMXN=X', label: 'USD/MXN · Tipo de Cambio Spot', category: 'Divisas (FX)', profileId: 'fx', unit: 'MXN/USD', intervals: ['1wk', '1d'], horizons: [1, 3, 5, 10] },
     { symbol: 'EURUSD=X', label: 'EUR/USD · Euro / Dólar', category: 'Divisas (FX)', profileId: 'fx', unit: 'USD/EUR', intervals: ['1wk', '1d'], horizons: [1, 3, 5] },
+    { symbol: 'EURMXN=X', label: 'EUR/MXN · Euro / Peso Mexicano', category: 'Divisas (FX)', profileId: 'fx', unit: 'MXN/EUR', intervals: ['1wk', '1d'], horizons: [1, 3, 5] },
+    { symbol: 'USDBRL=X', label: 'USD/BRL · Dólar / Real Brasileño', category: 'Divisas (FX)', profileId: 'fx', unit: 'BRL/USD', intervals: ['1wk', '1d'], horizons: [1, 3, 5] },
+    { symbol: 'USDCOP=X', label: 'USD/COP · Dólar / Peso Colombiano', category: 'Divisas (FX)', profileId: 'fx', unit: 'COP/USD', intervals: ['1wk', '1d'], horizons: [1, 3, 5] },
+    { symbol: 'USDCLP=X', label: 'USD/CLP · Dólar / Peso Chileno', category: 'Divisas (FX)', profileId: 'fx', unit: 'CLP/USD', intervals: ['1wk', '1d'], horizons: [1, 3, 5] },
     { symbol: 'ZC=F', label: 'Maíz CBOT · Futuros Continuos', category: 'Granos e Insumos', profileId: 'grains', unit: 'cUSD/bu', intervals: ['1d', '1wk'], horizons: [1, 3, 5, 10] },
     { symbol: 'ZS=F', label: 'Soya CBOT · Futuros Continuos', category: 'Granos e Insumos', profileId: 'grains', unit: 'cUSD/bu', intervals: ['1d', '1wk'], horizons: [1, 3, 5, 10] },
+    { symbol: 'ZM=F', label: 'Pasta de Soya CBOT · Futuros Continuos', category: 'Granos e Insumos', profileId: 'grains', unit: 'USD/ton corta', intervals: ['1d', '1wk'], horizons: [1, 3, 5] },
     { symbol: 'ZW=F', label: 'Trigo CBOT · Futuros Continuos', category: 'Granos e Insumos', profileId: 'grains', unit: 'cUSD/bu', intervals: ['1d', '1wk'], horizons: [1, 3, 5] },
     { symbol: 'HE=F', label: 'Cerdo CME Lean Hogs', category: 'Proteínas Pecuarias', profileId: 'protein_futures', unit: 'cUSD/lb', intervals: ['1d', '1wk', '1mo'], horizons: [1, 3, 5, 10] },
     { symbol: 'LE=F', label: 'Bovino CME Live Cattle', category: 'Proteínas Pecuarias', profileId: 'protein_futures', unit: 'cUSD/lb', intervals: ['1d', '1wk'], horizons: [1, 3, 5] },
+    { symbol: 'GF=F', label: 'Ganado de Engorda CME Feeder Cattle', category: 'Proteínas Pecuarias', profileId: 'protein_futures', unit: 'cUSD/lb', intervals: ['1d', '1wk'], horizons: [1, 3, 5] },
     { symbol: 'CL=F', label: 'Petróleo WTI NYMEX', category: 'Energía y Logística', profileId: 'general', unit: 'USD/bbl', intervals: ['1wk', '1d'], horizons: [1, 3, 5] },
     { symbol: '^MXX', label: 'Índice S&P/BMV IPC México', category: 'Renta Variable', profileId: 'general', unit: 'pts MXN', intervals: ['1wk', '1d'], horizons: [1, 3, 5] },
+    { symbol: '^GSPC', label: 'Índice S&P 500 EE. UU.', category: 'Renta Variable', profileId: 'general', unit: 'pts USD', intervals: ['1wk', '1d'], horizons: [1, 3, 5] },
+    { symbol: '^TNX', label: 'Bono del Tesoro EE. UU. 10 Años', category: 'Tasas y Bonos', profileId: 'general', unit: '% anual', intervals: ['1wk', '1d'], horizons: [1, 3, 5] },
     { symbol: 'GRUMAB.MX', label: 'Gruma (BMV) · Harina y Maíz', category: 'Renta Variable', profileId: 'general', unit: 'MXN/acción', intervals: ['1wk', '1d'], horizons: [1, 3, 5] },
 ]);
 

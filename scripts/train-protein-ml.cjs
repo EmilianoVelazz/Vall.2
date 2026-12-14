@@ -1106,4 +1106,4 @@ if (require.main === module) {
         });
 }
 
-module.exports = { runProteinTrainingPipeline,fetchMexicoSniimHistory,parseSniimAllRows,refreshToday,fetchDgAgriMultiYear,fetchUsdaAmsDaily };
+module.exports = { runProteinTrainingPipeline, persistToDokploy, fetchMexicoSniimHistory, parseSniimAllRows, refreshToday, fetchDgAgriMultiYear, fetchUsdaAmsDaily };

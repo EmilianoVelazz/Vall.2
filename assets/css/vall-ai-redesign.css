@@ -6113,36 +6113,567 @@ body.vall-ai-body .vai-workspace:not(:has(.vai-welcome:not([hidden]))) .vai-comp
   vertical-align: middle;
 }
 
-/* Pestañas limpias de sugerencias ejecutivas (visibles en escritorio y móvil) */
-.vai-prompt-tabs {
-  display: flex;
+/* ── ORION UI v52 · Lienzo 100% continuo (cero cortes de color) + alto contraste ── */
+
+html:has(body.vall-ai-body) {
+  background: #0b1220 !important;
+}
+
+body.vall-ai-body {
+  --orion-bg: #0b1220;
+  --orion-sidebar: #09101c;
+  --orion-surface: rgba(255, 255, 255, 0.055);
+  --orion-surface-hover: rgba(255, 255, 255, 0.1);
+  --orion-ink: #f8fafc;
+  --orion-body: #e2e8f0;
+  --orion-muted: #94a3b8;
+  --orion-gold: #f5b530;
+  --orion-gold-soft: rgba(245, 181, 48, 0.15);
+  --orion-blue: #60a5fa;
+  background: var(--orion-bg) !important;
+  color: var(--orion-ink) !important;
+}
+
+/* Unificar TODOS los contenedores al mismo lienzo continuo (sin cortes horizontales ni bordes) */
+body.vall-ai-body .vai-shell {
+  background: var(--orion-bg) !important;
+  min-height: calc(100dvh - 60px);
+}
+body.vall-ai-body .vai-workspace,
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])),
+body.vall-ai-body .vai-workspace:not(:has(.vai-welcome:not([hidden]))) {
+  background: var(--orion-bg) !important;
+}
+body.vall-ai-body .vai-messages,
+body.vall-ai-body .vai-toolbar,
+body.vall-ai-body .vai-composer-wrap,
+body.vall-ai-body .vai-workspace:not(:has(.vai-welcome:not([hidden]))) .vai-composer-wrap {
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+body.vall-ai-body .vai-sidebar {
+  height: 100%;
+  background: var(--orion-sidebar) !important;
+  border-right: 0 !important;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.04) !important;
+}
+
+/* Recuperar color limpio en íconos (sin grayscale heredado) */
+body.vall-ai-body .vai-welcome-signals span i,
+body.vall-ai-body .vai-prompts button > i,
+body.vall-ai-body .vai-mic-btn i,
+body.vall-ai-body .vai-sidebar-command i {
+  filter: none !important;
+}
+
+/* ── Cabecera del sidebar y botón de contraer sin recuadro ── */
+body.vall-ai-body .vai-side-brand {
+  display: flex !important;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 12px 10px;
+  border-bottom: 0 !important;
+  margin-bottom: 6px;
+}
+body.vall-ai-body .vai-side-brand-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+body.vall-ai-body .vai-side-brand-copy strong {
+  color: var(--orion-ink) !important;
+  letter-spacing: 0.06em;
+}
+body.vall-ai-body .vai-side-brand-copy span {
+  color: var(--orion-muted) !important;
+}
+body.vall-ai-body .vai-side-brand-copy span i {
+  background: #34d399 !important;
+}
+
+body.vall-ai-body .vai-side-brand .vai-sidebar-collapse {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px !important;
+  min-height: 32px !important;
+  padding: 0 !important;
+  margin-left: auto;
+  border-radius: 9px !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--orion-muted) !important;
+  box-shadow: none !important;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.2s ease !important;
+}
+body.vall-ai-body .vai-side-brand .vai-sidebar-collapse:is(:hover, :focus-visible) {
+  background: var(--orion-surface-hover) !important;
+  border: 0 !important;
+  color: var(--orion-ink) !important;
+}
+body.vall-ai-body .vai-side-brand .vai-sidebar-collapse i,
+body.vall-ai-body .vai-sidebar.collapsed .vai-side-brand .vai-sidebar-collapse i {
+  width: auto !important;
+  height: auto !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: inherit !important;
+  font-size: 0.82rem !important;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+body.vall-ai-body .vai-side-brand .vai-sidebar-collapse-copy {
+  display: none !important;
+}
+
+@media (min-width: 761px) {
+  body.vall-ai-body .vai-sidebar.collapsed .vai-side-brand {
+    flex-direction: column;
+    justify-content: center;
+    padding: 12px 6px 10px;
+    gap: 8px;
+  }
+  body.vall-ai-body .vai-sidebar.collapsed .vai-side-brand-copy {
+    display: none !important;
+  }
+  body.vall-ai-body .vai-sidebar.collapsed .vai-side-brand .vai-sidebar-collapse {
+    margin-left: 0;
+    width: 36px !important;
+    height: 36px !important;
+    background: var(--orion-surface) !important;
+    color: var(--orion-gold) !important;
+  }
+  body.vall-ai-body .vai-sidebar.collapsed .vai-side-brand .vai-sidebar-collapse i {
+    transform: rotate(180deg);
+  }
+}
+@media (max-width: 760px) {
+  body.vall-ai-body .vai-side-brand .vai-sidebar-collapse {
+    display: none !important;
+  }
+}
+
+/* ── Sidebar: lista limpia de 1 columna sin bordes ni textos cortados ── */
+body.vall-ai-body .vai-sidebar:not(.collapsed) .vai-sidebar-primary {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 2px !important;
+  margin-bottom: 10px !important;
+}
+body.vall-ai-body .vai-sidebar:not(.collapsed) .vai-sidebar-primary #vaiQuickSearch {
+  display: none !important;
+}
+body.vall-ai-body .vai-sidebar:not(.collapsed) .vai-sidebar-primary .vai-new {
+  min-height: 38px;
+  padding: 0 11px !important;
+  margin-bottom: 4px;
+  border: 0 !important;
+  border-radius: 10px !important;
+  background: var(--orion-gold-soft) !important;
+  color: #fef3c7 !important;
+  font-weight: 600;
+  justify-content: flex-start;
+  box-shadow: none !important;
+  transition: background 0.16s ease;
+}
+body.vall-ai-body .vai-sidebar:not(.collapsed) .vai-sidebar-primary .vai-new i {
+  color: var(--orion-gold) !important;
+}
+body.vall-ai-body .vai-sidebar:not(.collapsed) .vai-sidebar-primary .vai-new:is(:hover, :focus-visible) {
+  background: rgba(245, 181, 48, 0.22) !important;
+  border: 0 !important;
+}
+body.vall-ai-body .vai-sidebar:not(.collapsed) .vai-sidebar-primary .vai-sidebar-command {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 11px !important;
+  border: 0 !important;
+  border-radius: 9px !important;
+  background: transparent !important;
+  color: #cbd5e1 !important;
+  font-size: 0.78rem;
+  gap: 9px;
+  justify-content: flex-start;
+  box-shadow: none !important;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+body.vall-ai-body .vai-sidebar:not(.collapsed) .vai-sidebar-primary .vai-sidebar-command i {
+  width: 15px;
+  text-align: center;
+  color: var(--orion-muted) !important;
+}
+body.vall-ai-body .vai-sidebar:not(.collapsed) .vai-sidebar-primary .vai-sidebar-command:hover:not(:disabled) {
+  background: var(--orion-surface-hover) !important;
+  border: 0 !important;
+  color: #ffffff !important;
+}
+body.vall-ai-body .vai-sidebar:not(.collapsed) .vai-sidebar-primary .vai-sidebar-command:hover:not(:disabled) i {
+  color: var(--orion-gold) !important;
+}
+body.vall-ai-body .vai-sidebar:not(.collapsed) .vai-sidebar-primary .vai-sidebar-command:disabled {
+  opacity: 0.38;
+}
+body.vall-ai-body .vai-search {
+  background: var(--orion-surface) !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+body.vall-ai-body .vai-search:is(:hover, :focus-within) {
+  background: var(--orion-surface-hover) !important;
+  border: 0 !important;
+}
+body.vall-ai-body .vai-history-item {
+  border: 0 !important;
+  border-radius: 10px !important;
+  background: transparent !important;
+}
+body.vall-ai-body .vai-history-item:hover,
+body.vall-ai-body .vai-history-item.active {
+  background: var(--orion-surface-hover) !important;
+}
+body.vall-ai-body .vai-history-icon {
+  background: transparent !important;
+  border: 0 !important;
+  color: var(--orion-muted) !important;
+}
+
+/* ── Bienvenida v53 · Flujo vertical centrado real, cero saturación ── */
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) {
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: center !important;
+  align-items: center !important;
+  padding: 24px 20px 36px !important;
+  gap: 22px !important;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-toolbar {
+  position: absolute !important;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-messages {
+  flex: 0 0 auto !important;
+  display: block !important;
+  width: min(740px, 100%) !important;
+  height: auto !important;
+  padding: 0 !important;
+  overflow: visible !important;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-welcome {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  text-align: center !important;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-welcome > * {
+  position: static !important;
+  order: 0 !important;
+  transform: none !important;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-orion--welcome.vai-welcome-mark {
+  width: 44px !important;
+  height: 44px !important;
+  margin: 0 auto 14px !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-eyebrow,
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-welcome-signals {
+  display: none !important;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-welcome h1 {
+  font-family: Inter, system-ui, sans-serif !important;
+  font-weight: 680 !important;
+  font-size: clamp(1.65rem, 2.9vw, 2.2rem) !important;
+  letter-spacing: -0.03em !important;
+  line-height: 1.15 !important;
+  color: #f8fafc !important;
+  margin: 0 !important;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-welcome > p {
+  color: var(--orion-muted) !important;
+  font-size: 0.88rem !important;
+  line-height: 1.5 !important;
+  margin: 8px auto 0 !important;
+  max-width: 480px !important;
+}
+
+/* Pestañas minimalistas de texto limpio (sin cápsula) */
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-prompt-tabs {
+  display: flex !important;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
-  margin: 14px 0 10px;
+  gap: 18px !important;
+  margin: 26px auto 14px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
 }
-.vai-prompt-tab {
+body.vall-ai-body .vai-prompt-tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(15, 23, 42, 0.04);
-  color: inherit;
+  padding: 4px 2px 7px !important;
+  border: 0 !important;
+  border-bottom: 2px solid transparent !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: #7c93ae !important;
   font-size: 0.78rem;
-  font-weight: 600;
+  font-weight: 550;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: color 0.16s ease, border-color 0.16s ease;
 }
-.vai-prompt-tab.is-active {
-  background: #0f172a;
-  color: #f8fafc;
-  border-color: #0f172a;
+body.vall-ai-body .vai-prompt-tab i {
+  display: none !important;
 }
-@media (max-width: 640px) {
-  .vai-prompts {
-    display: grid !important;
+body.vall-ai-body .vai-prompt-tab:hover {
+  color: #e2e8f0 !important;
+  background: transparent !important;
+}
+body.vall-ai-body .vai-prompt-tab.is-active {
+  background: transparent !important;
+  color: #f8fafc !important;
+  border-bottom-color: var(--orion-gold) !important;
+}
+
+/* 3 sugerencias aireadas y ligeras */
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-prompts {
+  margin: 0 auto !important;
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  width: 100% !important;
+  gap: 10px !important;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-prompts button {
+  display: flex !important;
+  align-items: flex-start !important;
+  text-align: left !important;
+  width: 100% !important;
+  min-height: 62px !important;
+  padding: 12px 14px !important;
+  border: 0 !important;
+  border-radius: 14px !important;
+  background: rgba(255, 255, 255, 0.035) !important;
+  box-shadow: none !important;
+  gap: 10px !important;
+  transition: background 0.16s ease, transform 0.16s ease !important;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-prompts button > i {
+  width: auto !important;
+  height: auto !important;
+  min-width: 16px;
+  margin-top: 2px;
+  background: transparent !important;
+  color: var(--orion-gold) !important;
+  font-size: 0.8rem !important;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-prompts button b {
+  display: block;
+  font-size: 0.8rem !important;
+  font-weight: 600 !important;
+  color: #f1f5f9 !important;
+  margin-bottom: 3px;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-prompts button small {
+  display: block !important;
+  font-size: 0.71rem !important;
+  color: #8ca3be !important;
+  line-height: 1.38;
+}
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-prompts button:is(:hover, :focus-visible) {
+  background: rgba(255, 255, 255, 0.075) !important;
+  border: 0 !important;
+  transform: translateY(-1px) !important;
+  box-shadow: none !important;
+}
+
+/* Compositor en flujo normal (sin position: absolute ni solapamientos) */
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-composer-wrap {
+  position: static !important;
+  top: auto !important;
+  transform: none !important;
+  width: min(740px, 100%) !important;
+  padding: 0 !important;
+  margin: 0 auto !important;
+}
+
+/* ── Compositor sin borde duro, integrado suavemente al fondo ── */
+body.vall-ai-body .vai-composer,
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-composer,
+body.vall-ai-body .vai-workspace:not(:has(.vai-welcome:not([hidden]))) .vai-composer {
+  background: rgba(255, 255, 255, 0.055) !important;
+  border: 0 !important;
+  border-radius: 24px !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 12px 32px rgba(2, 8, 18, 0.28) !important;
+  transition: background 0.18s ease, box-shadow 0.18s ease;
+}
+body.vall-ai-body .vai-composer:focus-within,
+body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-composer:focus-within,
+body.vall-ai-body .vai-workspace:not(:has(.vai-welcome:not([hidden]))) .vai-composer:focus-within {
+  background: rgba(255, 255, 255, 0.075) !important;
+  border: 0 !important;
+  box-shadow: 0 14px 36px rgba(2, 8, 18, 0.38) !important;
+}
+body.vall-ai-body .vai-compose-head,
+body.vall-ai-body .vai-composer::before,
+body.vall-ai-body .vai-compose-context > span,
+body.vall-ai-body .vai-compose-shortcut {
+  display: none !important;
+}
+body.vall-ai-body .vai-composer textarea,
+body.vall-ai-body .vai-composer textarea:focus {
+  color: #f8fafc !important;
+  caret-color: var(--orion-gold) !important;
+}
+body.vall-ai-body .vai-composer textarea::placeholder {
+  color: #94a3b8 !important;
+  opacity: 1 !important;
+}
+body.vall-ai-body .vai-disclaimer {
+  color: #94a3b8 !important;
+  font-size: 0.7rem !important;
+}
+body.vall-ai-body .vai-compose-actions button,
+body.vall-ai-body .vai-compose-actions select {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+body.vall-ai-body .vai-attach {
+  color: var(--orion-muted) !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+body.vall-ai-body .vai-attach:is(:hover, :focus-visible) {
+  color: #ffffff !important;
+  background: var(--orion-surface-hover) !important;
+  border: 0 !important;
+}
+body.vall-ai-body .vai-send {
+  background: var(--orion-gold) !important;
+  color: #060d1b !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+body.vall-ai-body .vai-send:hover:not(:disabled) {
+  background: #fbbf24 !important;
+  color: #060d1b !important;
+  transform: translateY(-1px);
+}
+
+/* ── Mensajes SIN recuadros: respuestas de ORION directo sobre el fondo ── */
+@keyframes vaiMsgEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+body.vall-ai-body .vai-message {
+  animation: vaiMsgEnter 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+body.vall-ai-body .vai-message.user .vai-bubble {
+  background: rgba(255, 255, 255, 0.07) !important;
+  border: 0 !important;
+  border-radius: 18px !important;
+  color: #f8fafc !important;
+  box-shadow: none !important;
+}
+body.vall-ai-body .vai-message.assistant .vai-bubble,
+body.vall-ai-body .vai-message.assistant .vai-thinking,
+body.vall-ai-body .vai-message.assistant .vai-thinking-card,
+body.vall-ai-body .vai-message.assistant .vai-progress,
+body.vall-ai-body .vai-message.assistant .vai-stream-status {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: #e2e8f0 !important;
+}
+body.vall-ai-body .vai-message.assistant .vai-bubble {
+  padding-inline: 0 !important;
+  color: var(--orion-body) !important;
+}
+body.vall-ai-body .vai-message.assistant .vai-bubble p,
+body.vall-ai-body .vai-message.assistant .vai-bubble li,
+body.vall-ai-body .vai-message.assistant .vai-bubble td {
+  color: var(--orion-body) !important;
+}
+body.vall-ai-body .vai-message.assistant .vai-bubble h1,
+body.vall-ai-body .vai-message.assistant .vai-bubble h2,
+body.vall-ai-body .vai-message.assistant .vai-bubble h3,
+body.vall-ai-body .vai-message.assistant .vai-bubble strong {
+  color: #f8fafc !important;
+}
+body.vall-ai-body .vai-message.assistant .vai-bubble a {
+  color: var(--orion-blue) !important;
+}
+body.vall-ai-body .vai-history-item,
+body.vall-ai-body .vai-history-item span,
+body.vall-ai-body .vai-history-item strong {
+  color: #e2e8f0 !important;
+}
+body.vall-ai-body .vai-message.assistant table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+body.vall-ai-body .vai-scroll-bottom {
+  background: rgba(15, 28, 50, 0.9) !important;
+  border: 0 !important;
+  color: var(--orion-gold) !important;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35) !important;
+  backdrop-filter: blur(10px);
+}
+
+/* ── Modo llamada de voz inmersivo ── */
+@keyframes vaiVoicePulse {
+  0% { transform: scale(0.96); opacity: 0.6; }
+  70% { transform: scale(1.22); opacity: 0; }
+  100% { transform: scale(1.22); opacity: 0; }
+}
+body.vall-ai-body .vai-voice-overlay {
+  background: radial-gradient(circle at 50% 35%, rgba(245, 181, 48, 0.14), #07101f 64%, #030710 100%) !important;
+  backdrop-filter: blur(18px);
+}
+body.vall-ai-body .vai-voice-overlay .vai-voice-ring {
+  border-color: rgba(245, 181, 48, 0.5) !important;
+  animation: vaiVoicePulse 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+body.vall-ai-body .vai-voice-transcript {
+  width: min(560px, 90vw);
+  padding: 14px 18px;
+  border-radius: 16px;
+  border: 0 !important;
+  background: var(--orion-surface);
+  backdrop-filter: blur(12px);
+}
+body.vall-ai-body #vaiVoiceUserTranscript { color: var(--orion-blue); font-size: 0.86rem; }
+body.vall-ai-body #vaiVoiceAiTranscript { color: #f8fafc; font-size: 0.94rem; line-height: 1.55; }
+
+@media (prefers-reduced-motion: reduce) {
+  body.vall-ai-body .vai-message,
+  body.vall-ai-body .vai-voice-overlay .vai-voice-ring {
+    animation: none !important;
+  }
+}
+
+@media (max-width: 760px) {
+  body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-prompt-tabs {
+    margin: 18px auto 10px !important;
+  }
+  body.vall-ai-body .vai-workspace:has(.vai-welcome:not([hidden])) .vai-prompts {
     grid-template-columns: 1fr !important;
     gap: 8px !important;
   }

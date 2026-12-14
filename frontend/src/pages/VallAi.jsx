@@ -40,7 +40,7 @@ const HOJAS = [
   '/assets/css/header.css?v=9',
   '/assets/css/responsive.css',
   '/assets/css/vall-ai-page.css?v=14',
-  '/assets/css/vall-ai-redesign.css?v=47',
+  '/assets/css/vall-ai-redesign.css?v=53',
 ];
 
 const DEPENDENCIAS = ['/assets/js/data-service.js?v=23', '/assets/js/report-artifacts.js?v=2'];
@@ -250,6 +250,10 @@ function OrionWorkspace({user}) {
           <div className="vai-side-brand">
             <ConstelacionOrion className="vai-orb vai-orion--brand" label="Constelación de ORION" />
             <div className="vai-side-brand-copy"><strong>ORION</strong><span><i /> Disponible</span></div>
+            <button className="vai-sidebar-collapse" id="vaiSidebarCollapse" type="button" aria-label="Contraer historial" aria-expanded="true" title="Contraer historial">
+              <i className="fas fa-angles-left" aria-hidden="true" />
+              <span className="vai-sidebar-collapse-copy">Ocultar</span>
+            </button>
             <button className="vai-side-close" id="vaiSideClose" type="button" aria-label="Cerrar historial"><i className="fas fa-xmark" /></button>
           </div>
           <div className="vai-sidebar-primary">
@@ -300,9 +304,6 @@ function OrionWorkspace({user}) {
             <kbd id="vaiHistoryCount">0</kbd>
           </div>
           <div className="vai-history" id="vaiHistory" />
-          <div className="vai-sidebar-footer">
-            <button className="vai-sidebar-collapse" id="vaiSidebarCollapse" type="button" aria-label="Contraer historial" aria-expanded="true" title="Contraer historial"><i className="fas fa-chevron-left" /><span className="vai-sidebar-collapse-copy">Contraer historial</span></button>
-          </div>
         </aside>
 
         <section className="vai-workspace orion-composer-layout">
@@ -316,15 +317,11 @@ function OrionWorkspace({user}) {
           <div className="vai-messages" id="vaiMessages" aria-live="polite">
             <section className="vai-welcome" id="vaiWelcome">
               <ConstelacionOrion className="vai-welcome-mark vai-orion--welcome" label="Constelación de ORION" />
-              <span className="vai-eyebrow">ORION · INTELIGENCIA ECONÓMICA</span>
+              <span className="vai-eyebrow">ORION</span>
               <h1>¿Qué quieres analizar hoy?</h1>
-              <p>Conecta mercados y proteínas: precios de cerdo, pollo, huevo y res, noticias internacionales y comercio entre países, con fuentes y contexto.</p>
-              <div className="vai-welcome-signals" aria-label="Capacidades de ORION">
-                <span><i className="fas fa-microchip" /> {orionMlLive ? `ORION + ML activo (${orionMlLive.activeModels} modelos · WF ${orionMlLive.wfAcc}%)` : 'ORION + Motores ML integrados'}</span>
-                <span><i className="fas fa-database" /> Datos y contexto</span>
-                <span><i className="fas fa-chart-column" /> Análisis estructurado</span>
-                <span><i className="fas fa-diagram-project" /> Tablas, gráficas y mapas</span>
-                <span><i className="fas fa-file-arrow-down" /> Reportes exportables</span>
+              <p>Mercados, proteínas, divisas y riesgos globales con datos verificados.</p>
+              <div className="vai-welcome-signals" aria-label="Estado de ORION">
+                <span><i className="fas fa-circle" /> {orionMlLive ? `ML activo · ${orionMlLive.activeModels} modelos (WF ${orionMlLive.wfAcc}%)` : 'Motores ML y fuentes en vivo'}</span>
               </div>
               <div className="vai-prompt-tabs" role="tablist" aria-label="Categorías de consultas rápidas">
                 {GRUPOS_SUGERENCIAS.map((g) => (

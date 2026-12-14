@@ -9,8 +9,8 @@ const MODEL_VERSION = '5.0.0';
 const METHODS = ['last_value', 'ridge_all', 'ridge_recent60', 'damped_drift20', 'ridge_changes60'];
 const MIN_FEEDBACK = 12;
 const PRIOR = {
-    last_value: .34, ridge_all: .14, ridge_recent60: .13, damped_drift20: .10, ridge_changes60: .13,
-    damped_holt: .08, log_ou_reversion: .08,
+    last_value: .32, ridge_all: .13, ridge_recent60: .12, damped_drift20: .09, ridge_changes60: .12,
+    damped_holt: .07, log_ou_reversion: .07, damped_drift_exp: .04, ema_reversion: .04,
 };
 const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
 const quantile90 = values => [...values].sort((a, b) => a - b)[Math.ceil(values.length * .9) - 1] || 0;
@@ -19,6 +19,27 @@ function candidatePredictions(values, horizon, profileId = 'general') {
     const last = values.at(-1);
     const recent = values.slice(-20);
     const ridgeAll = fitAutoregressive(values)?.predictSteps(horizon);
+    // Exponentially damped geometric drift (prevents linear overshoot at h=5, 10)
+    let dampedDriftExp = null;
+    if (last > 0 && recent.length >= 4 && recent[0] > 0) {
+        const avgLogRet = Math.max(-0.04, Math.min(0.04, Math.log(last / recent[0]) / (recent.length - 1)));
+        const phi = 0.85;
+        const dampFactor = (phi * (1 - Math.pow(phi, horizon))) / (1 - phi);
+        dampedDriftExp = last * Math.exp(avgLogRet * dampFactor);
+    }
+    // Causal EMA-12 log mean-reversion
+    let emaReversion = null;
+    if (last > 0 && values.length >= 12) {
+        const alpha = 2 / (12 + 1);
+        let ema = values[Math.max(0, values.length - 36)];
+        for (let i = Math.max(0, values.length - 35); i < values.length; i++) {
+            if (values[i] > 0) ema = alpha * values[i] + (1 - alpha) * ema;
+        }
+        if (ema > 0) {
+            const dev = Math.max(-0.35, Math.min(0.35, Math.log(last / ema)));
+            emaReversion = last * Math.exp(-0.25 * dev * (1 - Math.pow(0.85, horizon)));
+        }
+    }
     const predictions = {
         last_value: last,
         ridge_all: ridgeAll,
@@ -27,6 +48,8 @@ function candidatePredictions(values, horizon, profileId = 'general') {
         ridge_recent60: fitAutoregressive(values.slice(-60))?.predictSteps(horizon),
         ridge_changes60: fitAutoregressive(values.slice(-60), { targetMode: 'change', decay: 0.985 })?.predictSteps(horizon),
         damped_drift20: last + .5 * horizon * (last - recent[0]) / (recent.length - 1),
+        damped_drift_exp: dampedDriftExp,
+        ema_reversion: emaReversion,
         damped_holt: fitDampedHolt(values, { horizon })?.predictSteps(horizon),
         log_ou_reversion: fitLogReturnReversion(values, { ridge: 1.0 })?.predictSteps(horizon),
         ...specialisedPredictions(values, horizon, profileId),
@@ -70,16 +93,51 @@ function selectPolicy(policy, candidates, samples) {
         return { ...policy, shadowEnsemble: policy.value, selectedStrategy: 'adaptive_ensemble' };
     }
     const ensembleMae = mean(paired.map(row => Math.abs(row.policyErrors.ensemble)));
-    const choices = [{ key: 'adaptive_ensemble', mae: ensembleMae }];
+    const singleChoices = [];
     for (const key of Object.keys(candidates)) {
         if (key === 'last_value') continue;
         const vals = paired.map(row => row.errors?.[key]).filter(Number.isFinite);
         if (vals.length >= MIN_FEEDBACK) {
-            choices.push({ key, mae: mean(vals.map(Math.abs)) });
+            singleChoices.push({ key, mae: mean(vals.map(Math.abs)) });
         }
     }
+    singleChoices.sort((a, b) => a.mae - b.mae);
+    const choices = [{ key: 'adaptive_ensemble', mae: ensembleMae }, ...singleChoices];
+
+    // Causal Top-2 skill-weighted blend (evaluated strictly on paired past errors)
+    let top2Blend = null;
+    if (singleChoices.length >= 2) {
+        const [first, second] = singleChoices;
+        if (Number.isFinite(candidates[first.key]) && Number.isFinite(candidates[second.key])) {
+            const w1 = 1 / Math.max(first.mae, 1e-8);
+            const w2 = 1 / Math.max(second.mae, 1e-8);
+            const wt = w1 + w2;
+            const n1 = w1 / wt;
+            const n2 = w2 / wt;
+            const blendErrors = paired
+                .filter(row => Number.isFinite(row.errors?.[first.key]) && Number.isFinite(row.errors?.[second.key]))
+                .map(row => Math.abs(n1 * row.errors[first.key] + n2 * row.errors[second.key]));
+            if (blendErrors.length >= MIN_FEEDBACK) {
+                top2Blend = {
+                    key: `blend_${first.key}+${second.key}`,
+                    mae: mean(blendErrors),
+                    value: n1 * candidates[first.key] + n2 * candidates[second.key],
+                    weights: Object.fromEntries(Object.keys(candidates).map(k => [k, k === first.key ? n1 : k === second.key ? n2 : 0])),
+                };
+                choices.push({ key: top2Blend.key, mae: top2Blend.mae });
+            }
+        }
+    }
+
     choices.sort((a, b) => a.mae - b.mae);
     const best = choices[0];
+    if (best && top2Blend && best.key === top2Blend.key && best.mae < ensembleMae * .995) {
+        return {
+            ...policy, shadowEnsemble: policy.value, value: top2Blend.value, selectedStrategy: top2Blend.key,
+            weights: top2Blend.weights,
+            corrections: Object.fromEntries(Object.keys(candidates).map(key => [key, 0])),
+        };
+    }
     if (best && best.key !== 'adaptive_ensemble' && best.mae < ensembleMae * .995 && candidates[best.key]) return {
         ...policy, shadowEnsemble: policy.value, value: candidates[best.key], selectedStrategy: best.key,
         weights: Object.fromEntries(Object.keys(candidates).map(key => [key, key === best.key ? 1 : 0])),

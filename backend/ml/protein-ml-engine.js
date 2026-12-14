@@ -27,6 +27,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { assessAdaptiveForecast } = require('./adaptive-forecast');
 const { assessMultivariateForecast, alignMultivariateSeries, estimateCrossAssetElasticities } = require('./multivariate-forecast');
+const { assessStructuralProteinForecast } = require('./protein-structural-forecaster');
 const { analyzeMarketAnomalies } = require('./anomaly-detector');
 const {
     SCHEMA_VERSION: DATA_CONTRACT_VERSION,
@@ -1306,7 +1307,7 @@ function buildAbstentionDiagnostics(forecasts = []) {
     return { ...overall, bySpecies, byRegion };
 }
 
-function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(), panelPrior = null, feedback = null } = {}) {
+function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(), panelPrior = null, feedback = null, seriesCatalog = [] } = {}) {
     const seriesId = canonicalSeriesId(seriesDef);
     const { points, report: dataQuality } = validateSeriesWithReport(seriesDef.points, { now });
     if (points.length < 10) {
@@ -1399,6 +1400,18 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
             } catch { arx = null; }
         }
 
+        // 2b) Structural Spatial Peer-Arbitrage & Mean-Reversion Forecaster (Purged Conformal P80/P90)
+        let structural = null;
+        try {
+            structural = assessStructuralProteinForecast(points, {
+                horizon: hSpec.steps,
+                cadence: seriesDef.cadence,
+                seriesCatalog,
+                seriesDef,
+                now,
+            });
+        } catch { structural = null; }
+
         // 3) Walk-Forward Brier-Pruned Meta-Stack (GBDT + L2-Logit + Compact Logit + Panel Transfer + Recency)
         const meta = runWalkForwardMetaStack(effectiveAligned, {
             horizonSteps: hSpec.steps,
@@ -1413,11 +1426,40 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
             panelPrior,
         });
 
-        const point = [
+        const eligiblePointCandidates = [
             arx?.eligible ? {...extractPointForecast(arx, true), model: 'ridge_arx_conformal'} : null,
+            structural?.eligible ? {...extractPointForecast(structural, true), model: structural.model || 'spatial_structural_conformal'} : null,
             adaptive?.eligible ? {...extractPointForecast(adaptive), model: 'adaptive_' + (adaptive.learning?.selectedStrategy || adaptive.selectedStrategy || 'ensemble')} : null,
-        ].filter(item => item && Number.isFinite(item.value))
-            .sort((a, b) => (b.improvementPct ?? -Infinity) - (a.improvementPct ?? -Infinity))[0] || null;
+        ].filter(item => item && Number.isFinite(item.value) && Number.isFinite(item.improvementPct) && item.improvementPct > 0)
+            .sort((a, b) => (b.improvementPct ?? -Infinity) - (a.improvementPct ?? -Infinity));
+
+        let point = eligiblePointCandidates[0] || null;
+        if (eligiblePointCandidates.length >= 2) {
+            const validIntervalCandidates = eligiblePointCandidates.filter(c => [c.low80, c.high80, c.low90, c.high90].every(Number.isFinite));
+            if (validIntervalCandidates.length >= 2) {
+                const weights = validIntervalCandidates.map(c => Math.max(0.5, c.improvementPct));
+                const wSum = weights.reduce((a, b) => a + b, 0);
+                const blend = getter => round(validIntervalCandidates.reduce((sum, c, idx) => sum + (weights[idx] / wSum) * getter(c), 0), 4);
+                const blendedVal = blend(c => c.value);
+                const blendedLow80 = Math.min(blendedVal, blend(c => c.low80));
+                const blendedHigh80 = Math.max(blendedVal, blend(c => c.high80));
+                const blendedLow90 = Math.min(blendedLow80, blend(c => c.low90));
+                const blendedHigh90 = Math.max(blendedHigh80, blend(c => c.high90));
+                const covs = validIntervalCandidates.map(c => c.conformal80CoveragePct).filter(Number.isFinite);
+                point = {
+                    value: blendedVal,
+                    low80: blendedLow80,
+                    high80: blendedHigh80,
+                    low90: blendedLow90,
+                    high90: blendedHigh90,
+                    improvementPct: round(validIntervalCandidates.reduce((sum, c, idx) => sum + (weights[idx] / wSum) * c.improvementPct, 0), 2),
+                    conformal80CoveragePct: covs.length ? round(mean(covs), 1) : null,
+                    calibration80CoveragePct: validIntervalCandidates[0].calibration80CoveragePct,
+                    evaluationPoints: Math.min(...validIntervalCandidates.map(c => c.evaluationPoints || 0)),
+                    model: `ensemble_${validIntervalCandidates.map(c => c.model.split('_')[0]).join('+')}_conformal`,
+                };
+            }
+        }
         const rawPredicted = point?.value ?? last.value;
         const maeImprovementPct = point?.improvementPct ?? null;
         const conformal80CoveragePct = point?.conformal80CoveragePct ?? null;
@@ -1931,6 +1973,7 @@ function buildProteinMLReport({ seriesCatalog = [], exogenousPools = {}, ingesti
             now,
             panelPrior: panelPriors[def.species] || null,
             feedback: verifiedFeedback ? { ...(fbBySym[def.symbol] || {}), audit: verifiedFeedback } : null,
+            seriesCatalog,
         });
         return applyNlpOverlayToForecast(raw, activeNlpEvents);
     });

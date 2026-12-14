@@ -135,7 +135,7 @@ const evH5 = classifyProteinEvent({ title: 'México confirma nuevo brote de infl
 assert(evH5 && evH5.eventType === 'BROTE_SANITARIO' && evH5.priceImpact === 'ALCISTA' && evH5.species.includes('pollo') && evH5.species.includes('huevo') && evH5.regions.includes('MX'), 'Clasificador NLP debe detectar brote H5N1 alcista en MX');
 
 const evDairyOnly = classifyProteinEvent({ title: 'New bird flu cases appear in US dairy herds', summary: 'USDA reviews cattle vaccination', source: 'Test', url: 'https://example.com/2', publishedMs: nowMs - 86400000, publishedAt: new Date(nowMs - 86400000).toISOString(), queryId: 't' }, nowMs);
-assert(evDairyOnly && evDairyOnly.species.includes('res') && !evDairyOnly.species.includes('pollo') && !evDairyOnly.species.includes('huevo'), 'H5N1 exclusivo de ganado lechero no debe contaminar pollo/huevo');
+assert(evDairyOnly &&  evDairyOnly.species.includes('res') && !evDairyOnly.species.includes('pollo') && !evDairyOnly.species.includes('huevo'), 'H5N1 exclusivo de ganado lechero no debe contaminar pollo/huevo');
 
 const evStale = classifyProteinEvent({ title: 'African swine fever outbreak in Belgium', summary: 'Old news', source: 'Test', url: 'https://example.com/3', publishedMs: Date.parse('2018-09-14T00:00:00Z'), publishedAt: '2018-09-14T00:00:00Z', queryId: 't' }, nowMs);
 assert.equal(evStale, null, 'Artículos antiguos (>35 días) deben descartarse');

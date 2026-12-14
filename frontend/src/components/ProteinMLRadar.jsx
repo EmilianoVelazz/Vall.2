@@ -100,7 +100,7 @@ export default function ProteinMLRadar({ activeSpecies = 'all', onSelectSpecies 
 
   useEffect(() => {
     const ctrl = new AbortController();
-    fetch('/api/vall-proteinas', { signal: ctrl.signal })
+    fetch('/api/vall-proteinas', { credentials: 'include', signal: ctrl.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
         if (!ctrl.signal.aborted && json?.available) setData(json);
@@ -175,6 +175,14 @@ export default function ProteinMLRadar({ activeSpecies = 'all', onSelectSpecies 
           {stats.avgBrierScore != null && (
             <span className="mp-ml-badge">
               Brier: <b>{stats.avgBrierScore}</b>
+            </span>
+          )}
+          {stats.dataQuality?.schemaVersion && (
+            <span
+              className="mp-ml-badge"
+              title={`Contrato de datos ML ${stats.dataQuality.schemaVersion} · ${stats.dataQuality.outliersQuarantined || 0} outliers en cuarentena · ${stats.dataQuality.conflictsDropped || 0} conflictos descartados`}
+            >
+              Calidad <b>v{stats.dataQuality.schemaVersion}</b>{stats.dataQuality.outliersQuarantined > 0 ? ` · ${stats.dataQuality.outliersQuarantined} outliers filtrados` : ''}
             </span>
           )}
           {auditSummary?.totalEvaluated > 0 && (

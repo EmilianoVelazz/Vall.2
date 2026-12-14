@@ -12,7 +12,7 @@ const CACHE_DIR = (() => {
 const REPORT_MAX_AGE_HOURS = 26;
 const DEEP_PROBE_CACHE_MS = 30_000;
 const SHALLOW_HEALTH_CACHE_MS = 10_000;
-const DEEP_PROBE_TIMEOUT_MS = 2500;
+const DEEP_PROBE_TIMEOUT_MS = 5000;
 
 let cachedDeepProbe = { at: 0, value: null };
 let cachedShallowHealth = { at: 0, value: null };

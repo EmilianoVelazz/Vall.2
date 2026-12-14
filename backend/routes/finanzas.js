@@ -365,7 +365,7 @@ const _dailyNewsCache = { ts: 0, data: null, fallback: false };
 let _dailyNewsPending = null;
 const DAILY_NEWS_TTL      = 40 * 60 * 1000; // 40 min (frescura razonable, controla costo Gemini)
 const DAILY_NEWS_FB_TTL   = 15 * 60 * 1000; // 15 min si servimos sin editorial
-const EDITORIAL_TIMEOUT_MS = process.env.VERCEL ? 5_000 : 25_000;
+const EDITORIAL_TIMEOUT_MS = process.env.VERCEL ? 5_000 : 8_000;
 const EDITORIAL_ARTICLES_LIMIT = 6;
 
 

@@ -100,7 +100,7 @@ export default function Noticias() {
       const controller = new AbortController();
       controllers.push(controller);
       try {
-        const payload = await requestNewsEdition(source.url, { timeoutMs: 22_000, signal: controller.signal });
+        const payload = await requestNewsEdition(source.url, { timeoutMs: 30_000, signal: controller.signal });
         if (active) setEditions(previous => previous.map(edition => edition.id === source.id
           ? { ...edition, articles: payload.data.noticias, status: 'ready', stale: !!payload.stale, generated: payload.data.generado }
           : edition));

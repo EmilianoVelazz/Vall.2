@@ -173,7 +173,7 @@ function buildRowFeatures(points, peerValues, idx, shortLag, emaSpan = 12) {
 }
 
 const DEFAULT_STRUCTURAL_PARAMS = Object.freeze({
-    ridge: 2.5,
+    ridge: 1.5,
     decay: 0.99,
     emaSpan: 12,
     retClamp: 0.22,

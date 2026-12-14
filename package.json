@@ -50,6 +50,8 @@
     "train:forecast:local": "node --use-system-ca scripts/train-forecast-local.cjs",
     "train:proteins": "node --use-system-ca backend/ai/protein-training-loop.js",
     "sync:ml:supabase": "node --use-system-ca scripts/sync-ml-cache-to-supabase.cjs",
+    "ml:publish:supabase": "node --use-system-ca scripts/publish-ml-to-supabase.cjs",
+    "check:db": "node --use-system-ca scripts/check-database-integrity.cjs",
     "sync:proteins:supabase": "node scripts/import-protein-research-direct.cjs",
     "db:migrate:finance-reports": "node scripts/apply-finance-reports-migration.cjs",
     "refresh:finance-reports": "node scripts/generate-finance-reports.cjs",

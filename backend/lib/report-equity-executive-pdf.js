@@ -160,7 +160,7 @@ function makeEquityExecutivePdf(title,report,helpers){
         if(chartReserve){const top=Math.max(y+7,chartBottom-chartReserve);charts.forEach((visual,index)=>plot(visual,left+index*(column+12),top,charts.length===1 ? width : column));y=top+(isGlobalChart ? 180 : 135);}
         const hasContext=desk.sectors.length || desk.signals.length || desk.business.length || cursor<rows.length;
         const contextEstimate=(report.personalization?.sections?.tables!==false && desk.signals.length ? 255 : 0)+(desk.heatmap && report.personalization?.sections?.charts!==false ? 75 : 0)+(desk.business.length ? 120 : 0);
-        if(hasContext && (cursor<rows.length || y+contextEstimate>bottom)){next();if(cursor<rows.length){y=heading(t('Tabla maestra · continuación'));header();let previous='';for(;cursor<rows.length;cursor++){const row=rows[cursor];if(row.label!==previous){groupHeader(row);previous=row.label;}rowDraw(row,cursor);}y+=5;}}
+        if(hasContext && (cursor<rows.length || y+contextEstimate>bottom)){next();if(cursor<rows.length){y=heading(t('Tabla maestra · continuación'));header();let previous='';for(;cursor<rows.length;cursor++){const row=rows[cursor];if(row.label!==previous){groupHeader(row);previous=row.label;}rowDraw(row,cursor);}y+=3;}}
         stages.push({stage:'page2-master',y});
         const placedBusiness=new Set();
         const miniTable=(input,x,top,w)=>{
@@ -170,7 +170,7 @@ function makeEquityExecutivePdf(title,report,helpers){
                 const base=input.fractions || [.40,.20,.20,.20],fractions=table.columns.map(column=>base[input.columns.indexOf(column)] || 1),total=fractions.reduce((sum,value)=>sum+value,0),widths=fractions.map(value=>value/total*w),labels=table.columns;
                 const headerHeight=Math.max(16,...labels.map((label,index)=>measure(label,widths[index]-6,6.8,true)+7));
                 doc.rect(x,top,w,headerHeight).fill('#e8eef3');let hx=x;labels.forEach((label,index)=>{write(label,hx+3,top+3,widths[index]-6,6.8,true);hx+=widths[index];});top+=headerHeight;
-                table.rows.forEach((row,index)=>{const h=Math.max(11.5,...row.map((cell,i)=>measure(cell,widths[i]-6,7.2)+2));doc.rect(x,top,w,h).fill(index%2 ? '#f2f5f8' : '#ffffff');let cellX=x;row.forEach((cell,i)=>{write(cell,cellX+3,top+2,widths[i]-6,7.2,false,/^-/.test(cell) ? DOWN : /^\+/.test(cell) ? UP : INK,{align:i ? 'right' : 'left'});cellX+=widths[i];});top+=h;});top+=5;
+                table.rows.forEach((row,index)=>{const h=Math.max(10.5,...row.map((cell,i)=>measure(cell,widths[i]-6,7.2)+1.5));doc.rect(x,top,w,h).fill(index%2 ? '#f2f5f8' : '#ffffff');let cellX=x;row.forEach((cell,i)=>{write(cell,cellX+3,top+1.5,widths[i]-6,7.2,false,/^-/.test(cell) ? DOWN : /^\+/.test(cell) ? UP : INK,{align:i ? 'right' : 'left'});cellX+=widths[i];});top+=h;});top+=4;
             }return top;
         };
         if(report.personalization?.sections?.tables!==false && (desk.sectors.length || desk.signals.length)){

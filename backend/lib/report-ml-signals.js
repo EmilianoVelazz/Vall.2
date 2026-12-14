@@ -62,8 +62,10 @@ function collectProteinSignals(artifact, { regions = null, maxItems = 8, today }
                 probUpPct: round(h.probUpPct, 1),
                 direction: h.direction || (Number(h.expectedChangePct) > 0 ? 'ALZA' : Number(h.expectedChangePct) < 0 ? 'BAJA' : 'ESTABLE'),
                 maeImprovementPct: round(h.validation?.maeImprovementPct, 1),
-                directionalAccuracyPct: round(h.validation?.directionalAccuracyPct, 1),
+                directionalAccuracyPct: round(h.validation?.walkForwardDirectionalAccuracyPct ?? h.validation?.directionalAccuracyPct, 1),
                 brierScore: round(h.validation?.brierScore, 4),
+                prospectiveCalibration: h.prospectiveCalibration || null,
+                historicalMetricsBeforeProspectiveCalibration: Boolean(h.validation?.historicalMetricsBeforeProspectiveCalibration),
             });
         }
     }

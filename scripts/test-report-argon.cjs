@@ -10,14 +10,14 @@ const brief={key:'fx',headline:'Seguimiento de la referencia cambiaria',context:
 const completion=value=>({text:JSON.stringify(value),candidates:[{finishReason:'STOP'}]});
 async function main(){
  const provider=new GeminiProvider('fixture-only');
- assert.equal(MODELS.report,'gemini-4-argon');assert.equal(provider.modelForTier('report'),'gemini-4-argon');
+ assert.equal(MODELS.report,'gemini-4-carbon');assert.equal(provider.modelForTier('report'),'gemini-4-carbon');
  assert.equal(provider.modelForTier('flash'),MODELS.flash);assert.equal(provider.modelForTier('pro'),MODELS.pro);
- assert(!provider.modelsForTier('flash').includes('gemini-4-argon'));assert(!provider.modelsForTier('pro').includes('gemini-4-argon'));
- assert.equal(provider.modelsForTier('report')[0],'gemini-4-argon');assert.deepEqual(thinkingFor('gemini-4-argon','report'),{thinkingLevel:'medium'});
+ assert(!provider.modelsForTier('flash').includes('gemini-4-carbon'));assert(!provider.modelsForTier('pro').includes('gemini-4-carbon'));
+ assert.equal(provider.modelsForTier('report')[0],'gemini-4-carbon');assert.deepEqual(thinkingFor('gemini-4-carbon','report'),{thinkingLevel:'medium'});
  const requests=[];provider.client={models:{generateContent:async request=>{requests.push(request);return completion({reports:[brief]});}}};
  const original=JSON.stringify(report),editor=new ExecutiveReportAgent({provider});
  const [edited]=await editor.enrich([report],{area:'Finanzas'});
- assert.equal(edited.executiveBrief.model,'gemini-4-argon');assert.equal(edited.executiveBrief.mode,'ai');
+ assert.equal(edited.executiveBrief.model,'gemini-4-carbon');assert.equal(edited.executiveBrief.mode,'ai');
  assert.deepEqual(edited.executiveBrief.traceability.thesis,{kind:'interpretation',evidenceIds:['daily-1','source-1']});
  const linkedQuote=edited.executiveBrief.evidence.find(item=>item.id==='daily-1');
  const linkedSource=edited.executiveBrief.evidence.find(item=>item.id==='source-1');
@@ -28,20 +28,20 @@ async function main(){
  assert.equal(requests[0].config.maxOutputTokens,32768);assert.equal(editor.timeoutMs,45000);assert(!Object.hasOwn(requests[0].config,'temperature'));assert(!Object.hasOwn(requests[0].config,'topP'));
  provider.client.models.generateContent=async request=>{requests.push(request);return completion({title:'Tesorería de prueba',summary:report.summary,sections:report.sections,dataSelection:{metrics:[0],tables:[],visuals:[]}});};
  const edition=await new UserReportAgent({provider}).generate({report,instructions:'Preparar una lectura para tesorería sin inventar cifras.'});
- assert.equal(requests.at(-1).model,'gemini-4-argon');assert.equal(edition.aiEdition.model,'gemini-4-argon');assert.deepEqual(edition.metrics,report.metrics);
+ assert.equal(requests.at(-1).model,'gemini-4-carbon');assert.equal(edition.aiEdition.model,'gemini-4-carbon');assert.deepEqual(edition.metrics,report.metrics);
  const tried=[];provider.client.models.generateContent=async request=>{tried.push(request.model);if(tried.length===1)throw Object.assign(Error('Model unavailable'),{status:404});return completion({reports:[brief]});};
  const fallback=await provider.generate({tier:'report',prompt:'Fixture',json:true,timeoutMs:1000});
- assert.deepEqual(tried,['gemini-4-argon',MODELS.pro]);assert.equal(fallback.modelFallback,true);assert.equal(fallback.model,MODELS.pro);
- let stalledSignal;provider.client.models.generateContent=async request=>{if(request.model==='gemini-4-argon'){stalledSignal=request.config.abortSignal;return new Promise(()=>{});}return completion({reports:[brief]});};
+ assert.deepEqual(tried,['gemini-4-carbon',MODELS.pro]);assert.equal(fallback.modelFallback,true);assert.equal(fallback.model,MODELS.pro);
+ let stalledSignal;provider.client.models.generateContent=async request=>{if(request.model==='gemini-4-carbon'){stalledSignal=request.config.abortSignal;return new Promise(()=>{});}return completion({reports:[brief]});};
  const recovered=await provider.generate({tier:'report',prompt:'Fixture',json:true,timeoutMs:100});assert(stalledSignal.aborted);assert.equal(recovered.model,MODELS.pro);
- const rejecting=new ExecutiveReportAgent({provider:{isConfigured:()=>true,generate:async()=>({text:JSON.stringify({reports:[{...brief,thesis:'Ganancia garantizada de 999999 MXN.'}]}),model:'gemini-4-argon'})}});
+ const rejecting=new ExecutiveReportAgent({provider:{isConfigured:()=>true,generate:async()=>({text:JSON.stringify({reports:[{...brief,thesis:'Ganancia garantizada de 999999 MXN.'}]}),model:'gemini-4-carbon'})}});
  assert.notEqual((await rejecting.enrich([report],{area:'Finanzas'}))[0].executiveBrief.mode,'ai','New unsupported numbers cannot enter an Argon report');
  const stalled=new ExecutiveReportAgent({timeoutMs:20,provider:{isConfigured:()=>true,generate:()=>new Promise(()=>{})}});
  assert.equal((await stalled.enrich([report],{area:'Finanzas'}))[0].executiveBrief.mode,'deterministic');
  const {createMexicoReports}=require('../backend/services/mexico-executive-reports');
  const {input,time}=require('./lib/mexico-report-fixture.cjs');let editorialCalls=0,published;
- const mexico=createMexicoReports({now:()=>time,reportStore:{load:async()=>null,save:async snapshot=>(published=snapshot)},loaders:Object.fromEntries(Object.entries(input).map(([key,value])=>[key,async()=>value])),editorial:{enrich:async(reports,options)=>{editorialCalls++;assert.equal(options.area,'México');return reports.map(row=>({...row,executiveBrief:{model:'gemini-4-argon',mode:'ai'}}));}}});
- const [a,b]=await Promise.all([mexico.refresh(),mexico.refresh()]);assert.strictEqual(a,b);assert.equal(editorialCalls,1);assert.equal(published.reports.length,4);assert(published.reports.every(row=>row.executiveBrief.model==='gemini-4-argon'));
+ const mexico=createMexicoReports({now:()=>time,reportStore:{load:async()=>null,save:async snapshot=>(published=snapshot)},loaders:Object.fromEntries(Object.entries(input).map(([key,value])=>[key,async()=>value])),editorial:{enrich:async(reports,options)=>{editorialCalls++;assert.equal(options.area,'México');return reports.map(row=>({...row,executiveBrief:{model:'gemini-4-carbon',mode:'ai'}}));}}});
+ const [a,b]=await Promise.all([mexico.refresh(),mexico.refresh()]);assert.strictEqual(a,b);assert.equal(editorialCalls,1);assert.equal(published.reports.length,4);assert(published.reports.every(row=>row.executiveBrief.model==='gemini-4-carbon'));
  console.log('Argon reports: dedicated routing, unchanged chat models, executive and personalized generation, Mexico publication, evidence guards, fallback and cancellation passed.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

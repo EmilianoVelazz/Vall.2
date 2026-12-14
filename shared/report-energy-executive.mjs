@@ -1,7 +1,7 @@
 const number=value=>Number.isFinite(value) ? value.toLocaleString('es-MX',{maximumFractionDigits:3}) : null;
 const percent=value=>Number.isFinite(value) ? (value>0 ? '↑ +' : value<0 ? '↓ ' : '→ ')+number(value)+' %' : null;
 const fold=value=>String(value).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-const family=item=>/gas|henry|ttf/.test(fold(item.label)) ? 'Gas' : /petroleo|brent|wti/.test(fold(item.label)) ? 'Petróleo' : 'Metales';
+const family=item=>/gas|henry|ttf/.test(fold(item.label)) ? 'Gas' : /petroleo|brent|wti|diesel|ulsd|combustib|gasolina|heating/.test(fold(item.label)) ? 'Petróleo' : 'Metales';
 const physical=item=>/^EIA-/.test(item.symbol || '') || /^precio fisico/.test(fold(item.basis));
 const shortName=item=>item.label.split(' · ')[0].replace('Petróleo ','').replace(' físico FOB','').replace(' físico','').replace('Gas Henry Hub','Henry Hub').trim();
 export function energyExecutiveReport(report,model,{t=value=>value}={}){
@@ -21,7 +21,11 @@ export function energyExecutiveReport(report,model,{t=value=>value}={}){
  const features=model.visuals.filter(visual=>visual.commodityWindow==='history' && ['USD/bbl','USD/barril'].includes(visual.unit) && visual.series?.length===2 && visual.series.every(series=>/wti|brent/i.test(series.label))).map(visual=>({...visual,title:t(visual.unit==='USD/barril' ? 'WTI y Brent físicos · EIA · desde 2020' : 'WTI y Brent · futuros continuos · desde 2020'),energyFeature:true,requiredInPrint:false,executiveLead:false}));
  const featuredTitles=new Set(features.map(visual=>visual.series.map(series=>series.label).join('|')));
  const charts=report.personalization?.sections?.charts===false ? [] : [...(history ? [history] : []),...features,...model.visuals.filter(visual=>!features.some(feature=>feature.series===visual.series) && !(visual.commodityWindow==='history' && featuredTitles.has(visual.series?.map(series=>series.label).join('|')))).map(visual=>({...visual,requiredInPrint:false,executiveLead:false}))];
- const derivatives=model.results.filter(table=>table.derivatives).map(table=>({...table,title:t('CFTC · contratos de futuros'),note:t('COT semanal: totales de todos los vencimientos, en contratos. No son volumen negociado ni interés abierto diario del contrato frontal.'),rows:table.rows.map(row=>row[0]==='WTI físico NYMEX' ? ['WTI NYMEX · futuros con entrega física',...row.slice(1)] : row)}));
+ const derivatives=model.results.filter(table=>table.derivatives).map(table=>{
+  const isCftc=table.printGroup==='commodity-cftc' || /\bcftc\b|\bcot\b/i.test(String(table.title || '')+' '+String(table.note || ''));
+  if(!isCftc)return table;
+  return {...table,title:t('CFTC · contratos de futuros'),note:t('COT semanal: totales de todos los vencimientos, en contratos. No son volumen negociado ni interés abierto diario del contrato frontal.'),rows:table.rows.map(row=>row[0]==='WTI físico NYMEX' ? ['WTI NYMEX · futuros con entrega física',...row.slice(1)] : row)};
+ });
  const tables=report.personalization?.sections?.tables===false ? [] : [...priceTables,...(references.length ? [horizons] : []),...derivatives];
  const anchor=references.find(item=>item.symbol==='EIA-WTI-SPOT' && item.periods[period]) || references.find(item=>physical(item) && item.periods[period]),move=anchor?.periods[period];
  const brentPair=(()=>{

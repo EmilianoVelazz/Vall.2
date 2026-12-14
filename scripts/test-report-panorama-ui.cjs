@@ -27,13 +27,13 @@ async function main(){
   const page=await browser.newPage({viewport:{width:1440,height:1100},reducedMotion:'reduce'}),errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1' ? route.continue() : route.abort());await page.goto('http://127.0.0.1:'+server.address().port+'/informes');
   for(const area of ['finance','markets','mexico']){
-   const openedAt=Date.now();await page.locator('#erh-tab-'+area).click();const viewer=page.locator('.erh-pdf-viewer');await viewer.locator('canvas').waitFor({state:'visible',timeout:120000});const firstPageMs=Date.now()-openedAt;
+   const openedAt=Date.now();await page.locator('#erh-tab-'+area).click();await page.getByRole('button',{name:'Ver PDF',exact:true}).click();const viewer=page.locator('.erh-pdf-viewer');await viewer.locator('canvas').waitFor({state:'visible',timeout:60000});const firstPageMs=Date.now()-openedAt;
    const badge=await page.locator('.erh-book.is-active .erh-data-health b').innerText();assert.notEqual(badge,'Sin datos','A panorama containing published chapters cannot have an empty-data badge');
    const number=viewer.getByRole('spinbutton',{name:'Número de página del PDF',exact:true}),last=await number.getAttribute('max');assert(Number(last)>3);
    async function showPage(value){await number.fill(value);await number.press('Enter');await viewer.locator('canvas[aria-label^="Página '+value+' /"]').waitFor({state:'visible',timeout:30000});await page.waitForFunction(expected=>document.querySelector('.erh-pdf-viewport > .erh-pdf-page-text')?.textContent.replace(/\s+/g,' ').includes('Página '+expected+' /'),value,{timeout:30000});}
    await showPage('2');assert((await viewer.locator('.erh-pdf-viewport > .erh-pdf-page-text').innerText()).includes('Índice de contenidos'));
    await viewer.screenshot({path:path.join(folder,area+'-pdf-index.png')});await showPage(last);await showPage('1');
-   assert((await viewer.locator('.erh-pdf-viewport > .erh-pdf-page-text').innerText()).includes('EDICIÓN INTEGRAL'));await viewer.screenshot({path:path.join(folder,area+'-pdf-cover.png')});
+   assert(Number(last)<=30,'Los tres panoramas entregan un único PDF ejecutivo.');assert((await viewer.locator('.erh-pdf-viewport > .erh-pdf-page-text').innerText()).includes('EDICIÓN EJECUTIVA'));await viewer.screenshot({path:path.join(folder,area+'-pdf-cover.png')});
    await page.getByRole('button',{name:'Lectura',exact:true}).click();const cover=page.locator('.erh-panorama-cover'),index=page.getByRole('navigation',{name:'Índice del panorama',exact:true}),chapters=page.locator('.erh-panorama-chapter');
    await cover.waitFor({state:'visible'});assert.equal(await chapters.count(),reports[area].panoramaParts.length);assert.equal(await index.getByRole('link').count(),await chapters.count());
    await page.getByRole('button',{name:'Contraer capítulos',exact:true}).click();assert.equal(await chapters.locator('button[aria-expanded="true"]').count(),0);

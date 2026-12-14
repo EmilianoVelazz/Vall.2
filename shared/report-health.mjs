@@ -70,7 +70,7 @@ export function reportHealth(report,now=Date.now()){
   const liveAvailable=available.filter(item=>!isCatalog(item));
   const trackedQuotes=quotes.filter(item=>!isUnconnected(item) && !isCatalog(item));
   const retained=liveAvailable.filter(item=>item.quoteStatus==='preserved').length;
-  const fresh=item=>{const cadence=item.releaseCadence || item.cadence;return cadence==='annual' ? now-Date.parse(item.last.date)<=370*DAY : cadence==='monthly' ? now-observedTime(item.last.date,cadence)<=45*DAY : ['weekly','auction'].includes(cadence) ? now-Date.parse(item.last.date)<=10*DAY : businessDays(item.last.date,now)<=1;};
+  const fresh=item=>{const cadence=item.releaseCadence || item.cadence;return cadence==='annual' ? now-Date.parse(item.last.date)<=370*DAY : cadence==='monthly' ? now-observedTime(item.last.date,cadence)<=45*DAY : cadence==='auction' ? now-Date.parse(item.last.date)<=32*DAY : cadence==='weekly' ? now-Date.parse(item.last.date)<=10*DAY : businessDays(item.last.date,now)<=1;};
   const recent=liveAvailable.filter(fresh).length+news.filter(item=>businessDays(item.publishedAt,now)<=1).length,total=liveAvailable.length+news.length;
   const references=quotes.map(item=>{
     const quote=observed.get(identity(item)),status=isCatalog(item) ? 'catalog' : !quote ? (item.quoteStatus==='not-connected' ? 'unconnected' : 'missing') : report?.periodType==='annual' ? 'historical' : item.quoteStatus==='preserved' || report?.dataStatus?.state==='preserved' ? 'preserved' : fresh(quote) ? 'updated' : 'stale';

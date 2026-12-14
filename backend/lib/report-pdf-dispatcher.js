@@ -33,6 +33,7 @@ async function dispatchExecutiveReportPdf({
             pdfPersonalization: helpers.pdfPersonalization,
             pdfPageHeader: helpers.pdfPageHeader,
             pdfExecutiveFooter: helpers.pdfExecutiveFooter,
+            localization: helpers.localization,
             renderPart,
         });
     }

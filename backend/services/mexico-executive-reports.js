@@ -37,26 +37,48 @@ function buildMexicoReports({macro,bmv,proteins,sourceErrors=[]},time=new Date()
     const sourceLabels={macro:'indicadores macroeconómicos',bmv:'Bolsa México',proteins:'proteínas físicas'};
     const warnings=sourceErrors.length ? ['Fuentes pendientes en este corte: '+sourceErrors.map(key=>sourceLabels[key] || key).join(', ')+'. Las cifras faltantes no se estiman.'] : [];
     const indicators=(macro?.indicators || []).filter(item=>finite(item.value) && /^\d{4}$/.test(item.period) && Number(item.period)<=time.getUTCFullYear());
+    const coyuntura=(macro?.coyuntura || []).filter(item=>finite(item.value) && /^\d{4}-\d{2}(?:-\d{2})?$/.test(item.period || '') && (item.period.length===7 ? item.period+'-01' : item.period)<=today);
+    const signedMacro=(value,unit)=>finite(value) ? (value>0 ? '↑ +' : value<0 ? '↓ ' : '→ ')+format(value)+' '+(unit || '%') : '—';
     const rawQuotes=[...(bmv?.ipc && finite(bmv.ipc.price) && bmv.ipc.price>0 ? [{...bmv.ipc,name:bmv.ipc.name || 'S&P/BMV IPC',symbol:bmv.ipc.symbol || '^MXX',type:'index',currency:'pts',sourceUrl:bmv.ipc.sourceUrl || 'https://finance.yahoo.com/quote/%5EMXX/'}] : []),...(bmv?.bmv || [])];
     const quotes=rawQuotes.filter(item=>finite(item.price) && item.price>0 && (item.type==='currency' || item.type==='index' || typeof item.currency==='string') && Number.isFinite(Date.parse(item.observedAt)) && Date.parse(item.observedAt)<=time.getTime() && safeUrl(item.sourceUrl));
     const fx=quotes.find(item=>item.type==='currency');
     const dailyQuotes=quotes.map(item=>({label:item.name,unit:item.type==='currency' ? 'MXN por 1 USD' : item.type==='index' ? 'puntos' : item.currency+' por acción',points:[...(item.series || []),{date:item.observedAt,value:item.price}]}));
-    const macroLinks=indicators.map(item=>({label:item.source+' · '+item.label,url:safeUrl(item.url)})).filter(item=>item.url);
+    const sessionQuotes=dailyQuotes.map(item=>({...item,source:'Yahoo Finance',cadence:'daily'}));
+    const macroLinks=[...new Map([...indicators.map(item=>({label:item.source+' · '+item.label,url:safeUrl(item.url)})),...coyuntura.map(item=>({label:item.source+' · '+item.label,url:safeUrl(item.url)}))].filter(item=>item.url).map(item=>[item.url,item])).values()];
     const annual=indicators.slice(0,6).map(item=>({item,points:annualPoints(item,time.getUTCFullYear())}));
+    const toChartPoints=series=>(Array.isArray(series) ? series : []).flatMap(point=>{
+        const raw=String(point?.period || point?.date || '').trim();
+        const iso=/^\d{4}-\d{2}$/.test(raw) ? raw+'-01' : /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : '';
+        return iso && iso<=today && finite(point?.value) ? [{date:iso,value:point.value}] : [];
+    });
+    const coyunturaVisuals=[];
+    const cpiSeries=['mx_cpi_yoy','mx_core_cpi_yoy'].map(id=>coyuntura.find(item=>item.id===id)).filter(Boolean).map(item=>({label:item.label,points:toChartPoints(item.series)})).filter(item=>item.points.length>=3);
+    if(cpiSeries.length){
+        const dates=cpiSeries.flatMap(item=>item.points.map(point=>point.date)).sort();
+        coyunturaVisuals.push({type:'line',title:'Inflación anual en México · general vs. subyacente',unit:'%',series:cpiSeries,note:`INEGI vía Banxico SIE (SP30578 / SP74625). Periodo observado: ${dates[0].slice(0,7)} / ${dates.at(-1).slice(0,7)}. Inflación anual en %, publicación mensual oficial.`});
+    }
+    const rateSeries=['mx_policy_rate','mx_tiie_28','mx_tiie_fondeo'].map(id=>coyuntura.find(item=>item.id===id)).filter(Boolean).map(item=>({label:item.label,points:toChartPoints(item.series)})).filter(item=>item.points.length>=3);
+    if(rateSeries.length){
+        const dates=rateSeries.flatMap(item=>item.points.map(point=>point.date)).sort();
+        coyunturaVisuals.push({type:'line',title:'Tasas de referencia en México · Banxico',unit:'%',series:rateSeries,note:`Banxico SIE (SF61745 / SF43783 / SF331451). Periodo observado: ${dates[0]} / ${dates.at(-1)}. Tasas de interés en % anual.`});
+    }
+    const coyunturaTable=coyuntura.length ? {title:'Coyuntura macroeconómica · Banxico e INEGI',note:'Series oficiales mensuales y diarias publicadas por Banco de México (SIE) e INEGI. La inflación subyacente y el IGAE muestran variación anual calculada sobre índices oficiales; cada cifra conserva su periodo y frecuencia.',columns:['Indicador','Último','Unidad','Periodo','Anterior publicado','Cambio','Frecuencia','Fuente'],rows:coyuntura.map(item=>[item.label,format(item.value),item.unit,item.period,finite(item.previousValue) ? format(item.previousValue)+(item.previousPeriod ? ' ('+item.previousPeriod+')' : '') : '—',signedMacro(item.change,item.changeUnit),cadenceLabel(item.cadence),item.source])} : null;
     const stocks=quotes.filter(item=>item.type==='stock' && item.currency==='MXN');
     const changes=stocks.filter(item=>finite(item.previousPrice) && item.previousPrice>0).map(item=>({...item,change:(item.price/item.previousPrice-1)*100}));
     const overview=edition('mx_overview','Panorama nacional de México',generatedAt,{
+        sessionObservations:sessionQuotes,
         dailyReferences:dailyQuotes,
         objective:'Preparar la revisión de demanda, exposición cambiaria y abastecimiento en México con los periodos disponibles.',
-        takeaways:[indicators.length ? `El corte reúne ${indicators.length} ${indicators.length===1 ? 'indicador estructural anual' : 'indicadores estructurales anuales'}; el periodo debe acompañar cualquier comparación.` : 'Falta evidencia macroeconómica utilizable; solicitar la actualización de la fuente antes de construir escenarios cuantitativos.','Antes de comprometer compras, vincular moneda, origen y destino con flete, plazo y disponibilidad de la empresa.'],
+        takeaways:[coyuntura.length ? `Coyuntura oficial vigente (Banxico/INEGI): ${coyuntura.slice(0,3).map(item=>`${item.label} ${format(item.value)} ${item.unit} (${item.period})`).join('; ')}.` : (indicators.length ? `El corte reúne ${indicators.length} ${indicators.length===1 ? 'indicador estructural anual' : 'indicadores estructurales anuales'}; el periodo debe acompañar cualquier comparación.` : 'Falta evidencia macroeconómica utilizable; solicitar la actualización de la fuente antes de construir escenarios cuantitativos.'),'Antes de comprometer compras, vincular moneda, origen y destino con flete, plazo y disponibilidad de la empresa.'],
         summary:indicators.length ? `${indicators[0].label}: ${format(indicators[0].value)} ${indicators[0].unit}, periodo ${indicators[0].period}. Esta referencia aporta contexto estructural para revisar demanda y abastecimiento en México; no describe la sesión actual. Para presupuestar operaciones, contrastar el periodo de cada indicador con las condiciones vigentes de la empresa.` : 'No se recuperaron indicadores macroeconómicos utilizables. La revisión de demanda y abastecimiento requiere completar evidencia anual con las condiciones vigentes de la empresa; el corte no permite una conclusión cuantitativa.',
-        metrics:indicators.map(item=>({label:item.label,value:format(item.value)+' '+item.unit,change:'Periodo '+item.period})),
-        visuals:annual.filter(({points})=>points.length).map(({item,points})=>({type:'bar',title:item.label+' · observaciones anuales',unit:item.unit,bars:points.map(point=>({label:point.period,value:point.value})),note:`${item.source}. Periodos observados: ${points.map(point=>point.period).join(', ')}. Cada gráfica mantiene su propia unidad y escala. ${points.length>1 ? 'Los años sin dato se omiten; no se interpolan valores.' : 'Sólo hay una observación utilizable; no se infiere una tendencia.'} Son datos anuales, no de la sesión actual.`})),
-        sections:[{heading:'Economía y comercio',text:'Los indicadores del Banco Mundial describen estructura económica y comercio exterior. Úsalos junto con condiciones comerciales verificadas de tu empresa. Una cifra anual no describe por sí sola la sesión actual ni una cotización de proveedor.'},{heading:'Decisiones de abastecimiento',text:'Relaciona el origen de la mercancía, la moneda de compra, la presentación y el destino. Confirma flete, plazo, sanidad y disponibilidad antes de comparar ofertas de res, cerdo, pollo o huevo.'},{heading:'Cobertura del corte',text:indicators.length ? `${indicators.length} ${indicators.length===1 ? 'indicador anual disponible' : 'indicadores anuales disponibles'}. ${macro?.stale ? 'Se conserva el último corte recuperado; la fuente no respondió a la actualización.' : 'Cada indicador conserva su periodo de observación.'}` : 'La fuente macroeconómica no devolvió observaciones utilizables en este corte.'}],
-        tables:indicators.length ? [{title:'Indicadores estructurales',columns:['Indicador','Valor','Unidad','Periodo','Fuente'],rows:indicators.map(item=>[item.label,format(item.value),item.unit,item.period,item.source])},{title:'Observaciones anuales de las gráficas',note:'Valores publicados por la fuente, sin completar años faltantes. Cada indicador mantiene su unidad; no se suman ni comparan niveles de unidades distintas.',columns:['Indicador','Periodo','Valor','Unidad','Fuente'],rows:annual.flatMap(({item,points})=>points.map(point=>[item.label,point.period,format(point.value),item.unit,item.source]))}] : [],
+        metrics:[...coyuntura.map(item=>({label:item.label,value:format(item.value)+' '+item.unit,change:'Periodo '+item.period})),...indicators.map(item=>({label:item.label,value:format(item.value)+' '+item.unit,change:'Periodo '+item.period}))],
+        visuals:[...annual.filter(({points})=>points.length).map(({item,points})=>({type:'bar',title:item.label+' · observaciones anuales',unit:item.unit,bars:points.map(point=>({label:point.period,value:point.value})),note:`${item.source}. Periodos observados: ${points.map(point=>point.period).join(', ')}. Cada gráfica mantiene su propia unidad y escala. ${points.length>1 ? 'Los años sin dato se omiten; no se interpolan valores.' : 'Sólo hay una observación utilizable; no se infiere una tendencia.'} Son datos anuales, no de la sesión actual.`})),...coyunturaVisuals],
+        sections:[{heading:'Economía y comercio',text:'La coyuntura de Banxico e INEGI (inflación, tasas de referencia, IGAE y remesas mensuales) se complementa con los indicadores estructurales anuales del Banco Mundial. Cada indicador conserva su periodo y frecuencia; una cifra anual no describe la sesión actual.'},{heading:'Decisiones de abastecimiento',text:'Relaciona el origen de la mercancía, la moneda de compra, la presentación y el destino. Confirma flete, plazo, sanidad y disponibilidad antes de comparar ofertas de res, cerdo, pollo o huevo.'},{heading:'Cobertura del corte',text:indicators.length || coyuntura.length ? `${coyuntura.length} indicadores de coyuntura oficial y ${indicators.length} indicadores estructurales anuales disponibles. ${macro?.stale ? 'Se conserva el último corte recuperado; la fuente no respondió a la actualización.' : 'Cada indicador conserva su periodo de observación.'}` : 'La fuente macroeconómica no devolvió observaciones utilizables en este corte.'}],
+        tables:[...(indicators.length ? [{title:'Indicadores estructurales',columns:['Indicador','Valor','Unidad','Periodo','Fuente'],rows:indicators.map(item=>[item.label,format(item.value),item.unit,item.period,item.source])},{title:'Observaciones anuales de las gráficas',note:'Valores publicados por la fuente, sin completar años faltantes. Cada indicador mantiene su unidad; no se suman ni comparan niveles de unidades distintas.',columns:['Indicador','Periodo','Valor','Unidad','Fuente'],rows:annual.flatMap(({item,points})=>points.map(point=>[item.label,point.period,format(point.value),item.unit,item.source]))}] : []),...(coyunturaTable ? [coyunturaTable] : [])],
         watchlist:[...warnings,'No convertir datos anuales en pronósticos ni confundir la fecha del informe con la observación.'],sourceLinks:macroLinks,closing:'Contrastar los datos del corte con las necesidades y restricciones de la empresa.'
     });
     const bolsa=edition('mx_bolsa','Bolsa México y tipo de cambio',generatedAt,{
+        sessionObservations:sessionQuotes,
         dailyReferences:dailyQuotes,
         objective:'Distinguir la referencia bursátil y cambiaria de las condiciones financieras efectivas de la empresa.',
         takeaways:[fx ? `USD/MXN: ${format(fx.price)} MXN/USD, observado en ${fx.observedAt}; validar la tasa negociable y las comisiones antes de presupuestar.` : 'No hay un tipo de cambio utilizable en el corte; obtener una referencia con fecha, fuente y condiciones bancarias.','La muestra bursátil sirve para seguimiento financiero; no sustituye precios de proteínas ni cotizaciones de proveedores.'],
@@ -68,6 +90,29 @@ function buildMexicoReports({macro,bmv,proteins,sourceErrors=[]},time=new Date()
         tables:quotes.length ? [{title:'Muestra de mercado mexicano',columns:['Activo','Precio','Unidad','Fecha de observación','Fuente'],rows:quotes.map(item=>[item.name,format(item.price),item.type==='currency' ? 'MXN/USD' : item.currency,item.observedAt,'Yahoo Finance'])},...(changes.length ? [{title:'Respaldo de variaciones bursátiles',note:'Cálculo contra el cierre de referencia entregado por el proveedor, que puede anteceder a la última sesión. No es una serie histórica ni un rendimiento diario confirmado.',columns:['Emisora','Precio (MXN)','Cierre de referencia (MXN)','Variación (%)','Fecha observada'],rows:changes.map(item=>[item.name,format(item.price),format(item.previousPrice),format(item.change),item.observedAt])}] : [])] : [],
         sourceLinks:quotes.map(item=>({label:'Yahoo Finance · '+item.symbol,url:item.sourceUrl})),watchlist:[...warnings,'Las cotizaciones pueden corresponder al último cierre disponible. Confirmar moneda, comisiones y vigencia antes de utilizarlas.']
     });
+    const cleanBasis=(row,group,stage)=>{
+        const raw=row?.level || row?.basis || group?.level || stage;
+        return /no disponible en esta consulta nacional/i.test(String(raw || '')) ? stage : raw;
+    };
+    const normalizedCadence=value=>{
+        const raw=String(value || '').toLowerCase();
+        if(raw==='monthly') return 'monthly';
+        if(raw==='annual') return 'annual';
+        if(raw==='auction') return 'auction';
+        if(raw.includes('weekly')) return 'weekly';
+        return 'daily';
+    };
+    const repairMarketNames=row=>(row?.markets || [row?.market || 'Referencia estatal'])
+        .map(m => String(m || '')
+            .replace(/Torre\uFFFDn/gi, 'Torreón').replace(/Trevi\uFFFDo/gi, 'Treviño')
+            .replace(/Le\uFFFDn/gi, 'León').replace(/Ray\uFFFDn/gi, 'Rayón')
+            .replace(/G\uFFFDmez/gi, 'Gómez').replace(/distribuci\uFFFDn/gi, 'distribución')
+            .replace(/Frigor\uFFFDfico/gi, 'Frigorífico').replace(/Guti\uFFFDrrez/gi, 'Gutiérrez')
+            .replace(/L\uFFFDpez/gi, 'López').replace(/M\uFFFDdulo/gi, 'Módulo')
+            .replace(/Quer\uFFFDtaro/gi, 'Querétaro').replace(/Potos\uFFFD/gi, 'Potosí')
+            .replace(/Culiac\uFFFDn/gi, 'Culiacán').replace(/Obreg\uFFFDn/gi, 'Obregón')
+            .replace(/Malibr\uFFFDn/gi, 'Malibrán').replace(/M\uFFFDrida/gi, 'Mérida'))
+        .join('; ');
     const species=[['pork','Cerdo','MXN/kg vivo','Ganado en pie'],['beef','Res','MXN/kg vivo','Ganado en pie'],['chicken','Pollo','MXN/kg','Mayoreo'],['egg','Huevo','MXN/kg','Mayoreo']];
     const links=new Map();
     const proteinVisuals=[];
@@ -80,7 +125,7 @@ function buildMexicoReports({macro,bmv,proteins,sourceErrors=[]},time=new Date()
         const cohorts=new Map();
         for(const {state} of catalog.STATE_GRAIN_PRODUCTION) {
             const row=states.get(state);if(!row) continue;
-            const basis=row.level || row.basis || group.level || stage;
+            const basis=cleanBasis(row,group,stage);
             const unit=row.unit || (/canal/i.test(basis) ? 'MXN/kg canal' : /pie|vivo/i.test(basis) ? 'MXN/kg vivo' : 'MXN/kg');
             const period=row.cadence==='monthly' ? row.date.slice(0,7) : row.date;
             const key=JSON.stringify([basis,unit,period,row.cadence || 'sin frecuencia declarada']);
@@ -97,7 +142,7 @@ function buildMexicoReports({macro,bmv,proteins,sourceErrors=[]},time=new Date()
             const ageDays = Math.floor((time.getTime() - Date.parse(row.date)) / 86_400_000);
             const staleTag = Number.isFinite(ageDays) && ageDays > 30 ? ' · rezagado (>30d)' : '';
             const period=(row.cadence==='monthly' ? row.date.slice(0,7)+' (mensual)' : row.date+(/weekly/.test(row.cadence || '') ? ' (fuente semanal)' : ''))+staleTag;
-            const basis=row.level || row.basis || group.level || stage;
+            const basis=cleanBasis(row,group,stage);
             const priceUnit=row.unit || (/canal/i.test(basis) ? 'MXN/kg canal' : /pie|vivo/i.test(basis) ? 'MXN/kg vivo' : 'MXN/kg');
             const cleanMarkets = (row.markets || [row.market || 'Referencia estatal'])
                 .map(m => String(m || '')
@@ -122,7 +167,7 @@ function buildMexicoReports({macro,bmv,proteins,sourceErrors=[]},time=new Date()
         dailyReferences:species.flatMap(([id,name,defaultUnit,stage])=>{
             const group=proteins?.prices?.[id] || {};
             return catalog.STATE_GRAIN_PRODUCTION.map(({state})=>{
-                const row=group.states?.find(item=>item.state===state),basis=row?.level || row?.basis || group.level || stage;
+                const candidate=group.states?.find(item=>item.state===state),row=candidate && finite(candidate.price) && candidate.price>0 && isoDate(candidate.date) && candidate.date<=today ? candidate : null,basis=cleanBasis(row,group,stage);
                 const unit=row?.unit || (/canal/i.test(basis) ? 'MXN/kg canal' : /pie|vivo/i.test(basis) ? 'MXN/kg vivo' : defaultUnit);
                 const markets=(row?.markets || [row?.market || 'Referencia estatal'])
                     .map(m => String(m || '')
@@ -136,6 +181,15 @@ function buildMexicoReports({macro,bmv,proteins,sourceErrors=[]},time=new Date()
                         .replace(/Malibr\uFFFDn/gi, 'Malibrán').replace(/M\uFFFDrida/gi, 'Mérida'))
                     .join('; ');
                 return {label:proteinReferenceLabel([name,state,basis,markets,row?.source || group.source || (id==='pork' ? 'Porcicultura.com' : 'SNIIM')]),unit,points:row && !/monthly|weekly|annual/.test(row.cadence || '') ? [{date:row.date,value:row.price}] : []};
+            });
+        }),
+        sessionObservations:species.flatMap(([id,name,defaultUnit,stage])=>{
+            const group=proteins?.prices?.[id] || {};
+            return catalog.STATE_GRAIN_PRODUCTION.map(({state})=>{
+                const candidate=group.states?.find(item=>item.state===state),row=candidate && finite(candidate.price) && candidate.price>0 && isoDate(candidate.date) && candidate.date<=today ? candidate : null,basis=cleanBasis(row,group,stage);
+                const unit=row?.unit || (/canal/i.test(basis) ? 'MXN/kg canal' : /pie|vivo/i.test(basis) ? 'MXN/kg vivo' : defaultUnit);
+                const source=row?.source || group.source || (id==='pork' ? 'Porcicultura.com' : 'SNIIM');
+                return {label:proteinReferenceLabel([name,state,basis,repairMarketNames(row),source]),unit,source,cadence:normalizedCadence(row?.cadence),points:row ? [{date:row.date,value:row.price}] : []};
             });
         }),
         objective:'Identificar referencias comparables para compras de res, cerdo, pollo y huevo por entidad y etapa comercial.',
@@ -176,7 +230,7 @@ function mergeSourceInput(current,previous,key) {
         for(const item of fresh || [])if(valid(item))values.set(identity(item),item);
         return [...values.values()];
     };
-    if(key==='macro')return {...current,indicators:merge(current.indicators,previous.indicators,item=>(item.id || item.label)+'|'+item.unit,item=>finite(item?.value))};
+    if(key==='macro')return {...current,indicators:merge(current.indicators,previous.indicators,item=>(item.id || item.label)+'|'+item.unit,item=>finite(item?.value)),coyuntura:merge(current.coyuntura,previous.coyuntura,item=>(item.id || item.seriesId || item.label)+'|'+item.unit,item=>finite(item?.value))};
     if(key==='bmv'){
         const freshIpc = finite(current.ipc?.price) && current.ipc.price > 0 ? current.ipc : (previous.ipc ? { ...previous.ipc, quoteStatus: 'preserved' } : null);
         return { ...current, ipc: freshIpc, bmv: merge(current.bmv, previous.bmv, item => (item.symbol || item.name) + '|' + item.currency, item => finite(item?.price) && item.price > 0) };
@@ -189,7 +243,7 @@ function mergeSourceInput(current,previous,key) {
     }
     return {...current,prices};
 }
-function createMexicoReports({reportStore=store,loaders={macro:()=>require('./mexico-macro').getMexicoMacro(),bmv:()=>require('../routes/market').getBmvMarket(),proteins:()=>require('../lib/sniim-first-sale-service').getFirstSalePrices()},editorial=require('../ai/executive-report-agent').executiveReportAgent,now=()=>new Date(),sourceTimeoutMs=30000}={}) {
+function createMexicoReports({reportStore=store,loaders={macro:()=>require('./mexico-macro').getMexicoMacro(),bmv:()=>require('../routes/market').getBmvMarket(),proteins:()=>require('../lib/sniim-first-sale-service').getFirstSalePrices({force:true})},editorial=require('../ai/executive-report-agent').executiveReportAgent,now=()=>new Date(),sourceTimeoutMs=30000}={}) {
     let work;const pending=new Map();
     async function collect(key,load) {
         if(!pending.has(key)) {const promise=Promise.resolve().then(load).finally(()=>pending.delete(key));pending.set(key,promise);}
@@ -201,7 +255,7 @@ function createMexicoReports({reportStore=store,loaders={macro:()=>require('./me
         if(work) return work;
         work=(async()=>{
             const entries=Object.entries(loaders),results=await Promise.allSettled(entries.map(([key,load])=>collect(key,load))),input={sourceErrors:[]};
-            results.forEach((result,i)=>{const key=entries[i][0];if(result.status==='fulfilled') {input[key]=result.value;const usable=key==='macro' ? result.value?.indicators?.some(item=>finite(item.value)) : key==='bmv' ? result.value?.bmv?.some(item=>finite(item.price)) : Object.values(result.value?.prices || {}).some(product=>product.states?.some(row=>finite(row.price)));if(!usable) input.sourceErrors.push(key);} else input.sourceErrors.push(key);});
+            results.forEach((result,i)=>{const key=entries[i][0];if(result.status==='fulfilled') {input[key]=result.value;const usable=key==='macro' ? (result.value?.indicators?.some(item=>finite(item.value)) || result.value?.coyuntura?.some(item=>finite(item.value))) : key==='bmv' ? result.value?.bmv?.some(item=>finite(item.price)) : Object.values(result.value?.prices || {}).some(product=>product.states?.some(row=>finite(row.price)));if(!usable) input.sourceErrors.push(key);} else input.sourceErrors.push(key);});
             const time=now(),previous=await reportStore.load().catch(()=>null);
             for(const key of ['macro','bmv','proteins'])input[key]=mergeSourceInput(input.sourceErrors.includes(key)?null:input[key],previous?.sourceInputs?.[key],key);
             const dependency={mx_overview:'macro',mx_bolsa:'bmv',mx_proteins:'proteins'};
@@ -210,7 +264,7 @@ function createMexicoReports({reportStore=store,loaders={macro:()=>require('./me
                 const base=failed && prior ? prior : report;
                 const preserved=failed && Boolean(prior || input[key]);
                 const partial=key && (input[key]?.indicators || input[key]?.bmv || Object.values(input[key]?.prices || {}).flatMap(item=>item.states || [])).some(item=>item.quoteStatus==='preserved');
-                return {...withPreviousDailyEvidence(base,prior),dataStatus:{state:preserved?'preserved':failed||partial?'partial':'updated',lastSuccessfulAt:preserved ? prior?.dataStatus?.lastSuccessfulAt || prior?.generatedAt || '' : time.toISOString(),attemptedAt:time.toISOString()}};
+                return {...withPreviousDailyEvidence(base,prior,{appendUnmatched:base.key!=='mx_proteins'}),dataStatus:{state:preserved?'preserved':failed||partial?'partial':'updated',lastSuccessfulAt:preserved ? prior?.dataStatus?.lastSuccessfulAt || prior?.generatedAt || '' : time.toISOString(),attemptedAt:time.toISOString()}};
             });
             const expiresAt=input.sourceErrors.length && !previous ? new Date(time.getTime()+60000).toISOString() : input.sourceErrors.length && previous ? new Date(time.getTime()+15*60000).toISOString() : nextReportRefreshAt(time).toISOString();
             const enriched=await editorial.enrich(reports,{area:'México'});

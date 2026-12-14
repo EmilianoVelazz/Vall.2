@@ -440,7 +440,7 @@ function ReportCauses({ annex }) {
       <h4>{group.label}</h4>
       <dl><div><dt>{t('De dónde viene')}</dt><dd>{group.origin}</dd></div><div><dt>{t('Posibles causas por contrastar')}</dt><dd>{group.factors}</dd></div><div><dt>{t('Qué verificar')}</dt><dd>{group.check}</dd></div></dl>
       <ReportTables report={{ tables: [{ title: t('Movimiento e impacto posible'), columns: [t('Referencia'), t('Cambio observado'), t('Consecuencias posibles')], rows: (group.rows || []).map(row => [row.reference, row.movement + '\n' + row.values, row.impact]) }] }} />
-      {group.link && <a className="erh-cause-method" href={group.link.url} target="_blank" rel="noreferrer">{t('Base del mecanismo')}: {group.link.label}<i className="fas fa-arrow-up-right-from-square" aria-hidden="true" /></a>}
+      {group.link && evidenceUrl(group.link.url) && <a className="erh-cause-method" href={evidenceUrl(group.link.url)} target="_blank" rel="noopener noreferrer">{t('Base del mecanismo')}: {group.link.label}<i className="fas fa-arrow-up-right-from-square" aria-hidden="true" /></a>}
     </section>)}
   </div>;
 }
@@ -458,13 +458,22 @@ function ReportMlOutlook({ outlook, prefix = 'erh-document' }) {
     `${item.lastValue ?? '—'} → ${item.projectedValue ?? '—'} ${item.unit || ''}`,
     `${item.changePct >= 0 ? '+' : ''}${item.changePct}%${item.probUpPct != null ? ` (${item.probUpPct}% alza)` : ''}`,
     item.low != null && item.high != null ? `[${item.low}, ${item.high}]` : '—',
-    `${item.maeImprovementPct != null ? `+${item.maeImprovementPct}% MAE` : '—'}${item.directionalAccuracyPct != null ? ` · ${item.directionalAccuracyPct}% dir.` : ''}`,
+    `${item.maeImprovementPct != null ? `${t('Mejora MAE')} ${item.maeImprovementPct >= 0 ? '+' : ''}${item.maeImprovementPct}%` : '—'}${item.directionalAccuracyPct != null ? ` · ${item.directionalAccuracyPct}% dir.` : ''}`,
   ]);
   return <section id={prefix + '-ml-outlook'} className="erh-document-block erh-block-ml-outlook" aria-labelledby={prefix + '-heading-ml-outlook'} tabIndex={-1}>
     <header className="erh-block-heading"><span>ML</span><h3 id={prefix + '-heading-ml-outlook'}>{t(outlook.title || 'Señales cuantitativas ML')}</h3><small>{forecasts.length} {t(forecasts.length === 1 ? 'horizonte validado' : 'horizontes validados')}</small></header>
     <p className="erh-coverage-note">{t(outlook.scopeNote)}</p>
     {rows.length > 0 && <ReportTables report={{ tables: [{ title: t('Pronósticos ML vigentes (walk-forward sin fuga)'), columns: [t('Serie / plaza'), t('Horizonte y objetivo'), t('Último → proyección'), t('Cambio esp.'), t('Banda'), t('Validación histórica')], rows }] }} />}
-    {multivariate.length > 0 && <div className="erh-session-context"><section><h4>{t('Transmisión multivariable Ridge-ARX')}</h4><ul>{multivariate.map(mv => <li key={mv.id || mv.target}><strong>{mv.label}</strong> ({mv.target}): {t('impulsores')} {(mv.drivers || []).join(', ')}{mv.maeImprovementPct != null ? ` · +${mv.maeImprovementPct}% MAE` : ''}.</li>)}</ul></section></div>}
+    {multivariate.length > 0 && <div className="erh-session-context"><section><h4>{t('Transmisión multivariable Ridge-ARX')}</h4><ul>{multivariate.map(mv => <li key={mv.id || mv.target}><strong>{mv.label}</strong> ({mv.target}): {t('impulsores')} {(mv.drivers || []).join(', ')}{mv.maeImprovementPct != null ? ` · ${t('Mejora MAE')} ${mv.maeImprovementPct >= 0 ? '+' : ''}${mv.maeImprovementPct}%` : ''}{mv.targetDate ? ` · ${t('Objetivo')}: ${mv.targetDate}` : ''}.</li>)}</ul></section></div>}
+    {outlook.prospectiveSummary && <section className="erh-session-context" aria-label={t('Desempeño observado de ML')}><div><h4>{t('Desempeño observado de ML')}</h4><p>{t(outlook.prospectiveSummary.note)}</p><p>{outlook.prospectiveSummary.modelVersion} · {outlook.prospectiveSummary.checkedAt?.slice(0, 10)}{outlook.prospectiveSummary.origin === 'local_prospective_journal' ? ` · ${t('Seguimiento local')}` : ''}</p>
+      <ReportTables report={{ tables: [{ title: t('Resultados reales evaluados'), columns: [t('Medida'), t('Resultado')], rows: [
+        [t('Pronósticos evaluados'), String(outlook.prospectiveSummary.evaluated)],
+        [t('Resultados con dirección evaluable'), String(outlook.prospectiveSummary.directionalEvaluations ?? '—')],
+        [t('Acierto direccional observado'), outlook.prospectiveSummary.directionalHitRatePct != null ? `${outlook.prospectiveSummary.directionalHitRatePct}%` : '—'],
+        [t('Mejora del error frente a referencia simple'), outlook.prospectiveSummary.baselineImprovementPct != null ? `${outlook.prospectiveSummary.baselineImprovementPct >= 0 ? '+' : ''}${outlook.prospectiveSummary.baselineImprovementPct}%` : '—'],
+        [t('Cobertura observada de la banda 80%'), outlook.prospectiveSummary.conformal80CoveragePct != null ? `${outlook.prospectiveSummary.conformal80CoveragePct}%` : '—'],
+      ] }] }} /><p>{t('Una mejora negativa indica más error que la referencia simple. Estos resultados son distintos de la validación histórica.')}</p>
+    </div></section>}
     {anomalies.length > 0 && <div className="erh-session-context"><section><h4>{t('Anomalías estadísticas detectadas')}</h4><ul>{anomalies.map((an, idx) => <li key={idx}>{an.detail || `${an.metric} (${an.date}): ${an.returnPct}%`}</li>)}</ul></section></div>}
   </section>;
 }
@@ -493,7 +502,7 @@ export function ReportReader({ report, prefix = 'erh-document' }) {
 
   if (!hasPublishedReportData(complete)) return <p role="status" className="erh-history-method">{t('No hay datos publicados para este informe.')}</p>;
   if (complete.newsExecutive) return <FinancialNewsBrief model={complete} report={report} prefix={prefix} />;
-  if (complete.panorama) return <PanoramaReader model={complete} report={report} prefix={prefix} renderPart={(part, childPrefix) => <ReportReader report={part} prefix={childPrefix} />} />;
+  if (complete.panorama) return <PanoramaReader model={complete} report={report} prefix={prefix} mlOutlook={<ReportMlOutlook outlook={report.mlOutlook} prefix={prefix} />} renderPart={(part, childPrefix) => <ReportReader report={part} prefix={childPrefix} />} />;
 
   const blocks = reportReaderOrder(daily.focusedMarket && isWeekly ? daily.blocks : outline);
   const weekly = isWeekly ? daily : null;

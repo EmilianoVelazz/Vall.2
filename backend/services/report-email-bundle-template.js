@@ -14,13 +14,14 @@ const COPY={
  ja:{heading:'レポートをひとつのメールに。',intro:'VALLNEWSのレポートをひとつのメールにまとめました。',guide:'各レポートは個別のPDFとして添付されています。元の基準日時は目次に記載しています。',index:'今回のレポート',files:'添付PDF',cut:'基準日時',test:'書式のテスト',testNote:'このテストでは保存済みの版を使用しています。データの利用前に基準日時をご確認ください。',missing:'基準日時なし',footer:'意思決定にグローバルな視点を。'},
 };
 function buildReportBundleEmail({reports,language='es',testMode=false}){
- const {t,locale}=reportLabels(language),copy=COPY[language]||COPY.es,signature=buildReportSignature({language});
+ const {t,locale}=reportLabels(language),copy={...(COPY[language]||COPY.es)},signature=buildReportSignature({language});
  const format=new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeStyle:'short',timeZone:'America/Mexico_City'});
  const cut=report=>Number.isFinite(Date.parse(report.generatedAt)) ? format.format(new Date(report.generatedAt))+' · CDMX' : copy.missing;
  const healthDetails=report=>reportHealthEmailDetails(report.health,t);
  const areaKeys=[...new Set(reports.map(item=>item.area))],areas=areaKeys.map(area=>t(collections[area]?.label||area));
  const confidential=reports.some(item=>item.executive?.personalization?.confidentiality==='confidential');
  const classification=t(confidential?'Confidencial':'Uso interno');
+ if(reports.some(item=>item.volume?.total>1))copy.guide=t('Edición en tomos de hasta 25 páginas. Se conservan todas las páginas originales.');
  const count=reports.length,subject=`${testMode?'[PRUEBA] ':''}VALLNEWS · ${t('Informes ejecutivos')} · ${count} PDF`;
  const groups=areaKeys.map(area=>{
   const entries=reports.filter(item=>item.area===area);

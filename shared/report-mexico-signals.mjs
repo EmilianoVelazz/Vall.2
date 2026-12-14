@@ -4,11 +4,19 @@ const numeric=value=>{const text=String(value ?? '').replace(/,/g,'').trim();ret
 export function mexicoSignals(key,{results,references,visuals,weekly},translate=value=>value){
  const text=(pattern,parameters={})=>String(translate(pattern)).replace(/\{(\w+)\}/g,(match,key)=>String(parameters[key] ?? match));
  const signals=[],period=weekly ? 'week' : 'day';
- if(key==='mx_overview')for(const row of results[0]?.rows || []){
-  const value=numeric(row[1]);if(value===null)continue;
-  const scale=row[0]==='Remesas recibidas' ? 1e9 : row[2]==='personas' ? 1e6 : 1,unit=scale===1e9 ? 'mil millones USD' : scale===1e6 ? 'millones de personas' : row[2];
-  const prior=String(row[4]).match(/^([\d,.]+) \((\d{4})\)$/),previous=prior && numeric(prior[1]),previousLabel=previous!==null && prior ? number(previous/scale)+' ('+prior[2]+')' : row[4];
-  signals.push({label:text(row[0]),value:number(value/scale),unit:text(unit),period:row[3],detail:text('Anterior publicado: {value} · Cambio: {change}',{value:previousLabel,change:row[5]}),tone:'neutral'});
+ if(key==='mx_overview'){
+  const coyunturaTable=results.find(table=>table.title.startsWith('Coyuntura macroeconómica'));
+  for(const row of coyunturaTable?.rows || []){
+   if(!/Inflación anual INPC general|Tasa objetivo Banxico|IGAE/i.test(row[0]))continue;
+   signals.push({label:text(row[0]),value:String(row[1]),unit:text(row[2]),period:row[3],detail:text('Anterior publicado: {value} · Cambio: {change}',{value:row[4],change:row[5]}),tone:'neutral'});
+  }
+  const annualTable=results.find(table=>table.title.startsWith('Economía nacional'));
+  for(const row of annualTable?.rows || []){
+   const value=numeric(row[1]);if(value===null)continue;
+   const scale=row[0]==='Remesas recibidas' ? 1e9 : row[2]==='personas' ? 1e6 : 1,unit=scale===1e9 ? 'mil millones USD' : scale===1e6 ? 'millones de personas' : row[2];
+   const prior=String(row[4]).match(/^([\d,.]+) \((\d{4})\)$/),previous=prior && numeric(prior[1]),previousLabel=previous!==null && prior ? number(previous/scale)+' ('+prior[2]+')' : row[4];
+   signals.push({label:text(row[0]),value:number(value/scale),unit:text(unit),period:row[3],detail:text('Anterior publicado: {value} · Cambio: {change}',{value:previousLabel,change:row[5]}),tone:'neutral'});
+  }
  }
  if(key==='mx_bolsa'){
   const stocks=references.filter(item=>item.unit==='MXN por acción' && item.periods[period]),groups=new Map();
@@ -33,6 +41,6 @@ export function mexicoSignals(key,{results,references,visuals,weekly},translate=
   const product=visual.mexicoWindow==='mining' ? text('Minería') : text(visual.title.split(' · ')[0]);
   signals.push({label:visual.mexicoSelection ? text('{product} · participación de {state}',{product,state:leader.state}) : text('{product} · entidad principal',{product}),value:number(leader.value/total*100),unit:text('% del total registrado'),period:visual.periodLabel,detail:text('{state} · {value} {unit}. Participación en la suma de entidades con dato.',{state:leader.label,value:number(leader.value),unit:text(visual.unit)}),tone:'neutral'});
  }
- if(key==='mx_overview'){const priority=item=>/crecimiento.*PIB|PIB.*crecimiento|crecimiento real/i.test(item.label) ? 0 : /inflaci[oó]n/i.test(item.label) ? 1 : /remesas/i.test(item.label) ? 2 : /desemple|desocup/i.test(item.label) ? 3 : 4;return signals.sort((a,b)=>priority(a)-priority(b)).slice(0,3);}
+ if(key==='mx_overview'){const priority=item=>/Inflación anual INPC general/i.test(item.label) ? 0 : /Tasa objetivo Banxico/i.test(item.label) ? 1 : /IGAE/i.test(item.label) ? 2 : /crecimiento.*PIB|PIB.*crecimiento|crecimiento real/i.test(item.label) ? 3 : /inflaci[oó]n/i.test(item.label) ? 4 : /remesas/i.test(item.label) ? 5 : /desemple|desocup/i.test(item.label) ? 6 : 7;return signals.sort((a,b)=>priority(a)-priority(b)).slice(0,3);}
  return signals;
 }

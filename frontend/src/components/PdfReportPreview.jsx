@@ -6,11 +6,12 @@ import {useReportText} from '../lib/reportLocale.jsx';
 import {readReportPosition,saveReportPosition} from '../lib/reportReadingMemory.js';
 import ReportControlIcon from './ReportControlIcon.jsx';
 import ReportLoadingState from './ReportLoadingState.jsx';
+import {reportVolumeRanges,REPORT_VOLUME_PAGES} from '../../../shared/report-volumes.mjs';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 const searchText=value=>String(value).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toLocaleLowerCase();
 
-export default function PdfReportPreview({ url, title,accountEmail='',readingKey='' }) {
+export default function PdfReportPreview({ url, title,accountEmail='',readingKey='',segmentPages=false }) {
   const t=useReportText();
   const viewportRef = useRef(null);
   const viewerRef = useRef(null),searchInputRef=useRef(null),searchButtonRef=useRef(null);
@@ -33,8 +34,12 @@ export default function PdfReportPreview({ url, title,accountEmail='',readingKey
   const [searchOpen,setSearchOpen]=useState(false),[fullscreen,setFullscreen]=useState(false);
   const searchRequest=useRef(null),textCache=useRef(new Map());
   const positionReady=useRef('');
+  const volumes=segmentPages ? reportVolumeRanges(pdf?.numPages || 0) : [];
+  const segmented=volumes.length>1;
+  const volume=segmented ? volumes[Math.floor((pageNumber-1)/REPORT_VOLUME_PAGES)] : {number:1,firstPage:1,lastPage:pdf?.numPages || 1,pageCount:pdf?.numPages || 1};
+  const localPage=pageNumber-volume.firstPage+1;
   useEffect(()=>{if(pdf && accountEmail && readingKey && positionReady.current===accountEmail+'|'+readingKey)saveReportPosition(accountEmail,readingKey,{page:pageNumber,zoom});},[pdf,pageNumber,zoom,accountEmail,readingKey]);
-  useEffect(()=>{setPageInput(String(pageNumber));},[pageNumber]);
+  useEffect(()=>{setPageInput(String(localPage));},[localPage]);
   useEffect(()=>{if(searchOpen)searchInputRef.current?.focus();},[searchOpen]);
   useEffect(()=>{
     const changed=()=>setFullscreen(document.fullscreenElement===viewerRef.current);
@@ -136,15 +141,15 @@ export default function PdfReportPreview({ url, title,accountEmail='',readingKey
     finally{if(searchRequest.current===controller){searchRequest.current=null;setSearching(false);}}
   };
 
-  const jumpToPage=()=>{const number=Number(pageInput);if(pdf && Number.isInteger(number) && number>=1 && number<=pdf.numPages)setPageNumber(number);else setPageInput(String(pageNumber));};
+  const jumpToPage=()=>{const number=Number(pageInput);if(pdf && Number.isInteger(number) && number>=1 && number<=volume.pageCount)setPageNumber(volume.firstPage+number-1);else setPageInput(String(localPage));};
   const handleViewerKeyDown = event => {
     if (!pdf || ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target?.tagName)) return;
     if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
       event.preventDefault();
-      setPageNumber(value => Math.max(1, value - 1));
+      setPageNumber(value => Math.max(volume.firstPage, value - 1));
     } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
       event.preventDefault();
-      setPageNumber(value => Math.min(pdf.numPages, value + 1));
+      setPageNumber(value => Math.min(volume.lastPage, value + 1));
     } else if (event.key === '+' || event.key === '=') {
       event.preventDefault();
       setZoom(value => Math.min(2, Number((value + 0.25).toFixed(2))));
@@ -154,10 +159,11 @@ export default function PdfReportPreview({ url, title,accountEmail='',readingKey
     }
   };
   return <section className="erh-pdf-viewer" ref={viewerRef} onKeyDown={handleViewerKeyDown} aria-label={`${t('Vista previa PDF de')} ${title}`}>
+    {segmented && <div className="erh-pdf-volume-bar"><label>{t('Tomo')} <select aria-label={t('Seleccionar tomo')} value={volume.number} onChange={event=>setPageNumber(volumes[Number(event.target.value)-1].firstPage)}>{volumes.map(item=><option key={item.number} value={item.number}>{t('Tomo')} {item.number} / {volumes.length}</option>)}</select></label><span>{t('Páginas originales')} {volume.firstPage}-{volume.lastPage} / {pdf.numPages}</span></div>}
     <div className="erh-pdf-toolbar">
-      <div className="erh-pdf-pagination"><button type="button" title={t('Página anterior del PDF')} aria-label={t("Página anterior del PDF")} disabled={!pdf || pageNumber <= 1} onClick={() => setPageNumber(value => Math.max(1,value - 1))}><ReportControlIcon name="previous" /></button>
-        <form className="erh-pdf-jump" onSubmit={event=>{event.preventDefault();jumpToPage();}}><label><span>{t('Página')}</span><input aria-label={t('Número de página del PDF')} type="number" inputMode="numeric" min="1" max={pdf?.numPages || 1} step="1" required value={pageInput} disabled={!pdf} onChange={event=>setPageInput(event.target.value)} onBlur={jumpToPage} /></label><span>/ {pdf?.numPages || '…'}</span></form>
-        <button type="button" title={t('Página siguiente del PDF')} aria-label={t("Página siguiente del PDF")} disabled={!pdf || pageNumber >= pdf.numPages} onClick={() => setPageNumber(value => Math.min(pdf.numPages,value + 1))}><ReportControlIcon name="next" /></button><span className="erh-pdf-page-text" aria-live="polite">{t('Página')} {pageNumber} / {pdf?.numPages || '…'}</span></div>
+      <div className="erh-pdf-pagination"><button type="button" title={t('Página anterior del PDF')} aria-label={t("Página anterior del PDF")} disabled={!pdf || pageNumber <= volume.firstPage} onClick={() => setPageNumber(value => Math.max(volume.firstPage,value - 1))}><ReportControlIcon name="previous" /></button>
+        <form className="erh-pdf-jump" onSubmit={event=>{event.preventDefault();jumpToPage();}}><label><span>{t('Página')}</span><input aria-label={t('Número de página del PDF')} type="number" inputMode="numeric" min="1" max={volume.pageCount} step="1" required value={pageInput} disabled={!pdf} onChange={event=>setPageInput(event.target.value)} onBlur={jumpToPage} /></label><span>/ {pdf ? volume.pageCount : '…'}</span></form>
+        <button type="button" title={t('Página siguiente del PDF')} aria-label={t("Página siguiente del PDF")} disabled={!pdf || pageNumber >= volume.lastPage} onClick={() => setPageNumber(value => Math.min(volume.lastPage,value + 1))}><ReportControlIcon name="next" /></button><span className="erh-pdf-page-text" aria-live="polite">{t('Página')} {localPage} / {pdf ? volume.pageCount : '…'}</span></div>
       <div className="erh-pdf-utilities"><button ref={searchButtonRef} type="button" className="erh-pdf-search-toggle" title={t('Buscar en el PDF')} aria-label={t('Buscar en el PDF')} aria-expanded={searchOpen} aria-controls={searchId} disabled={!pdf} onClick={()=>setSearchOpen(value=>!value)}><ReportControlIcon name="search" /></button><span className="erh-pdf-tool-divider" aria-hidden="true" /><button type="button" aria-label={t("Reducir zoom del PDF")} disabled={!pdf || zoom <= .75} onClick={() => setZoom(value => Math.max(.75, value - .25))}>−</button>
         <button type="button" aria-label={t("Ajustar PDF al ancho")} disabled={!pdf} onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
         <button type="button" aria-label={t("Aumentar zoom del PDF")} disabled={!pdf || zoom >= 2} onClick={() => setZoom(value => Math.min(2, value + .25))}>+</button>{document.fullscreenEnabled && <><span className="erh-pdf-tool-divider" aria-hidden="true" /><button type="button" aria-label={t(fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa')} title={t(fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa')} disabled={!pdf} onClick={()=>{const action=fullscreen ? document.exitFullscreen() : viewerRef.current.requestFullscreen();void action.catch(()=>{});}}><ReportControlIcon name={fullscreen ? 'compress' : 'expand'} /></button></>}</div>
@@ -166,11 +172,11 @@ export default function PdfReportPreview({ url, title,accountEmail='',readingKey
       <form onSubmit={search}><label><input ref={searchInputRef} type="search" aria-label={t('Buscar referencia en el PDF')} placeholder={t('Buscar en el PDF')} maxLength={120} minLength={2} required value={query} disabled={!pdf} onChange={event=>setQuery(event.target.value)} /></label><button type="submit" disabled={!pdf || searching || searchText(query).length<2}>{t(searching ? 'Buscando…' : 'Buscar')}</button>{searching && <button type="button" onClick={()=>searchRequest.current?.abort()}>{t('Cancelar búsqueda')}</button>}<button type="button" aria-label={t('Cerrar búsqueda')} onClick={()=>{setSearchOpen(false);searchButtonRef.current?.focus();}}><ReportControlIcon name="close" /></button></form>
       {searchError && <p role="alert">{searchError}</p>}
       <div role="status" aria-live="polite">{searched && <p>{t('Búsqueda')}: “{searched}” · {matches.length} {t(matches.length===1 ? 'página encontrada' : 'páginas encontradas')}{!matches.length ? ' · '+t('Prueba otro nombre o abreviatura.') : ''}</p>}</div>
-      {matches.length>0 && <nav aria-label={t('Resultados de búsqueda en el PDF')}>{matches.map(number=><button key={number} type="button" aria-current={pageNumber===number ? 'page' : undefined} onClick={()=>setPageNumber(number)}>{t('Página')} {number}</button>)}</nav>}
+      {matches.length>0 && <nav aria-label={t('Resultados de búsqueda en el PDF')}>{matches.map(number=><button key={number} type="button" aria-current={pageNumber===number ? 'page' : undefined} onClick={()=>setPageNumber(number)}>{segmented?`${t('Tomo')} ${Math.floor((number-1)/REPORT_VOLUME_PAGES)+1} · `:''}{t('Página')} {segmented?(number-1)%REPORT_VOLUME_PAGES+1:number}</button>)}</nav>}
     </div>}
     <div className="erh-pdf-viewport" ref={viewportRef} tabIndex={0} aria-label={t('Página del PDF; desplázate para revisar el documento')}>
       {error ? <p className="erh-pdf-notice" role="alert">{error}</p> : rendering && <ReportLoadingState variant="pdf" className="erh-pdf-notice" message={t('Preparando la página…')} />}
-      <canvas ref={canvasRef} aria-label={`${t('Página')} ${pageNumber} / ${pdf?.numPages || '…'} · PDF`} hidden={Boolean(error)} style={{ visibility: rendering ? 'hidden' : 'visible' }} />
+      <canvas ref={canvasRef} aria-label={`${t('Página')} ${localPage} / ${pdf ? volume.pageCount : '…'}${segmented?` · ${t('Tomo')} ${volume.number}`:''} · PDF`} hidden={Boolean(error)} style={{ visibility: rendering ? 'hidden' : 'visible' }} />
       <p className="erh-pdf-page-text">{pageText}</p>
     </div>
   </section>;

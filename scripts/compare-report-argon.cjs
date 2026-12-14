@@ -10,7 +10,7 @@ const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value)).di
 const escape=value=>String(value ?? '').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 function usageOf(value){return Object.fromEntries(['promptTokenCount','candidatesTokenCount','thoughtsTokenCount','cachedContentTokenCount','totalTokenCount'].map(key=>[key,Number(value?.[key] || 0)]));}
 function estimateCost(model,usage){
- const rate=model==='gemini-4-argon' ? {input:2,output:10,cached:.1} : {input:2,output:12,cached:.2};
+ const rate=model==='gemini-4-carbon' ? {input:2,output:10,cached:.1} : {input:2,output:12,cached:.2};
  const cached=Math.min(usage.promptTokenCount,usage.cachedContentTokenCount);
  return ((usage.promptTokenCount-cached)*rate.input+cached*rate.cached+(usage.candidatesTokenCount+usage.thoughtsTokenCount)*rate.output)/1e6;
 }
@@ -51,7 +51,7 @@ async function main(){
  const selections=[{id:'bolsa',area:'Finanzas',key:'equities',snapshot:finance},{id:'divisas',area:'Finanzas',key:'fx',snapshot:finance},{id:'granos',area:'Mercados',key:'grains',snapshot:markets}];
  const samples=selections.map(({snapshot,...sample})=>{const report=structuredClone(snapshot.reports.find(row=>row.key===sample.key));assert(report);const previousBrief=report.executiveBrief || deterministicBrief(report);delete report.executiveBrief;return {...sample,report,previousBrief,previousMode:sample.key==='grains' ? 'deterministic reconstruction; no stored executiveBrief' : 'stored '+previousBrief.mode};});
  assert.equal(MODELS.pro,'gemini-3.1-pro-preview','Baseline is the pre-migration configured Pro model');
- const variants=[{id:'anterior',model:'gemini-3.1-pro-preview',tier:'pro'},{id:'argon',model:'gemini-4-argon',tier:'report'}];
+ const variants=[{id:'anterior',model:'gemini-3.1-pro-preview',tier:'pro'},{id:'argon',model:'gemini-4-carbon',tier:'report'}];
  const methodology={frozenAt:new Date().toISOString(),cases:samples.map(({report,previousBrief:_previousBrief,...sample})=>({...sample,title:report.title,cutoff:report.generatedAt,inputHash:digest(report)})),repetitions:2,models:variants,identicalPromptRequired:true,timeoutMs:45000,maxOutputTokens:32768,reasoning:{anterior:'high',argon:'medium'},fallbackDisabledForMeasurement:true,comparisonType:'Equal source/prompt/timeout/output cap with each model reasoning configuration; not a replay of the previous 15-second / 5000-token limits',costBasis:'Standard USD prices verified 2026-11-12; output includes thinking, cached input discounted; estimates exclude tax and billing rounding',qualityReview:'Editorial review against source evidence; numeric checks do not establish semantic accuracy',emailsSent:0,userRecordsWritten:0,productionChanged:false};
  await fs.writeFile(path.join(directory,'inputs.json'),JSON.stringify(samples,null,2));await fs.writeFile(path.join(directory,'methodology.json'),JSON.stringify(methodology,null,2));
  const runs=[];

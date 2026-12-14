@@ -51,6 +51,6 @@ export function equityUsdChange(reference,change,context){
   if(!quote?.points?.length)return null;
   const base=quote.points.find(item=>item.date===change.baseDate) || quote.points.filter(p=>p.date<=change.baseDate && (Date.parse(change.baseDate)-Date.parse(p.date))<=4*86400000).at(-1);
   const last=quote.points.find(item=>item.date===change.lastDate) || quote.points.filter(p=>p.date<=change.lastDate && (Date.parse(change.lastDate)-Date.parse(p.date))<=4*86400000).at(-1);
-  if(!base || !last || !Number.isFinite(base.value) || base.value<=0 || !Number.isFinite(last.value) || last.value<=0)return null;
+  if(!base || !last || (change.baseDate<change.lastDate && base.date>=last.date) || !Number.isFinite(base.value) || base.value<=0 || !Number.isFinite(last.value) || last.value<=0)return null;
   return {...change,value:((change.last/change.base)*(base.value/last.value)-1)*100,currency,fxBase:base.value,fxLast:last.value,source:quote.source,url:quote.url};
 }

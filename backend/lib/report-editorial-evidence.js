@@ -71,6 +71,12 @@ function editorialEvidence(report={}) {
    date:item.date,source:'Detector no supervisado VALLNews',
   });
  });
+ const prospective=report.mlOutlook?.prospectiveSummary;
+ if(prospective && Number.isInteger(prospective.evaluated)){
+  add('ml-prospective','Desempeño prospectivo de VALL-Proteínas',`${prospective.evaluated} resultados evaluados de la versión ${prospective.modelVersion}; ${prospective.directionalEvaluations??'sin dato'} con dirección evaluable; acierto direccional ${prospective.directionalHitRatePct??'sin dato'}%; mejora del error frente a referencia simple ${prospective.baselineImprovementPct??'sin dato'}%. ${prospective.note||''}`,{
+   date:prospective.checkedAt?.slice(0,10),source:'Auditoría prospectiva de la versión actual',
+  });
+ }
  return records.slice(0,135);
 }
 // The same bounded evidence is used for generation and freshness checks.

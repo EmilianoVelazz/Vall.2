@@ -91,7 +91,7 @@ function withDailyEvidence(report) {
     if(brief?.mode==='ai' && brief.evidenceHash===editorialFingerprint(editorialFacts(projected)))projected.executiveBrief=brief;
     return projected;
 }
-function withPreviousDailyEvidence(report,previous) {
+function withPreviousDailyEvidence(report,previous,{appendUnmatched=true}={}) {
     const current=dailyEvidence(report),prior=dailyEvidence(previous || {});
     if(!current || !prior) return withDailyEvidence(report);
     const references=new Map(current.map(item=>[JSON.stringify([item.label,item.unit]),{...item,points:[...item.points]}]));
@@ -100,7 +100,7 @@ function withPreviousDailyEvidence(report,previous) {
         if(references.has(key)) {
             const target=references.get(key),dates=new Set(target.points.map(point=>day(point.date)));
             target.points.push(...item.points.filter(point=>!dates.has(day(point.date))));
-        } else if(item.points.length) references.set(key,item);
+        } else if(appendUnmatched && item.points.length) references.set(key,item);
     }
     // Re-filter against the new cut, rather than retaining yesterday's window.
     return withDailyEvidence({...report,dailyReferences:[...references.values()]});

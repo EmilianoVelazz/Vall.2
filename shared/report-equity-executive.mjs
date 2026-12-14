@@ -66,7 +66,7 @@ export function equityExecutiveReport(report,model,{t:translate=value=>value,per
   const riskTable=levels(signals.filter(item=>['risk','yield','spread','dollar'].includes(item.role)),'Riesgo, crédito y dólar');
   const relative=references.filter(item=>item!==sp && item.returnBasis!=='total-return' && aligned(item.periods[main],mainSp)).map(item=>({label:item.label,country:item.country,value:item.periods[main].value-mainSp.value,baseDate:mainSp.baseDate,lastDate:mainSp.lastDate})).sort((a,b)=>b.value-a.value);
   const heatmapRows=[...new Map([...relative.slice(0,3),...relative.slice(-3)].map(item=>[item.label,item])).values()];
-  const heatmap=heatmapRows.length ? {type:'bar',equityHeatmap:true,title:t('Diferencia frente al S&P 500'),unit:'p. p.',bars:heatmapRows,note:t('Mayores y menores diferencias del mismo periodo frente al S&P 500. Se excluyen comparaciones con fechas distintas; positivo significa mejor desempeño relativo, no necesariamente un alza.')} : null;
+  const heatmap=heatmapRows.length ? {type:'bar',equityHeatmap:true,displayDigits:2,title:t('Diferencia frente al S&P 500'),unit:'p. p.',bars:heatmapRows,note:t('Mayores y menores diferencias del mismo periodo frente al S&P 500. Se excluyen comparaciones con fechas distintas; positivo significa mejor desempeño relativo, no necesariamente un alza.')} : null;
   const developed=equityBenchmarkChart(sp,['^NDX','^N225','^FTSE'].map(symbol=>references.find(item=>item.symbol===symbol)).filter(Boolean),{title:'Mercados desarrollados frente al S&P 500'});
   const latam=LATAM_COUNTRIES.flatMap(country=>references.filter(item=>item.country===country));
   const priceCharts=latam.filter(item=>item.returnBasis!=='total-return').map(item=>equityBenchmarkChart(sp,[item],{title:item.country+' frente al S&P 500'})).filter(Boolean);
@@ -76,7 +76,7 @@ export function equityExecutiveReport(report,model,{t:translate=value=>value,per
   const annualComparison=equityYearComparison(references,lastDate);
   const globalHistory=globalEquityComparison(references,{cutoff:report.generatedAt,benchmark:sp?.label || 'S&P 500'});
   if(globalHistory){globalHistory.equityHistoryOverview=true;globalHistory.unifiedHistory=true;globalHistory.title='Evolución de todas las bolsas · 2020 a la fecha';globalHistory.series=globalHistory.series.map(series=>{const reference=references.find(item=>item.label===series.label);return {...series,symbol:reference?.symbol || '',country:reference?.country || '',region:reference?.region || '',equityCountry:reference ? equityCountry(reference) : '',equityRegion:reference ? equityRegion(reference) : '',source:reference?.source || '',returnBasis:reference?.returnBasis || 'source-index'};});globalHistory.note+=' Cada índice conserva su metodología original: † incluye dividendos. No es un ranking de rentabilidad homogénea ni una conversión a USD.';}
-  const excludedInflation=globalHistory ? globalHistory.series.slice(1).filter(s=>(s.points.at(-1)?.value || 0)>500) : [];
+  const excludedScale=globalHistory ? globalHistory.series.slice(1).filter(s=>{const last=s.points.at(-1)?.value || 0;return last>500 || last<15;}) : [];
   const spVsGlobalChart=globalHistory ? {
     ...globalHistory,
     title: t('S&P 500 frente a todas las bolsas · 2020 a la fecha'),
@@ -85,8 +85,8 @@ export function equityExecutiveReport(report,model,{t:translate=value=>value,per
     indexBaseDate: '2020-01-02',
     indexEndDate: lastDate,
     spComparison: true,
-    series: globalHistory.series.filter((s,index)=>index===0 || (s.points.at(-1)?.value || 0)<=500),
-    note: t('Base 100 en la primera observación de cada índice desde 2020. Escala logarítmica. Trayectoria del S&P 500 frente a las bolsas mundiales')+(excludedInflation.length ? ' ('+t('se excluyen')+' '+excludedInflation.map(s=>s.label.split(' · ')[0]).join(', ')+' '+t('por distorsión inflacionaria en moneda local > 500 %; detalle de todas las series en Hoja 03')+').' : '.')
+    series: globalHistory.series.filter((s,index)=>{const last=s.points.at(-1)?.value || 0;return index===0 || (last<=500 && last>=15);}),
+    note: t('Base 100 en la primera observación de cada índice desde 2020. Escala logarítmica. Trayectoria del S&P 500 frente a las bolsas mundiales')+(excludedScale.length ? ' ('+t('se excluyen')+' '+excludedScale.map(s=>s.label.split(' · ')[0]).join(', ')+' '+t('por distorsión extrema de escala en moneda local; detalle completo en anexos')+').' : '.')
   } : (developed || null);
   const printCharts=[spVsGlobalChart].filter(Boolean);
   const business=[];

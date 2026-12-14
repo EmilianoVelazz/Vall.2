@@ -118,6 +118,6 @@ export function withDecisionSummary(report,model,{t=value=>value}={}){
  const localizedContext=mapReportText(context,value=>report.causeText?.[value] || t(value));
  const result={...displayModel,decisionSummary:localized,summaryPanels:[...localized.panels,...localizedContext],commentary:[...localized.panels,...localizedContext]};
  if(model.fxExecutive)result.fxExecutive={...displayModel.fxExecutive,bullets:localized.panels};
- if(model.panorama)result.panorama={...displayModel.panorama,implications:report.personalization?.sections?.risks===false ? [] : localized.panels};
+ if(model.panorama)result.panorama={...displayModel.panorama,functionalImplications:report.personalization?.sections?.risks===false ? [] : displayModel.panorama.implications,implications:report.personalization?.sections?.risks===false ? [] : localized.panels};
  return result;
 }

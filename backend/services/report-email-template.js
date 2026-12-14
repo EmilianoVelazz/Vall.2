@@ -43,11 +43,11 @@ function buildReportSignature({language='es'}={}){
     };
 }
 
-function buildReportEmail({title,executive,attachmentName,language='es',health}) {
+function buildReportEmail({title,executive,attachmentName,attachmentNames,language='es',health}) {
     const {t,locale}=reportLabels(language);
     const report=executive && typeof executive==='object' ? executive : {};
     const reportTitle=singleLine(report.title || title) || t('Informe ejecutivo');
-    const file=singleLine(attachmentName) || 'informe.pdf';
+    const file=(attachmentNames?.length ? attachmentNames.map(singleLine).join(' · ') : singleLine(attachmentName)) || 'informe.pdf';
     const settings=report.personalization || {};
     const isMorningBrief = report.key === 'morning_brief' || reportLayout(report)?.composition === 'morning-brief';
     const cut=Number.isFinite(Date.parse(report.generatedAt))
@@ -59,7 +59,7 @@ function buildReportEmail({title,executive,attachmentName,language='es',health})
     const healthDetails=reportHealthEmailDetails(health,t);
     const healthText=healthDetails.summary;
     const introduction=t('Le compartimos su informe de VALLNEWS para apoyar su análisis y toma de decisiones.');
-    const attachmentGuide=t('Consulte la edición completa en el PDF adjunto.');
+    const attachmentGuide=t(attachmentNames?.length>1 ? 'La edición completa está dividida en tomos de hasta 25 páginas. Todos los PDF adjuntos forman el mismo informe, sin recortar contenido.' : 'Consulte la edición completa en el PDF adjunto.');
     const closing=t('Gracias por confiar en VALLNEWS.');
     const signature=buildReportSignature({language});
     const recipientName=singleLine(settings.recipientName);

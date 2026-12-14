@@ -13,13 +13,21 @@ function fxImpact(references,period){
 export function mexicoExecutiveBrief(key,{results=[],references=[],signals=[],weekly=false,timing='',profile,risks=true,fallback=''}){
  const period=weekly ? 'week' : 'day';let fact='',impact=profile.effect,watch=profile.watch;
  if(key==='mx_overview'){
+  const coyunturaRows=results.find(table=>table.title.startsWith('Coyuntura macroeconómica'))?.rows || [];
   const rows=results.find(table=>table.title.includes('Economía nacional'))?.rows || [],years=[...new Set(rows.map(row=>row[3]))].sort();
   const gdp=rows.find(row=>/PIB|crecimiento real/i.test(row[0]) && row[2]==='%'),inflation=rows.find(row=>/inflaci[oó]n/i.test(row[0]));
-  fact=years.length ? 'Lectura estructural de '+years.join(' y ')+'. Los indicadores conservan su año de observación; no describen la sesión de hoy. ' : '';
+  const cpiNow=coyunturaRows.find(row=>/Inflación anual INPC general/i.test(row[0])),policyNow=coyunturaRows.find(row=>/Tasa objetivo Banxico/i.test(row[0])),tiieNow=coyunturaRows.find(row=>/TIIE a 28 días/i.test(row[0])),igaeNow=coyunturaRows.find(row=>/IGAE/i.test(row[0]));
+  if(coyunturaRows.length){
+   const items=[cpiNow,policyNow,tiieNow,igaeNow].filter(Boolean).map(row=>`${row[0]}: ${row[1]} ${row[2]} (${row[3]}, ${row[5]})`);
+   fact=`Coyuntura oficial vigente (Banxico/INEGI): ${items.join('; ')}. `;
+  }
+  fact+=years.length ? 'Contexto estructural anual de '+years.join(' y ')+'. Los indicadores conservan su periodo y frecuencia; no se mezclan cifras anuales con lecturas mensuales o diarias. ' : '';
   if(gdp){const value=numeric(gdp[1]),previous=numeric(String(gdp[4]).replace(/\s*\(\d{4}\)$/,'')),priorYear=String(gdp[4]).match(/\((\d{4})\)$/)?.[1];if(finite(value))fact+='El PIB registró '+(value>0 ? 'crecimiento' : value<0 ? 'contracción' : 'crecimiento nulo')+' en '+gdp[3]+(value>0 && previous>0 && value!==previous && priorYear ? ', a un ritmo '+(value<previous ? 'menor' : 'mayor')+' que en '+priorYear : '')+'. ';}
-  if(inflation){const value=numeric(inflation[1]),previous=numeric(String(inflation[4]).replace(/\s*\(\d{4}\)$/,''));if(finite(value) && finite(previous))impact='La inflación de '+inflation[3]+' es '+(value>previous ? 'mayor' : value<previous ? 'menor' : 'igual')+' al registro previo. '+(value>0 ? 'Una tasa menor no implica precios más bajos: el nivel de precios sigue aumentando mientras la inflación sea positiva. ' : value<0 ? 'La variación negativa corresponde a ese periodo observado. ' : '')+'Revisar costos y márgenes con los precios realmente contratados.';}
-  const currency=fxImpact(references,period);if(currency)impact=(inflation ? impact+' ' : '')+currency;
-  watch='Separar el presupuesto actual del contexto anual. Contrastar pedidos, costos y caja con las siguientes publicaciones oficiales de actividad e inflación; actualizar por separado los vencimientos en USD. No trasladar un dato anual a una variación diaria.';
+  if(cpiNow || policyNow){
+   impact=(cpiNow ? `La inflación anual INPC se ubica en ${cpiNow[1]} % (${cpiNow[3]}, ${cpiNow[5]}). ` : '')+(policyNow ? `La tasa objetivo de Banxico en ${policyNow[1]} %${tiieNow ? ` y la TIIE a 28 días en ${tiieNow[1]} %` : ''} determinan el piso del costo de fondeo y líneas de crédito en pesos. ` : '')+'Contrastar revisiones de precios y renovación de deuda en MXN con las condiciones contratadas.';
+  } else if(inflation){const value=numeric(inflation[1]),previous=numeric(String(inflation[4]).replace(/\s*\(\d{4}\)$/,''));if(finite(value) && finite(previous))impact='La inflación de '+inflation[3]+' es '+(value>previous ? 'mayor' : value<previous ? 'menor' : 'igual')+' al registro previo. '+(value>0 ? 'Una tasa menor no implica precios más bajos: el nivel de precios sigue aumentando mientras la inflación sea positiva. ' : value<0 ? 'La variación negativa corresponde a ese periodo observado. ' : '')+'Revisar costos y márgenes con los precios realmente contratados.';}
+  const currency=fxImpact(references,period);if(currency)impact=(cpiNow || policyNow || inflation ? impact+' ' : '')+currency;
+  watch='Separar el presupuesto operativo de los indicadores anuales. Vigilar el próximo anuncio de política monetaria de Banxico, el dato quincenal/mensual de INPC e IGAE y los vencimientos en USD y TIIE antes de fijar contratos.';
  }else if(key==='mx_bolsa'){
   const comparable=signals.find(item=>item.label==='Balance de emisoras comparables');
   fact=comparable ? 'La muestra tiene '+comparable.value+' entre '+comparable.period+'. Es un balance de emisoras, no el rendimiento de un índice ni una ponderación por capitalización. ' : 'Las referencias se presentan con su propia fecha; sólo se calculan cambios con una base observada de la misma emisora. ';
@@ -46,6 +54,7 @@ export function mexicoExecutiveBrief(key,{results=[],references=[],signals=[],we
   watch='Contrastar la producción histórica con existencias y contratos vigentes antes de programar compras. '+(top.length ? 'Evaluar orígenes alternos para '+top.map(item=>item.crop).join(' y ')+'. ' : '')+'En minería, separar el valor en MXN del volumen físico y del precio de cada mineral.';
  }
  const summary=fact.trim() || fallback || 'No hay observaciones suficientes para una lectura cuantitativa de este corte.';
- const panels=[{heading:key==='mx_overview' ? 'Lectura del contexto anual' : key==='mx_production' ? 'Concentración y periodo observado' : weekly ? 'Lectura de la semana' : 'Lectura del corte',body:summary},{heading:'Impacto para la empresa',body:impact},...(risks ? [{heading:'Qué verificar antes de decidir',body:watch}] : [])];
+ const hasCoyuntura=key==='mx_overview' && results.some(table=>table.title.startsWith('Coyuntura macroeconómica'));
+ const panels=[{heading:key==='mx_overview' ? (hasCoyuntura ? 'Lectura de coyuntura y contexto anual' : 'Lectura del contexto anual') : key==='mx_production' ? 'Concentración y periodo observado' : weekly ? 'Lectura de la semana' : 'Lectura del corte',body:summary},{heading:'Impacto para la empresa',body:impact},...(risks ? [{heading:'Qué verificar antes de decidir',body:watch}] : [])];
  return {summary,panels};
 }

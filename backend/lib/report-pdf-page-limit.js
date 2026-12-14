@@ -13,6 +13,21 @@ async function renderIndividualReportPdf({report,model,render,renderCompact=rend
  const archivedTablesOnly=Boolean(model?.mexicoExecutive && !report?.sourceSnapshot && !model?.results?.length && availableReportTables(report?.tables,{t,source}).length);
  if(!hasPublishedReportData(model) && !archivedTablesOnly)throw Object.assign(Error(t('No hay datos publicados para generar este informe.')),{status:422,code:'REPORT_DATA_UNAVAILABLE'});
  model=availablePresentationModel(model,{t,source});
+ if(report.panoramaMember && report.panoramaPrint==='daily30'){
+  const maxPages=Math.max(1,Math.min(8,report.panoramaPageBudget || 8));
+  if(model.newsExecutive){
+   for(let count=model.newsExecutive.stories.length;count>=1;count--){
+    const stories=distributedSelection(model.newsExecutive.stories,count,item=>item.topic),ids=new Set(stories.map(item=>item.id)),groups=model.newsExecutive.groups.flatMap(group=>{const selected=group.stories.filter(item=>ids.has(item.id));return selected.length?[{...group,stories:selected}]:[];});
+    const pdf=await render({...model,newsExecutive:{...model.newsExecutive,stories,groups}});if(pdf.reportPageCount<=maxPages)return pdf;
+   }
+  }else{
+   for(const budget of [{rows:200,charts:12},{rows:160,charts:10},{rows:160,charts:8},{rows:160,charts:6},{rows:100,charts:4},{rows:64,charts:3},{rows:40,charts:2},{rows:24,charts:1},{rows:12,charts:1}]){
+    const edition=executivePrintEdition(model,budget,{source,t}),selected=new Set(edition.visuals.map(visual=>visual.title));
+    const pdf=await renderCompact({...edition,panoramaAdditionalVisuals:model.visuals.filter(visual=>!selected.has(visual.title))});if(pdf.reportPageCount<=maxPages)return pdf;
+   }
+  }
+  throw Object.assign(Error('No se pudo preparar el capítulo ejecutivo dentro del presupuesto legible de páginas.'),{code:'REPORT_PANORAMA_CHAPTER_LIMIT',status:422});
+ }
  if(report.panoramaMember && report.panoramaPrint!=='executive')return render(model);
  const isGlobalProtein=Boolean(model.commodityExecutive?.key==='proteins' && report?.proteinScope!=='US_ONLY');
  const isProtein=model.commodityExecutive?.key==='proteins';

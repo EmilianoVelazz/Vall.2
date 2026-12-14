@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import {financeVisualSupplement} from '../shared/report-finance-visual-supplement.mjs';
+
+const dates=['2026-05-28','2026-06-05','2026-06-08','2026-09-15','2026-11-03','2026-11-04','2026-11-27','2026-12-03','2026-12-04'];
+const series=(label,base=100,gain=1)=>({label,source:'Fuente de prueba',points:dates.map((date,index)=>({date,value:base+gain*index}))});
+const equities=['S&P 500','S&P/BMV IPC','Ibovespa','S&P/TSX Composite','S&P/TSX Venture','Nasdaq 100','Dow Jones','IBEX 35','DAX 40','CAC 40','Euro Stoxx 50','FTSE MIB','FTSE 100','Nikkei 225','KOSPI','Hang Seng','SSE Composite','SZSE Component','TAIEX'].map((label,index)=>series(label,100+index*10));
+const bonds=['Treasury 3 meses','Treasury 2 años','Treasury 10 años','Treasury 30 años','TIIE de fondeo','SOFR','Fed Funds efectiva','Crédito grado de inversión · OAS','Crédito alto rendimiento · OAS','Riesgo país · EMBIG México'].map((label,index)=>series(label,4+index*.5,.01));
+const fx=['USD/MXN','USD/BRL','USD/CAD','EUR/USD','GBP/USD','USD/JPY','USD/CNY','USD/CHF'].map(label=>series(label,1,.1));
+const report={collection:'finance',generatedAt:'2026-12-07T15:00:00.000Z'},chapters=[['equities',equities],['bonds',bonds],['fx',fx]].map(([key,references])=>({componentReport:{key},model:{references}}));
+const before=JSON.stringify(chapters),pages=financeVisualSupplement(report,chapters);
+assert.deepEqual(pages.map(page=>page.id),['america','international','rates','currencies']);
+assert(pages.every(page=>page.visuals.length===4));
+const first=pages[0].visuals[0];
+assert(first.series.every(item=>item.points[0].value===100),'Cada serie parte de la misma base, en la misma fecha.');
+assert.equal(first.series[0].points[0].date,'2026-06-08');
+assert(Math.abs(first.series[0].points.at(-1).value-108/102*100)<1e-10);
+const slope=pages[2].visuals[1];
+assert(slope.series[0].points.every(point=>Math.abs(point.value-50)<1e-9),'10 años menos 2 años convierte puntos porcentuales a pb.');
+assert(slope.series[1].points.every(point=>Math.abs(point.value-100)<1e-9));
+const sixMonth=pages[3].visuals[3];
+assert.equal(sixMonth.bars.find(bar=>bar.label==='MXN').value,63.64);
+assert.equal(sixMonth.bars.find(bar=>bar.label==='EUR').value,-38.89,'La inversión de EUR/USD usa el cociente inverso, no sólo el signo opuesto.');
+assert(sixMonth.reading.includes('2026-06-05 / 2026-12-04'));
+assert.equal(JSON.stringify(chapters),before,'Las cotizaciones originales no se modifican.');
+
+const dirty=structuredClone(chapters);
+for(const chapter of dirty)for(const item of chapter.model.references)item.points.push({date:'2026-12-08',value:999999},{date:'2026-02-30',value:999999});
+assert.deepEqual(financeVisualSupplement(report,dirty),pages,'Se excluyen observaciones futuras y fechas inexistentes.');
+const conflict=structuredClone(chapters);
+conflict[2].model.references[0].points.push({date:'2026-11-04',value:888});
+const month=financeVisualSupplement(report,conflict).at(-1).visuals[2];
+assert(month.reading.startsWith('2026-11-03 / 2026-12-04'),'Una fecha contradictoria no se rellena; se conserva la base real anterior dentro de tolerancia.');
+assert.equal(month.bars.find(bar=>bar.label==='MXN').value,28.57);
+assert.deepEqual(financeVisualSupplement({...report,collection:'mexico'},chapters),[]);
+assert.deepEqual(financeVisualSupplement({...report,generatedAt:'sin fecha'},chapters),[]);
+assert.deepEqual(financeVisualSupplement(report,[]),[],'No se crean láminas vacías cuando faltan datos.');
+console.log('Complemento financiero: 4 páginas, 16 gráficas; bases, pb, inversión de divisas, conflictos y corte temporal verificados.');

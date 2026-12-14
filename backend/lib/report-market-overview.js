@@ -3,7 +3,8 @@ const crypto=require('node:crypto');
 const {compactPanoramaPart,PANORAMA_VERSION,PANORAMA_MAX_BYTES}=require('../../shared/report-panorama.mjs');
 const {marketEvidence}=require('../../shared/report-market-analysis.mjs');
 const {scopeUsProteinReport}=require('../../shared/report-protein-scope.mjs');
-function composeMarketOverview(snapshot){
+function composeMarketOverview(snapshot,{financeSnapshot}={}){
+ if(financeSnapshot)snapshot=require('./report-master-benchmarks').alignMarketsSnapshotBenchmarks(snapshot,financeSnapshot);
  const feed=snapshot?.reports?.find(item=>item.key==='grains')?.sourceSnapshot?.grains || [];
  if(feed.length)snapshot={...snapshot,reports:snapshot.reports.map(report=>report.key==='proteins' ? {...report,proteinFeed:feed.filter(item=>['ZC=F','ZM=F'].includes(item.symbol || item.ticker))} : report)};
  const news=snapshot?.reports?.find(item=>item.key==='market_news'),{safeMarketNews}=require('../../shared/report-market-news.mjs');

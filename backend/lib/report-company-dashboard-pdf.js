@@ -15,20 +15,23 @@ const unique=items=>[...new Map(items.filter(Boolean).map(item=>[String(item).re
 function makeCompanyDashboardPdf(title,report,helpers) {
     const {layout,PDFDocument,pdfPersonalization,pdfPageHeader,pdfExecutiveFooter,pdfWatermark}=helpers;
     const weekly=helpers.weekly;
+    const dailyGrid=report.panoramaMember && report.panoramaPrint==='daily30';
     const {chartScale,chartLogScale,chartSeriesDash,spreadChartLabels,reportLinePanels,chartLegendLabels,chartReadingIsTabulated}=helpers.chartGeometry;
     const {t=text=>text,source=text=>text,locale='es-MX'}=helpers.localization || {};
     const number=(value,digits)=>t(formatNumber(value,digits ?? (weekly?.sessionReport ? 2 : undefined)));
     const date=(value,intraday=false)=>new Date(value).toLocaleString(locale,{timeZone:'UTC',day:'2-digit',month:'2-digit',year:'2-digit',...(intraday ? {hour:'2-digit',minute:'2-digit',hourCycle:'h23'} : {})})+(intraday ? ' UTC' : '');
     const axisDate=(value,intraday,monthly=false)=>monthly ? new Date(value).toISOString().slice(0,7) : intraday ? new Date(value).toLocaleTimeString(locale,{timeZone:'UTC',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})+' UTC' : date(value);
     return new Promise((resolve,reject)=>{
-        const margin=36,pageSize=weekly ? 'A4' : 'LEGAL',pageMargins={top:margin,left:margin,right:margin,bottom:48},document=new PDFDocument({size:pageSize,margins:pageMargins,bufferPages:true,info:{Title:report.title || title,Author:'VALLNEWS',Subject:helpers.localization ? report.title : layout.label}}),chunks=[];
-        document.on('data',chunk=>chunks.push(chunk));document.on('error',reject);document.on('end',()=>{const pdf=Buffer.concat(chunks);Object.defineProperty(pdf,'reportPageCount',{value:document._vallPdfPageNumber});resolve(pdf);});
+        const sharedFlow=helpers.panoramaFlow,margin=36,pageSize=weekly ? 'A4' : 'LEGAL',pageMargins={top:margin,left:margin,right:margin,bottom:48},document=sharedFlow?.document || new PDFDocument({size:pageSize,margins:pageMargins,bufferPages:true,info:{Title:report.title || title,Author:'VALLNEWS',Subject:helpers.localization ? report.title : layout.label}}),chunks=[];
+        if(!sharedFlow){document.on('data',chunk=>chunks.push(chunk));document.on('error',reject);document.on('end',()=>{const pdf=Buffer.concat(chunks);Object.defineProperty(pdf,'reportPageCount',{value:document._vallPdfPageNumber});resolve(pdf);});}
         const width=document.page.width-margin*2,gap=weekly?.sessionReport ? 6 : 8,baseLabel=t(layout.collectionLabel).toUpperCase(),bottom=()=>document.page.height-78;
         if(weekly?.focusedMarket){const path=require('node:path');document.registerFont('VallBody',path.join(__dirname,'../../assets/fonts/noto-jp/NotoSansJP-Regular.otf'));document.registerFont('VallBold',path.join(__dirname,'../../assets/fonts/noto-jp/NotoSansJP-Bold.otf'));}
         const bodyFont=(font,text)=>weekly?.focusedMarket && /^Helvetica/.test(font) && /[↑↓→]/u.test(String(text)) ? /Bold/.test(font) ? 'VallBold' : 'VallBody' : font;
-        document._vallPdfPageSize=pageSize;document._vallPdfPageMargin=margin;document._vallPdfPageLabel=t('Informe').toUpperCase()+' / '+baseLabel;document._vallPdfPageNumber=1;document._vallPdfPersonalization=pdfPersonalization(report);
+        document._vallPdfPageSize=pageSize;document._vallPdfPageMargin=margin;document._vallPdfPageLabel=t('Informe').toUpperCase()+' / '+baseLabel;document._vallPdfPageNumber=sharedFlow?.page || 1;document._vallPdfPersonalization=pdfPersonalization(report);
         document._vallPdfDataOnly=Boolean(weekly);
-        document.on('pageAdded',()=>{document._vallPdfPageNumber++;pdfPageHeader(document,document._vallPdfPageLabel);pdfExecutiveFooter(document,document._vallPdfPageNumber);});
+        const pageAdded=()=>{document._vallPdfPageNumber++;if(sharedFlow)sharedFlow.page=document._vallPdfPageNumber;pdfPageHeader(document,document._vallPdfPageLabel);pdfExecutiveFooter(document,document._vallPdfPageNumber);};
+        document.on('pageAdded',pageAdded);
+        const finish=()=>{if(sharedFlow){sharedFlow.y=document.y;sharedFlow.page=document._vallPdfPageNumber;document.removeListener('pageAdded',pageAdded);resolve();}else document.end();};
         const reset=y=>{document.x=margin;document.y=y;};
         const measure=(text,w,size=8,font='Helvetica',lineGap=1,options={})=>document.font(bodyFont(font,text)).fontSize(Math.max(7.5,size)).heightOfString(String(text),{width:w,lineGap,...options});
         const write=(text,x,y,w,size=8,font='Helvetica',color=INK,options={})=>document.fillColor(color).font(bodyFont(font,text)).fontSize(Math.max(7.5,size)).text(String(text),x,y,{width:w,lineGap:1,...options});
@@ -123,9 +126,9 @@ function makeCompanyDashboardPdf(title,report,helpers) {
         const bodyParts=text=>weekly?.sessionReport ? String(text).split(/\n{2,}/) : [String(text)];
         const bodyMeasure=(text,w,size)=>{const parts=bodyParts(text);return parts.reduce((sum,part)=>sum+measure(part,w,size),0)+Math.max(0,parts.length-1)*3;};
         const textSize=(item,w)=>({heading:measure(t(item.heading),w-12,item.compact ? 7.4 : 8.5,'Helvetica-Bold'),body:bodyMeasure(item.body,w-12,item.compact ? 6.8 : 8.2),get height(){return this.heading+this.body+(item.compact ? 7 : 13);}});
-        const textDraw=(item,x,y,w,size)=>{
+        const textDraw=(item,x,y,w,size,rowHeight=size.height)=>{
             const lead=weekly?.summaryPanels?.[0]?.heading===item.heading;
-            document.rect(x,y,w,size.height).fillAndStroke(lead ? '#f1f5fa' : '#ffffff',LINE);if(lead)document.rect(x,y,2,size.height).fill('#193758');write(t(item.heading),x+6,y+(item.compact ? 2 : 4),w-12,item.compact ? 7.4 : 8.5,'Helvetica-Bold');
+            document.rect(x,y,w,rowHeight).fillAndStroke(lead ? '#f1f5fa' : '#ffffff',LINE);if(lead)document.rect(x,y,2,rowHeight).fill('#193758');write(t(item.heading),x+6,y+(item.compact ? 2 : 4),w-12,item.compact ? 7.4 : 8.5,'Helvetica-Bold');
             let cursor=y+size.heading+(item.compact ? 5 : 8);const fontSize=item.compact ? 6.8 : 8.2;
             for(const paragraph of bodyParts(item.body)) {write(paragraph,x+6,cursor,w-12,fontSize,'Helvetica',INK,item.link ? {link:item.link} : {});cursor+=measure(paragraph,w-12,fontSize)+3;}
         };
@@ -236,7 +239,11 @@ function makeCompanyDashboardPdf(title,report,helpers) {
             if(singleHeight<=bottom()-document.y) {rowTextPanels(cards,1);return;}
             textPanels(cards,2);
         };
-        pdfPageHeader(document,t('Informe').toUpperCase()+' / '+baseLabel);pdfExecutiveFooter(document,1);
+        if(sharedFlow){
+            if(sharedFlow.started){const firstRow=(weekly?.summaryPanels || []).slice(0,2),opening=90+Math.max(50,...firstRow.map(item=>textSize(item,(width-gap)/2).height));reset(sharedFlow.y+14);if(document.y+opening>bottom())nextPage();}
+            else{pdfPageHeader(document,t('Informe').toUpperCase()+' / '+baseLabel);reset(65);sharedFlow.started=true;}
+            sharedFlow.starts.push({id:sharedFlow.chapterId,page:sharedFlow.page-1,y:document.y});
+        }else{pdfPageHeader(document,t('Informe').toUpperCase()+' / '+baseLabel);pdfExecutiveFooter(document,1);}
         const heading=String(report.title || title || layout.label).replace(/\s+/g,' '),y=document.y,titleHeight=measure(heading,width-20,14,'Helvetica-Bold');
         document.rect(margin,y,width,titleHeight+19).fill(BRAND.navy);document.rect(margin,y,3,titleHeight+19).fill(BRAND.teal);write(heading,margin+10,y+4,width-20,14,'Helvetica-Bold','#ffffff',{align:'left'});
         const cut=Number.isFinite(Date.parse(report.generatedAt)) ? new Date(report.generatedAt).toLocaleString(locale,{timeZone:'America/Mexico_City',dateStyle:'medium',timeStyle:'short'}) : t('Fecha no disponible');
@@ -286,7 +293,7 @@ function makeCompanyDashboardPdf(title,report,helpers) {
             return source(row[0])===source(series.label)+' · '+source(visual.title) && row[5]===visual.unit && source(row[1])===first.date+' a '+last.date+' · '+points.length+' datos' && close(ends[0],first.value) && close(ends[1],last.value) && close(range[0],Math.min(...points.map(point=>point.value))) && close(range[1],Math.max(...points.map(point=>point.value)));
         };
         const panels=[];
-        for(const visual of [...visuals,...(weekly?.mexicoAdditionalVisuals || []).map(item=>({...item,mexicoSupplementary:true}))]) {
+        for(const visual of [...visuals,...(weekly?.mexicoAdditionalVisuals || []).map(item=>({...item,mexicoSupplementary:true})),...(dailyGrid?weekly?.panoramaAdditionalVisuals || []:[]).map(item=>({...item,dailySupplementary:true}))]) {
             if(visual.yieldCurve) {panels.push(visual);continue;}
             if(visual.type==='bar') {
                 const bars=(visual.bars || []).filter(item=>visual.dailyComparison || Number.isFinite(item.value)),limit=weekly?.mexicoExecutive?.key==='mx_bolsa' ? 14 : weekly?.sessionReport ? 12 : 9,count=Math.ceil(bars.length/limit);
@@ -300,7 +307,7 @@ function makeCompanyDashboardPdf(title,report,helpers) {
                 }
                 if(series.length)for(const part of reportLinePanels({...visual,series})){
                     const last=!part.densityPanel || part.panelIndex===part.panelCount-1,evidence=part.series.map(series=>comparison?.rows.find(row=>matches(row,series,visual)));
-                    panels.push({...part,evidence,note:last ? part.note : '',reading:last && !chartReadingIsTabulated(visual) ? part.reading : '',intraday:part.series.some(item=>item.points.some(point=>point.date.includes('T')))});
+                    panels.push({...part,evidence,note:last ? part.note : '',reading:last && (weekly?.panoramaVisualPage || !chartReadingIsTabulated(visual)) ? part.reading : '',intraday:part.series.some(item=>item.points.some(point=>point.date.includes('T')))});
                 }
             }
         }
@@ -332,7 +339,7 @@ function makeCompanyDashboardPdf(title,report,helpers) {
             }
             if(weekly?.sessionReport) {
                 const twoDates=item.series.every(series=>series.points.length<=2),ticks=chartScale(item.series.flatMap(series=>series.points.map(point=>point.value))).ticks.length;
-                const plotHeight=item.proteinChart ? 110 : item.grainRecentFeatured ? 90 : item.globalComparison && !item.densityPanel ? 140 : twoDates ? Math.max(76,(ticks-1)*14) : 108;
+                const plotHeight=item.proteinChart ? 110 : item.grainRecentFeatured ? 90 : item.globalComparison && !item.densityPanel && !dailyGrid ? 140 : twoDates ? Math.max(76,(ticks-1)*14) : 108;
                 const aliases=item.proteinChart ? proteinLegendLabels(item.series) : chartLegendLabels(item.series),legendLabels=item.series.map((series,index)=>aliases[index]+(item.globalComparison && series.baseDate ? ' · '+series.baseDate : ''));
                 const legendColumns=item.proteinChart ? 1 : 2,legendRows=[];
                 for(let i=0;i<legendLabels.length;i+=legendColumns)legendRows.push(Math.max(12,...legendLabels.slice(i,i+legendColumns).map(label=>measure(label,(w-16)/legendColumns-(item.proteinChart ? 72 : 26),6.6)+3)));
@@ -361,9 +368,9 @@ function makeCompanyDashboardPdf(title,report,helpers) {
             const plotHeight=item.fxOverview ? 130 : weekly ? 101 : 94;
             return {heading,unit,note,period,commonPeriod,widths,headers,header,rows,plotHeight,height:heading+unit+note+period+header+rows.reduce((sum,row)=>sum+row.height,0)+139+plotHeight-83};
         };
-        const chartDraw=(item,x,y,w,size)=>{
+        const chartDraw=(item,x,y,w,size,rowHeight=size.height)=>{
             if(item.proteinChart)document.lineWidth(.6);
-            document.roundedRect(x,y,w,size.height,6).fillAndStroke('#ffffff','#cbd8e6');write(item.title,x+8,y+6,w-16,8.3,'Helvetica-Bold');let cursor=y+size.heading+10;
+            document.roundedRect(x,y,w,rowHeight,6).fillAndStroke('#ffffff','#cbd8e6');write(item.title,x+8,y+6,w-16,8.3,'Helvetica-Bold');let cursor=y+size.heading+10;
             if(item.grainHistoryOverview && item.historyStrips){
                 write(t('Unidad')+': '+item.unit,x+8,cursor,w-16,6.8,'Helvetica',MUTED);
                 let legendX=x+8;for(const [family,label] of GRAIN_FAMILIES.filter(([family])=>item.series.some(series=>series.grainFamily===family))){const text=t(label),color=grainHistoryColor({grainFamily:family});document.circle(legendX+2,cursor+13,1.8).fill(color);const legendWidth=document.font('Helvetica').fontSize(7.5).widthOfString(text);write(text,legendX+8,cursor+9,legendWidth+2,6.5,'Helvetica',MUTED);legendX+=legendWidth+17;}
@@ -371,7 +378,7 @@ function makeCompanyDashboardPdf(title,report,helpers) {
             cursor+=size.unit+9;
             if(item.historyStrips){
                 const plotX=x+8+size.labelWidth+4,rangeX=plotX+size.plotWidth+5,valueX=x+w-8-size.valueWidth;
-                const times=item.series.flatMap(series=>series.points.map(point=>point.timestamp)),first=item.grainHistoryOverview || item.energyHistoryOverview ? Date.UTC(2020,0,1) : Math.min(...times),last=Math.max(...times),span=last-first;
+                const times=item.series.flatMap(series=>series.points.map(point=>point.timestamp)),first=item.historyTimeDomain?.first ?? (item.grainHistoryOverview || item.energyHistoryOverview ? Date.UTC(2020,0,1) : Math.min(...times)),last=item.historyTimeDomain?.last ?? Math.max(...times),span=last-first;
                 write((item.grainHistoryOverview || item.energyHistoryOverview) ? t('Referencia · código de tabla') : t('Referencia')+' / '+t('Fecha base'),x+8,cursor,size.labelWidth-4,6.5,'Helvetica-Bold');write(t('Evolución'),plotX,cursor,size.plotWidth,6.5,'Helvetica-Bold');if(size.rangeWidth)write(t((item.grainHistoryOverview || item.energyHistoryOverview) ? 'Índice · rango' : 'Rango'),rangeX,cursor,size.rangeWidth,6.5,'Helvetica-Bold');write(t(item.grainHistoryOverview ? 'Desde su base' : item.energyHistoryOverview ? 'Índice final' : 'Último'),valueX,cursor,size.valueWidth,6.5,'Helvetica-Bold',INK,{align:'right'});cursor+=13;
                 item.series.forEach((series,index)=>{
                     const row=size.rows[index],ordinal=index+(item.seriesOffset || 0),color=item.grainHistoryOverview ? grainHistoryColor(series) : COLORS[ordinal%COLORS.length],values=series.points.map(point=>point.value),scale=item.energyHistoryOverview ? chartScale(values) : chartLogScale(values),top=cursor+2,plotHeight=row.height-4;
@@ -483,7 +490,7 @@ function makeCompanyDashboardPdf(title,report,helpers) {
         };
         const drawCharts=(items=panels,withHeading=true,introduction='')=>{
             if(!items.length)return;
-            const columns=items.some(item=>(item.fxOverview || item.globalComparison) && !item.densityPanel) ? 1 : weekly ? Math.min(2,items.length) : Math.min(3,items.length);
+            const columns=items.some(item=>dailyGrid ? item.historyStrips || item.fxOverview && item.type==='bar' : (item.fxOverview || item.globalComparison) && !item.densityPanel) ? 1 : weekly ? Math.min(2,items.length) : Math.min(3,items.length);
             const chartBlock=weekly?.blocks.find(block=>block.key===((weekly?.commodityExecutive || weekly?.mexicoExecutive) || !items.every(item=>item.executiveLead) ? 'charts' : 'leadChart')),chartHeading=chartBlock?.label || t('Gráficas y lectura de la sesión');
             const note=introduction ? t('Metodología de las gráficas')+': '+introduction : '';
             const noteHeight=note ? measure(note,width,7.2)+8 : 0,opening=openingHeight(items,columns,chartSize);
@@ -495,7 +502,37 @@ function makeCompanyDashboardPdf(title,report,helpers) {
             // onto a mostly empty final page after the last chart.
             if(note){ensure(noteHeight+opening);const y=document.y;write(note,margin,y,width,7.2,'Helvetica',MUTED);reset(y+noteHeight);}
             const full=item=>{const size=chartSize(item,width);ensure(size.height+6);const y=document.y;chartDraw(item,margin,y,width,size);reset(y+size.height+gap);};
-            if(weekly?.proteinPurchasing && items.length===3){pack(items.slice(0,2),2,chartSize,chartDraw,full);full(items[2]);}
+            if(dailyGrid){
+                const wideItem=item=>item.historyStrips || item.fxOverview && item.type==='bar';
+                const regular=items.filter(item=>!wideItem(item)),wide=items.filter(wideItem);
+                const pending=[...regular],cellWidth=(width-gap)/2;
+                while(pending.length){
+                    const first=pending.shift(),height=chartSize(first,cellWidth).height;
+                    const partner=pending.reduce((best,item,index)=>Math.abs(chartSize(item,cellWidth).height-height)<best.distance?{index,distance:Math.abs(chartSize(item,cellWidth).height-height)}:best,{index:-1,distance:Infinity});
+                    const row=[first,...(partner.index>=0?pending.splice(partner.index,1):[])];
+                    const rowWidth=row.length===1?width:cellWidth,sizes=row.map(item=>chartSize(item,rowWidth));
+                    const heading=Math.max(...sizes.map(size=>size.heading)),unit=Math.max(...sizes.map(size=>size.unit));
+                    const aligned=sizes.map(size=>({...size,heading,unit,height:size.height+heading-size.heading+unit-size.unit})),rowHeight=Math.max(...aligned.map(size=>size.height));
+                    if(rowHeight+6>bottom()-(margin+29)){row.forEach(full);continue;}
+                    ensure(rowHeight+6);const top=document.y;
+                    row.forEach((item,index)=>chartDraw(item,margin+index*(rowWidth+gap),top,rowWidth,aligned[index],rowHeight));
+                    reset(top+rowHeight+gap);
+                }
+                for(const item of wide){
+                    if(!item.historyStrips){full(item);continue;}
+                    const times=item.series.flatMap(series=>series.points.map(point=>point.timestamp)),historyTimeDomain=item.historyTimeDomain || {first:item.grainHistoryOverview || item.energyHistoryOverview?Date.UTC(2020,0,1):Math.min(...times),last:Math.max(...times)};
+                    let offset=0;
+                    while(offset<item.series.length){
+                        const available=bottom()-document.y-6;
+                        const fragment=count=>({...item,historyTimeDomain,series:item.series.slice(offset,offset+count),...(item.seriesOrdinals?{seriesOrdinals:item.seriesOrdinals.slice(offset,offset+count)}:{}),seriesOffset:(item.seriesOffset || 0)+offset,title:item.title+(offset?' · '+t('continuación'):''),reading:offset+count===item.series.length?item.reading:''});
+                        let low=0,high=item.series.length-offset;
+                        while(low<high){const middle=Math.ceil((low+high)/2);if(chartSize(fragment(middle),width).height<=available)low=middle;else high=middle-1;}
+                        if(!low){if(chartSize(fragment(1),width).height>bottom()-(margin+29)-6)throw Object.assign(Error('Una referencia gráfica requiere más espacio del disponible.'),{code:'REPORT_CHART_LAYOUT_OVERFLOW'});nextPage();continue;}
+                        const piece=fragment(low),size=chartSize(piece,width),top=document.y;chartDraw(piece,margin,top,width,size);reset(top+size.height+gap);offset+=low;
+                    }
+                }
+            }
+            else if(weekly?.proteinPurchasing && items.length===3){pack(items.slice(0,2),2,chartSize,chartDraw,full);full(items[2]);}
             else columnPack(items,columns,chartSize,chartDraw,full,{fillGaps:true,spanLast:true});
         };
         const finishMexicoCharts=()=>{
@@ -508,6 +545,18 @@ function makeCompanyDashboardPdf(title,report,helpers) {
                 if(!heading){band(t('Comparativas adicionales · mismo corte'),height);heading=true;}
                 const y=document.y;
                 eligible.forEach((item,index)=>{chartDraw(item,margin+index*(cw+gap),y,eligible.length===1 ? width : cw,sizes[index]);pending.splice(pending.indexOf(item),1);});
+                reset(y+height+gap);
+            }
+        };
+        const finishDailyCharts=()=>{
+            const pending=panels.filter(item=>item.dailySupplementary && !item.historyStrips),cw=(width-gap)/2;let heading=false;
+            while(pending.length){
+                const room=bottom()-document.y-(heading?0:26)-gap,eligible=pending.filter(item=>chartSize(item,cw).height<=room).slice(0,2);
+                if(!eligible.length)break;
+                const sizes=eligible.map(item=>chartSize(item,cw)),height=Math.max(...sizes.map(size=>size.height));
+                if(!heading){band(t('Más gráficas del mismo corte'),height);heading=true;}
+                const y=document.y;
+                eligible.forEach((item,index)=>{chartDraw(item,margin+index*(cw+gap),y,cw,sizes[index],height);pending.splice(pending.indexOf(item),1);});
                 reset(y+height+gap);
             }
         };
@@ -642,12 +691,31 @@ function makeCompanyDashboardPdf(title,report,helpers) {
                 }
             }
         };
+        if(weekly?.panoramaVisualPage){
+            const description=t(weekly.panoramaVisualPage.description);
+            write(description,margin,document.y,width,8,'Helvetica',MUTED);reset(document.y+10);
+            const cellWidth=(width-gap)/2,rowHeight=(bottom()-document.y-2*gap)/2,top=document.y;
+            if(panels.length!==4)throw Object.assign(Error('El complemento gráfico requiere cuatro paneles completos.'),{code:'REPORT_CHART_LAYOUT_OVERFLOW'});
+            const sizes=panels.map(item=>chartSize(item,cellWidth)),heading=Math.max(...sizes.map(size=>size.heading)),unit=Math.max(...sizes.map(size=>size.unit));
+            panels.forEach((item,index)=>{
+                const initial=sizes[index],size={...initial,heading,unit,height:initial.height+heading-initial.heading+unit-initial.unit},extra=rowHeight-size.height;
+                if(extra<0)throw Object.assign(Error('El complemento gráfico requiere más espacio del disponible.'),{code:'REPORT_CHART_LAYOUT_OVERFLOW'});
+                if(item.type==='bar')size.rows=size.rows.map(row=>({...row,height:row.height+extra/size.rows.length}));
+                else size.plotHeight+=extra;
+                size.height=rowHeight;
+                chartDraw(item,margin+index%2*(cellWidth+gap),top+Math.floor(index/2)*(rowHeight+gap),cellWidth,size);
+            });
+            reset(top+2*(rowHeight+gap));pdfWatermark(document);finish();return;
+        }
         if(weekly) {
             if(weekly.focusedMarket){
                 band('1 · '+t(weekly.blocks.find(block=>block.key==='session')?.label || 'Resumen de la sesión'));
-                if(weekly.commodityExecutive || weekly.mexicoExecutive)columnPack(weekly.summaryPanels,2,textSize,textDraw,item=>flow(item.heading,item.body),{spanLast:true});else textPanels(weekly.summaryPanels,2);
-                const lead=(weekly.commodityExecutive || weekly.mexicoExecutive) ? panels.filter(item=>!item.mexicoSupplementary) : panels.filter(item=>item.executiveLead),details=(weekly.commodityExecutive || weekly.mexicoExecutive) ? [] : panels.filter(item=>!item.executiveLead);
-                if(!weekly.proteinPurchasing && !dataFirst)drawCharts(lead,true,(weekly.chartNotes || []).join(' '));
+                if(dailyGrid)pack(weekly.summaryPanels,2,textSize,textDraw,item=>flow(item.heading,item.body));else if(weekly.commodityExecutive || weekly.mexicoExecutive)columnPack(weekly.summaryPanels,2,textSize,textDraw,item=>flow(item.heading,item.body),{spanLast:true});else textPanels(weekly.summaryPanels,2);
+                const primaryPanels=panels.filter(item=>!item.dailySupplementary),allLead=(weekly.commodityExecutive || weekly.mexicoExecutive) ? primaryPanels.filter(item=>!item.mexicoSupplementary) : primaryPanels.filter(item=>item.executiveLead),lead=dailyGrid && weekly.mexicoExecutive?allLead.slice(0,4):allLead,details=dailyGrid && weekly.mexicoExecutive?allLead.slice(4):(weekly.commodityExecutive || weekly.mexicoExecutive)?[]:primaryPanels.filter(item=>!item.executiveLead);
+                // A table can continue by complete rows where the opening
+                // chart pair cannot fit. Use that space before the figures.
+                const deferredLead=dailyGrid && weekly.mexicoExecutive && lead.length && document.y+26+openingHeight(lead,Math.min(2,lead.length),chartSize)>bottom();
+                if(!weekly.proteinPurchasing && !dataFirst && !deferredLead)drawCharts(lead,true,(weekly.chartNotes || []).join(' '));
                 const baseTables=weekly.commodityExecutive?.key==='proteins' ? proteinPrintTables(weekly.results,{t,source}) : (weekly.results?.length ? weekly.results : tables);
                 const userTables=report.userEdition && !report.baseReport ? tables.filter(t=>!baseTables.some(r=>r.title===t.title)) : [];
                 const resultTables=[...baseTables,...userTables];
@@ -657,12 +725,13 @@ function makeCompanyDashboardPdf(title,report,helpers) {
                 if(grainTable && !weekly.grainGlobalHistory){drawCharts(lead,true,(weekly.chartNotes || []).join(' '));renderTables(comparisons);}
                 if(energyTable)renderTables(comparisons);
                 if(weekly.proteinPurchasing)drawCharts(lead,true,(weekly.chartNotes || []).join(' '));
+                else if(deferredLead)drawCharts(lead,true,(weekly.chartNotes || []).join(' '));
                 if(derivatives.length){const first=tableSize(derivatives[0],width);band((weekly.blocks.find(block=>block.key==='derivatives')?.number || '4')+' · '+t(weekly.blocks.find(block=>block.key==='derivatives')?.label || 'Call, put e interés abierto'),first.heading+first.note+first.header+first.rows.slice(0,2).reduce((sum,height)=>sum+height,0),true);derivatives.forEach(table=>fullTable(table));}
                 if(grainTable && weekly.grainGlobalHistory){const featured=lead.filter(item=>!item.grainHistoryOverview);drawCharts(featured,true);drawCharts(lead.filter(item=>item.grainHistoryOverview),!featured.length,(weekly.chartNotes || []).join(' '));}
                 if(energyTable){const features=lead.filter(item=>!item.energyHistoryOverview);drawCharts(features,true);drawCharts(lead.filter(item=>item.energyHistoryOverview),!features.length,(weekly.chartNotes || []).join(' '));}
                 const miniatures=details.filter(item=>!item.globalComparison),global=details.filter(item=>item.globalComparison);
-                drawCharts(miniatures,true,lead.length ? '' : (weekly.chartNotes || []).join(' '));drawCharts(global,!miniatures.length,lead.length ? '' : (weekly.chartNotes || []).join(' '));
-                if(weekly.mexicoExecutive)finishMexicoCharts();pdfWatermark(document);document.end();return;
+                if(dailyGrid)drawCharts([...miniatures,...global],true,lead.length ? '' : (weekly.chartNotes || []).join(' '));else{drawCharts(miniatures,true,lead.length ? '' : (weekly.chartNotes || []).join(' '));drawCharts(global,!miniatures.length,lead.length ? '' : (weekly.chartNotes || []).join(' '));}
+                if(weekly.mexicoExecutive)finishMexicoCharts();if(dailyGrid)finishDailyCharts();pdfWatermark(document);finish();return;
             }
             if(weekly.sessionReport) {
                 band('1 · '+t(weekly.blocks.find(block=>block.key==='session')?.label || 'Resumen de la sesión'));
@@ -679,7 +748,7 @@ function makeCompanyDashboardPdf(title,report,helpers) {
                 }
                 band((weekly.proteinBulletin && weekly.results.length ? '2' : weekly.visuals.length ? '3' : '2')+' · '+t('Causas y consecuencias'));
                 sessionNarrative([...weekly.commentary.slice(2),...(weekly.followup.length ? [{heading:weekly.followupHeading,body:weekly.followup.map(item=>'- '+item).join('\n\n')}] : [])]);
-                pdfWatermark(document);document.end();return;
+                pdfWatermark(document);finish();return;
             }
             const withUnits=items=>items.map(item=>({...item,note:[item.unit ? t('Unidad')+': '+item.unit : '',item.period ? t('Periodo')+': '+item.period : ''].filter(Boolean).join(' · ')}));
             const block=key=>weekly.blocks.find(item=>item.key===key);
@@ -700,7 +769,7 @@ function makeCompanyDashboardPdf(title,report,helpers) {
                 if(remainingEvidence.length) renderTables(remainingEvidence);
             }
             if(block('statistics')) {drawBlock('statistics',withUnits(weekly.statistics)[0]);renderTables(withUnits(weekly.statistics));}
-            drawCauses();pdfWatermark(document);document.end();return;
+            drawCauses();pdfWatermark(document);finish();return;
         }
         const evidence=tables.filter(table=>table.kind!=='guide').flatMap(table=>{
             if(source(table.title)!=='Comparaciones calculadas de las gráficas' || table.columns.length!==6) return [table];
@@ -764,7 +833,7 @@ function makeCompanyDashboardPdf(title,report,helpers) {
             const sourcePanels=validLinks.map(link=>({heading:link.label || t('Fuente de información'),body:link.url,link:link.url,compact:true}));
             textPanels(sourcePanels,2);
         }
-        drawCauses();pdfWatermark(document);document.end();
+        drawCauses();pdfWatermark(document);finish();
     });
 }
 module.exports={makeCompanyDashboardPdf};

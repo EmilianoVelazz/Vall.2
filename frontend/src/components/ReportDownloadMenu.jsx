@@ -2,7 +2,7 @@ import {useEffect,useId,useRef,useState} from 'react';
 import formats from '../../../shared/report-export-options.json';
 import ReportControlIcon from './ReportControlIcon.jsx';
 import './ReportDownloadMenu.css';
-export default function ReportDownloadMenu({onDownload,disabled=false,busy=false,compact=false,children,t=value=>value}){
+export default function ReportDownloadMenu({onDownload,disabled=false,busy=false,compact=false,children,t=value=>value,pdfLabel='Descargar PDF'}){
  const [format,setFormat]=useState('pdf'),selected=formats.find(item=>item.value===format);
  const [open,setOpen]=useState(false),root=useRef(null),trigger=useRef(null),popupId=useId();
  useEffect(()=>{
@@ -13,7 +13,7 @@ export default function ReportDownloadMenu({onDownload,disabled=false,busy=false
   return ()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape);};
  },[open]);
  if(compact)return <div className="reports-download-menu reports-download-compact" ref={root} role="group" aria-label={t('Descargar esta edición')}>
-  <button type="button" className="erh-download" disabled={disabled || busy} aria-busy={busy || undefined} onClick={event=>onDownload('pdf',event)}><ReportControlIcon name="download" />{t(busy ? 'Preparando…' : 'Descargar PDF')}</button>
+  <button type="button" className="erh-download" disabled={disabled || busy} aria-busy={busy || undefined} onClick={event=>onDownload('pdf',event)}><ReportControlIcon name="download" />{t(busy ? 'Preparando…' : pdfLabel)}</button>
   <button ref={trigger} type="button" className="reports-options-trigger" aria-label={t('Más opciones del informe')} title={t('Más opciones del informe')} aria-expanded={open} aria-controls={popupId} disabled={disabled || busy} onClick={()=>setOpen(value=>!value)}><ReportControlIcon name="more" /></button>
   {open && <div id={popupId} className="reports-options-popup" onClick={event=>{if(event.target.closest('button,a'))setOpen(false);}}>
    {children}

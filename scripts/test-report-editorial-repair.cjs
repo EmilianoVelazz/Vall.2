@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {ExecutiveReportAgent}=require('../backend/ai/executive-report-agent');
 const report={key:'fx',collection:'finance',title:'Referencia de simulación',summary:'USD/MXN de 20 MXN por USD.',generatedAt:'2026-11-12T15:00:00Z',metrics:[{label:'USD/MXN',value:'20 MXN por USD'}],sections:[],tables:[]};
 const valid={key:'fx',headline:'Referencia para tesorería',context:'Se conserva la referencia proporcionada.',thesis:'El dato es 20 MXN por USD; su efecto depende de la exposición real.',drivers:['Contrastar los vencimientos en la moneda del contrato.'],risks:['La referencia no es una cotización bancaria ejecutable.'],committeeQuestion:'¿Qué pagos requieren confirmar el diferencial bancario?',traceability:{thesis:{kind:'interpretation',evidenceIds:['metric-1']},drivers:[{kind:'interpretation',evidenceIds:['metric-1']}],risks:[{kind:'pending',evidenceIds:[]}] }};
-const response=(draft,model='gemini-4-argon')=>({model,text:JSON.stringify({reports:Array.isArray(draft)?draft:[draft]})});
+const response=(draft,model='gemini-4-carbon')=>({model,text:JSON.stringify({reports:Array.isArray(draft)?draft:[draft]})});
 const provider=generate=>({isConfigured:()=>true,generate});
 async function main(){
  const original=JSON.stringify(report),requests=[];

@@ -12,6 +12,7 @@ function reportVisualLimit(report){
     if(report?.periodType==='annual')return 12;
     if(isFxReport(report))return config.maximumVisuals;
     const area=report?.baseReport?.collection || report?.collection,key=report?.baseReport?.key || report?.key;
+    if(key==='mx_overview' && (!area || area==='mexico'))return 10;
     return ['grains','energy_metals','proteins'].includes(key) && (!area || area==='markets') ? 64 : 6;
 }
 

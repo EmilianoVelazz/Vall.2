@@ -1,6 +1,6 @@
 import {chartScale} from './report-chart-geometry.mjs';
 
-const tones={sp500:'#70805d',treasury10:'#71889b',sofr:'#8b8094',usdmxn:'#8c7854',vix:'#976f69',wti:'#b08b69',corn:'#8a915e',gas:'#71889b',gold:'#aa955a',pork:'#8a7c88','mexico-corn':'#7b8c77','mx-chicken':'#71889b','mx-egg':'#aa955a'};
+const tones={sp500:'#70805d',treasury10:'#71889b',sofr:'#8b8094',usdmxn:'#8c7854',vix:'#976f69',wti:'#b08b69',corn:'#8a915e',gas:'#71889b',gold:'#aa955a',pork:'#8a7c88','mexico-corn':'#7b8c77','mx-chicken':'#71889b','mx-egg':'#aa955a','mx-cpi':'#976f69','mx-policy-rate':'#71889b'};
 export const panoramaTone=item=>tones[item.id] || '#71889b';
 export const panoramaNumber=(value,locale='es-MX')=>value.toLocaleString(locale,{maximumFractionDigits:3});
 export function panoramaSignalLayout(signals=[]){
@@ -10,8 +10,8 @@ export function panoramaSignalLayout(signals=[]){
 // A range is a view of published observations, never an interpolated series.
 export function panoramaChart(item,{range='all',width=280,height=76}={}){
  const annual=item.kind==='structural',seen=new Set();
- let points=(item.points || []).filter(point=>Number.isFinite(point.value) && /^\d{4}(?:-\d{2}-\d{2})?$/.test(point.date) && Number.isFinite(Date.parse(point.date)) && point.date<=item.date).toSorted((a,b)=>a.date.localeCompare(b.date)).filter(point=>{if(seen.has(point.date))return false;seen.add(point.date);return true;});
- if(!annual && range!=='all' && points.length){const start=new Date(points.at(-1).date+'T00:00:00Z');if(range==='year')start.setUTCFullYear(start.getUTCFullYear()-1);else start.setUTCMonth(start.getUTCMonth()-6);points=points.filter(point=>point.date>=start.toISOString().slice(0,10));}
+ let points=(item.points || []).filter(point=>Number.isFinite(point.value) && /^\d{4}(?:-\d{2}-\d{2})?$/.test(point.date) && Number.isFinite(Date.parse(point.date)) && point.date.slice(0,item.date.length)<=item.date).toSorted((a,b)=>a.date.localeCompare(b.date)).filter(point=>{if(seen.has(point.date))return false;seen.add(point.date);return true;});
+ if(!annual && range!=='all' && points.length){const start=new Date(points.at(-1).date+'T00:00:00Z');if(range==='twoYears')start.setUTCFullYear(start.getUTCFullYear()-2);else if(range==='year')start.setUTCFullYear(start.getUTCFullYear()-1);else start.setUTCMonth(start.getUTCMonth()-6);const sliced=points.filter(point=>point.date>=start.toISOString().slice(0,10));if(sliced.length>=3)points=sliced;}
  if(points.length<3)return null;
  const scale=chartScale(points.map(point=>point.value),{zero:annual}),first=Date.parse(points[0].date),last=Date.parse(points.at(-1).date),step=width/points.length;
  const x=(point,index)=>annual ? step*(index+.5) : (Date.parse(point.date)-first)/(last-first || 1)*width,y=value=>height-(value-scale.min)/(scale.max-scale.min)*height;

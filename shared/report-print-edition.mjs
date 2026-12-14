@@ -59,6 +59,29 @@ function tableQuotas(tables,budget) {
 
 export function executivePrintEdition(model,budget,{source=value=>value,t=value=>value}={}) {
   model=availablePresentationModel(model,{source,t});
+  if(model.bondExecutive?.international?.printVisuals?.length){
+    const compactBondVisuals=model.bondExecutive.international.printVisuals.map(item=>({...item,financePalette:true,dataInTables:true}));
+    model={...model,visuals:[...model.visuals.filter(visual=>!visual.bondEuropeOverview && !visual.bondInternationalOverview),...compactBondVisuals]};
+  }
+  if(budget.compactOptions){
+    const oiCount=value=>{const n=Number(String(value ?? '').replace(/,/g,'').trim());return Number.isFinite(n) ? n : 0;};
+    model={...model,results:(model.results || []).flatMap(table=>{
+      if(!table.derivatives || table.printGroup==='commodity-cftc')return [table];
+      const callIdx=table.columns.findIndex(col=>/^Call/i.test(source(col))),putIdx=table.columns.findIndex(col=>/^Put(?:\s*·|\s+OI|$)/i.test(source(col)));
+      if(callIdx<0 || putIdx<0)return [table];
+      const counts=new Map();
+      const kept=table.rows.filter(row=>{
+        if(oiCount(row[callIdx])+oiCount(row[putIdx])<500)return false;
+        const key=String(row[0] || '').split('\n')[0];
+        const next=(counts.get(key) || 0)+1;
+        if(next>3)return false;
+        counts.set(key,next);
+        return true;
+      });
+      if(!kept.length)return [];
+      return [{...table,rows:kept,note:(table.note ? table.note+' ' : '')+t('Selección ejecutiva: hasta tres vencimientos frontales líquidos (interés abierto ≥ 500 contratos). Cadena completa en Lectura y Excel.')}];
+    })};
+  }
   const allGrainRows=model.commodityExecutive?.key==='grains' ? model.results.reduce((sum,table)=>sum+table.rows.length,0) : null;
   if(model.energyExecutive)model={...model,visuals:model.visuals.filter(visual=>visual.energyHistoryOverview || visual.energyFeature)};
   if(model.grainGlobalHistory)model={...model,results:model.results.filter(table=>table.printGroup==='market-levels' || table.derivatives || (table.grainUsdMatrix && budget.rows>=56)),visuals:model.visuals.filter(visual=>visual.grainHistoryOverview || visual.grainRecentFeatured)};

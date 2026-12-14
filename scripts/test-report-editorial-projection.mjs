@@ -23,13 +23,13 @@ const samples=[
 ];
 const folder=path.resolve('tmp/pdfs/report-verification');await fs.mkdir(folder,{recursive:true});
 for(const sample of samples){
- const before=JSON.stringify(sample),agent=new ExecutiveReportAgent({provider:{isConfigured:()=>true,generate:async()=>({model:'gemini-4-argon',text:JSON.stringify({reports:[{key:sample.key,headline:'Lectura de simulación',context:'El corte conserva las referencias proporcionadas.',thesis:marker,drivers:['Confirmar los datos internos antes de decidir.'],risks:['El dato no es una cotización ejecutable.'],committeeQuestion:question,traceability:{thesis:{kind:'pending',evidenceIds:[]},drivers:[{kind:'pending',evidenceIds:[]}],risks:[{kind:'pending',evidenceIds:[]}]}}]})})}});
+ const before=JSON.stringify(sample),agent=new ExecutiveReportAgent({provider:{isConfigured:()=>true,generate:async()=>({model:'gemini-4-carbon',text:JSON.stringify({reports:[{key:sample.key,headline:'Lectura de simulación',context:'El corte conserva las referencias proporcionadas.',thesis:marker,drivers:['Confirmar los datos internos antes de decidir.'],risks:['El dato no es una cotización ejecutable.'],committeeQuestion:question,traceability:{thesis:{kind:'pending',evidenceIds:[]},drivers:[{kind:'pending',evidenceIds:[]}],risks:[{kind:'pending',evidenceIds:[]}]}}]})})}});
  const [enriched]=await agent.enrich([sample],{area:sample.collection==='markets'?'Mercados':'Finanzas'});
  assert.equal(enriched.executiveBrief.mode,'ai');assert.equal(enriched.executiveBrief.evidenceHash,editorialFingerprint(editorialFacts(enriched)));assert.equal(JSON.stringify(sample),before);
  const canonical=withDailyEvidence(enriched);assert.equal(canonical.executiveBrief?.thesis,marker,'Dated projections retain the verified analysis');
  const payload=_test.executivePayload(canonical),projection=withDailyEvidence(payload);
  if(sample.key==='grains')assert.equal(projection.sessionNews[0].title,sample.sessionNews[0].title,'Published news context survives export normalization');
- assert.equal(projection.executiveBrief?.model,'gemini-4-argon','Export normalization retains the actual model');
+ assert.equal(projection.executiveBrief?.model,'gemini-4-carbon','Export normalization retains the actual model');
  const view=weeklyReport(projection),withoutAi=weeklyReport({...projection,executiveBrief:undefined});
  assert.equal(view.summaryPanels.find(panel=>panel.summaryKind==='session').body,marker);
  assert.equal(view.summaryPanels.find(panel=>panel.summaryKind==='watch').body,question);

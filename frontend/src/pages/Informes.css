@@ -51,10 +51,8 @@
 .erh .reports-historical-comparison button:hover { background:#29496d; color:#fff; }
 .reports-document-actions .reports-download-menu label { color:#b6cbe1; }
 @media(max-width:600px) { .reports-historical-comparison .reports-annex-filters { grid-template-columns:minmax(0,1fr); } }
-
-/* Los paneles de consulta pertenecen a la interfaz azul; el papel del informe conserva su propio tema. */
 .informes-main { --reports-panel:#17283e; --reports-panel-raised:#20344c; --reports-line:#344760; --reports-text:#eef4fc; --reports-muted:#b2c1d5; --reports-accent:#a1c4ff; }
-.informes-main .reports-support-panel,
+.informes-main .reports-support-panel,  
 .informes-main .erh-studio .reports-support-panel { background:var(--erh-panel,var(--reports-panel)); color:var(--erh-text,var(--reports-text)); border:1px solid var(--erh-line,var(--reports-line)); border-left:3px solid var(--erh-accent,var(--reports-accent)); border-radius:10px; }
 .informes-main .reports-support-panel :is(h3,summary,strong,label) { color:var(--erh-text,var(--reports-text)); }
 .informes-main .reports-support-panel :is(p,small,th small) { color:var(--erh-muted,var(--reports-muted)); }
@@ -487,7 +485,7 @@
   border-color: #d6e2f2;
   color: #1a3354;
   box-shadow: none;
-}
+} 
 .inf-loader--pdf {
   margin: auto;
   max-width: 520px;

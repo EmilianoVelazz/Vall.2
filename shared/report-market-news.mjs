@@ -14,6 +14,7 @@ export const isMarketNews=report=>Boolean(report && (report.baseReport?.collecti
 export const safeMarketNews=(items,cutoff,{lookbackDays=1}={})=>safeFinancialNews((Array.isArray(items) ? items : []).filter(item=>{
  const title=item?.originalTitle || item?.title || '';
  if(/(?:de c[oó]mo\b|ganado por goleada|f[uú]tbol|champions|espect[aá]culos|hor[oó]scopo|loter[ií]a)/i.test(title))return false;
+ if(/(?:balsas? de esti[eé]rcol|castilla y le[oó]n|junta de andaluc[ií]a|ayudas?.*c[oó]rdoba|diputaci[oó]n de)/i.test(title) && !/peste porcina|influenza aviar|brote|exportaci|arancel/i.test(title))return false;
  if(/(?:pantalla|display|g5e|lanzamiento|launch|nueva.*tecnolog)/i.test(title) && /(?:john deere|tractor|agricultura de precision)/i.test(title) && !/arancel|restricci|interrupci|resultados|escasez/i.test(title))return false;
  return !/protesta|tractorada|accidente ferroviario|califican de|opinion|editorial/i.test(title) || /bloqueo|interrupcion|exportacion|suministro|toneladas/i.test(title);
 }),cutoff,{topics:MARKET_NEWS_TOPICS,lookbackDays});

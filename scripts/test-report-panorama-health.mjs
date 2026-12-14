@@ -28,4 +28,13 @@ assert.equal(catalogHealth.coverage.total,1);assert.equal(catalogHealth.coverage
 const marketHealth=reportHealth({key:'proteins',collection:'markets',generatedAt:cut,sourceSnapshot:{proteins:[{label:'WTI físico',unit:'USD/barril',cadence:'daily',releaseCadence:'weekly',series:[{date:'2026-11-10',value:70}]},{label:'Respaldo catálogo',unit:'EUR/kg',cadence:'weekly',evidenceOrigin:'catalog',series:[{date:'2026-10-01',value:1.5}]}]}},now);
 assert.equal(marketHealth.state,'updated','Weekly-released daily series and static catalog backups do not trigger false stale alerts');
 assert.equal(marketHealth.coverage.total,1);assert.equal(marketHealth.coverage.available,1);assert.equal(marketHealth.coverage.catalog,1);
+const auctionHealth=reportHealth({key:'bonds',collection:'finance',generatedAt:cut,bondObservations:[{label:'CETES 364 días',cadence:'auction',points:[{date:'2026-10-29',value:8.5}]}]},now);
+assert.equal(auctionHealth.state,'updated','Biweekly/monthly sovereign auctions remain current within 32 days');
+const staleAuction=reportHealth({key:'bonds',collection:'finance',generatedAt:cut,bondObservations:[{label:'CETES 364 días',cadence:'auction',points:[{date:'2026-10-10',value:8.5}]}]},now);
+assert.equal(staleAuction.state,'stale','Auctions older than 32 days still flag as stale');
+const {safePanoramaParts}=await import('../shared/report-panorama.mjs');
+const compactedEquity=safePanoramaParts([{key:'equities',collection:'finance',title:'Bolsa',generatedAt:cut,sourceSnapshot:{equities:[{id:'XMEX',label:'S&P/BMV IPC',market:'México',kind:'equity',quoteStatus:'observed',series:[{date:'2026-11-17',value:51000}]},{id:'BIVA',label:'FTSE BIVA',market:'México',kind:'equity',quoteStatus:'not-connected',series:[]}]}}],cut);
+const compactedHealth=reportHealth(panorama(compactedEquity),now);
+assert.equal(compactedHealth.state,'updated','Compacted Finance panorama preserves unconnected equity venues without reporting missing data');
+assert.equal(compactedHealth.coverage.missing,0);assert.equal(compactedHealth.coverage.unconnected,1);
 console.log('Panorama health: complete, partial, empty, old, preserved, historical and undated chapters; saved FX history, cutoff dates, bounds, cycles and immutable evidence verified.');

@@ -16,7 +16,15 @@ function defaultMaxEditionsPerKey(){
     }
     return process.env.NODE_ENV==='test' ? 0 : 90;
 }
-function createReportHistoryStore({directory=process.env.VALL_REPORT_HISTORY_DIR || path.join(CACHE_DIR,'report-history'),mode=process.env.VALL_REPORT_HISTORY_STORE || (process.env.VERCEL && process.env.NODE_ENV!=='test' ? 'database' : 'disk'),database,maxEditionsPerKey=defaultMaxEditionsPerKey()}={}){
+function defaultMaxTotalBytes(){
+    const raw=String(process.env.VALL_REPORT_HISTORY_MAX_MB ?? '').trim();
+    if(raw!==''){
+        const parsed=Number(raw);
+        return Number.isFinite(parsed) && parsed>=0 ? Math.round(parsed*1024*1024) : 350*1024*1024;
+    }
+    return process.env.NODE_ENV==='test' ? 0 : 350*1024*1024;
+}
+function createReportHistoryStore({directory=process.env.VALL_REPORT_HISTORY_DIR || path.join(CACHE_DIR,'report-history'),mode=process.env.VALL_REPORT_HISTORY_STORE || (process.env.VERCEL && process.env.NODE_ENV!=='test' ? 'database' : 'disk'),database,maxEditionsPerKey=defaultMaxEditionsPerKey(),maxTotalBytes=defaultMaxTotalBytes()}={}){
     if(!['disk','database'].includes(mode))throw Error('Almacén histórico no válido.');
     const shared=mode==='database' ? database || require('./report-history-database').createReportHistoryDatabase() : null;
     const root=path.resolve(directory),idPattern=/^[a-f0-9]{64}$/;
@@ -55,17 +63,19 @@ function createReportHistoryStore({directory=process.env.VALL_REPORT_HISTORY_DIR
             try{await fs.writeFile(temporary,edition,{flag:'wx',mode:0o600});try{await fs.link(temporary,target);}catch(error){if(error.code!=='EEXIST')throw error;}}finally{await fs.unlink(temporary).catch(()=>{});}
             await index({id,collection:area,key:report.key,title:report.title,generatedAt:report.generatedAt});
         }
-        if(!shared && maxEditionsPerKey>0)await prune({maxPerKey:maxEditionsPerKey}).catch(()=>{});
+        if(!shared && (maxEditionsPerKey>0 || maxTotalBytes>0))await prune({maxPerKey:maxEditionsPerKey,maxTotalBytes}).catch(()=>{});
     }
-    async function prune({maxPerKey=maxEditionsPerKey,maxAgeDays=0}={}){
-        if(shared)return {removed:0,kept:0};
+    async function prune({maxPerKey=maxEditionsPerKey,maxAgeDays=0,maxTotalBytes:byteBudget=maxTotalBytes}={}){
+        if(shared)return {removed:0,kept:0,totalBytes:0};
         const limit=Math.max(0,Math.trunc(Number(maxPerKey)||0));
         const ageLimitMs=Math.max(0,Number(maxAgeDays)||0)*24*60*60*1000;
-        if(!limit && !ageLimitMs)return {removed:0,kept:0};
+        const bytesLimit=Math.max(0,Math.trunc(Number(byteBudget)||0));
+        if(!limit && !ageLimitMs && !bytesLimit)return {removed:0,kept:0,totalBytes:0};
         const all=await entries();
         const cutoff=ageLimitMs ? Date.now()-ageLimitMs : null;
         const counts=new Map();
         const toRemove=[];
+        const remaining=[];
         for(const item of all){
             const bucket=`${item.collection}\0${item.key}`;
             const seen=(counts.get(bucket)||0)+1;
@@ -73,13 +83,40 @@ function createReportHistoryStore({directory=process.env.VALL_REPORT_HISTORY_DIR
             const tooOld=cutoff!==null && Date.parse(item.generatedAt)<cutoff;
             const overCap=limit>0 && seen>limit;
             if(tooOld || overCap)toRemove.push(item.id);
+            else remaining.push({item,bucket});
+        }
+        let totalBytes=0;
+        if(bytesLimit>0 && remaining.length){
+            const sized=[];
+            for(let i=0;i<remaining.length;i+=16){
+                const slice=remaining.slice(i,i+16);
+                const stats=await Promise.all(slice.map(async entry=>{
+                    const size=await fs.stat(path.join(root,entry.item.id+'.json')).then(s=>s.size).catch(()=>0);
+                    return {...entry,size};
+                }));
+                sized.push(...stats);
+            }
+            const keptPerBucket=new Map();
+            for(const entry of sized){
+                keptPerBucket.set(entry.bucket,(keptPerBucket.get(entry.bucket)||0)+1);
+                totalBytes+=entry.size;
+            }
+            // Eliminar primero las ediciones más antiguas sin dejar ninguna clave vacía.
+            for(let i=sized.length-1;i>=0 && totalBytes>bytesLimit;i--){
+                const entry=sized[i];
+                const bucketCount=keptPerBucket.get(entry.bucket)||0;
+                if(bucketCount<=1)continue;
+                keptPerBucket.set(entry.bucket,bucketCount-1);
+                totalBytes-=entry.size;
+                toRemove.push(entry.item.id);
+            }
         }
         for(const id of toRemove){
             // Eliminar primero el índice para evitar entradas fantasma (404) en lecturas concurrentes.
             await fs.unlink(path.join(root,'index',id+'.json')).catch(()=>{});
             await fs.unlink(path.join(root,id+'.json')).catch(()=>{});
         }
-        return {removed:toRemove.length,kept:all.length-toRemove.length};
+        return {removed:toRemove.length,kept:all.length-toRemove.length,totalBytes};
     }
     async function get(id){
         if(!idPattern.test(id || ''))throw Object.assign(Error('Edición no válida.'),{status:400});

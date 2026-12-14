@@ -4,7 +4,7 @@ import {marketStoryTopic} from './report-news-qualification.mjs';
 export const FINANCIAL_NEWS_VERSION=1;
 const calendar=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Mexico_City',year:'numeric',month:'2-digit',day:'2-digit'});
 export const newsDay=value=>Number.isFinite(Date.parse(value)) ? calendar.format(new Date(value)) : '';
-const clean=(value,max=800)=>String(typeof value==='string' ? value : '').replace(/<[^>]*>/g,' ').replace(/[\u0000-\u001f]/g,' ').replace(/\s+/g,' ').trim().slice(0,max);
+const clean=(value,max=800)=>String(typeof value==='string' ? value : '').replace(/<[^>]*>/g,' ').replace(/[\u0000-\u001f]/g,' ').replace(/\s*(?:La entrada\b[\s\S]*?aparece primero en[\s\S]*$|The post\b[\s\S]*?appeared first on[\s\S]*$|\[\s*(?:…|\.\.\.)\s*\]\s*$)/gi,'').replace(/\s+/g,' ').trim().slice(0,max);
 const fold=value=>String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const identity=value=>fold(value).replace(/[^a-z0-9]/g,'');
 const spanish=value=>/\b(?:el|la|los|las|del|ante|tasas?|banco|inflacion|mercados?|bolsas?|dolar|economia|empresas?|petroleo|deuda|aranceles|resultados)\b|[¿¡ñáéíóú]/i.test(value);

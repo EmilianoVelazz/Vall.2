@@ -86,6 +86,17 @@ async function main(){
   const weeklyRun=await createScheduledReportDelivery(dependencies(weekly,async packet=>{weeklyPackets.push(packet);return {};}))();assert.equal(weeklyRun.sent,2);assert.equal(weeklyPackets.length,1);assert(weeklyPackets[0].reports.every(report=>report.area==='markets'));
   results.push('Mercados conserva su envío del viernes a las 14:00 sin adelantar Finanzas ni México');
 
+  for(const mode of ['bundle','single']){
+   now=new Date('2026-11-20T19:59:00Z');const general=storeFor('weekly-general-'+mode);
+   await general.upsert(input('markets','overview',{delivery:{frequency:'weekly',time:'14:00',weekday:5}}));
+   now=new Date('2026-11-20T20:00:01Z');let edition;
+   const generalDeps=dependencies(general,async packet=>{edition=packet.reports[0].executive;return {messageId:'weekly-overview-fixture'};});
+   if(mode==='single'){delete generalDeps.deliverBundle;generalDeps.deliver=async packet=>{edition=packet.executive;return {messageId:'weekly-overview-fixture'};};}
+   const delivered=await createScheduledReportDelivery(generalDeps)();assert.equal(delivered.sent,1);assert.equal(edition.analysisPeriod,'weekly','El envío general del viernes usa comparaciones semanales en las dos rutas.');
+   assert.equal((await general.list(owner))[0].nextRunAt,'2026-11-27T20:00:00.000Z','Se conserva viernes 14:00 CDMX.');
+  }
+  results.push('Panorama de Mercados semanal en correo agrupado e individual, sin cambiar viernes 14:00 CDMX');
+
   const acceptedStore=await setup('receipts',[input('finance','equities'),input('mexico','mx_bolsa')]),record=acceptedStore.record;let receiptFailure=true,acceptedEmails=0;
   acceptedStore.record=async(...args)=>{if(args[1].sentAt&&receiptFailure){receiptFailure=false;throw Object.assign(Error('Synthetic receipt outage'),{code:'FIXTURE_OUTAGE'});}return record(...args);};
   const acceptedDeps=dependencies(acceptedStore,async()=>{acceptedEmails++;return {messageId:'accepted-once'};});

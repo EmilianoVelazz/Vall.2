@@ -4,6 +4,8 @@ const escape=value=>String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;
 const singleLine=value=>typeof value==='string' || typeof value==='number' && Number.isFinite(value)
     ? String(value).replace(/[\r\n\x00-\x1f\x7f]+/g,' ').replace(/\s+/g,' ').trim().slice(0,160)
     : '';
+// Oculta sufijos técnicos de deduplicación (SHA-256) al mostrar etiquetas en correos.
+const displayLabel=value=>singleLine(String(value ?? '').replace(/\s*·\s*ref\.\s*[0-9a-f]{12,}\b/gi,''));
 const statuses={missing:'sin dato',stale:'Desactualizado',preserved:'Conservado'};
 
 function reportHealthEmailDetails(health,t) {
@@ -20,7 +22,7 @@ function reportHealthEmailDetails(health,t) {
         ? health.references.filter(item=>item&&Object.hasOwn(statuses,item.status)).slice(0,8)
         : [];
     const issueLines=references.map(item=>{
-        const label=singleLine(item.label)||t('Referencia');
+        const label=displayLabel(item.label)||t('Referencia');
         const status=t(statuses[item.status]);
         const details=[
             item.source&&`${t('Fuente')}: ${singleLine(item.source)}`,

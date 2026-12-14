@@ -8,7 +8,7 @@ import {panoramaSignals,panoramaImplications} from './report-panorama-signals.mj
 import {distinctNewsEvents} from './report-news-events.mjs';
 import {structuralEvidence} from './report-structural-evidence.mjs';
 
-export const PANORAMA_VERSION=3,PANORAMA_MAX_BYTES=3*1024*1024;
+export const PANORAMA_VERSION=4,PANORAMA_MAX_BYTES=3*1024*1024;
 const permitted=new Set(['finance:equities','finance:bonds','finance:fx','finance:daily_news','markets:grains','markets:energy_metals','markets:proteins','markets:market_news','mexico:mx_overview','mexico:mx_bolsa','mexico:mx_proteins','mexico:mx_production']);
 const areas={finance:'Finanzas',markets:'Mercados',mexico:'México'},finite=Number.isFinite;
 const text=(value,max=4000)=>typeof value==='string' || typeof value==='number' ? String(value).slice(0,max) : '';
@@ -26,7 +26,7 @@ export function compactPanoramaPart(input,collection,cutoff){
  }else if(key==='bonds'){
   part.bondSchemaVersion=input.bondSchemaVersion;part.bondNews=list(input.bondNews);part.bondObservations=list(input.bondObservations || input.sourceSnapshot?.bonds).slice(0,96).map(item=>({id:text(item.id,40),label:text(item.label,140),symbol:text(item.symbol,30),market:text(item.market,80),currency:text(item.currency,8),region:text(item.region,40),maturity:text(item.maturity,12),tenorYears:finite(item.tenorYears) ? item.tenorYears : undefined,cadence:['auction','monthly'].includes(item.cadence) ? item.cadence : 'daily',basis:text(item.basis,40),code:text(item.code,3),source:text(item.source,240),url:link(item.url),points:item.cadence==='monthly' ? list(item.series || item.points).filter(point=>/^20\d{2}-\d{2}$/.test(point.date) && point.date<=cutoff.slice(0,7) && finite(point.value)).slice(-256) : compactBondPoints(item.series || item.points || [],input.generatedAt)}));part.metrics=[];part.tables=[];part.sections=[];
  }else if(key==='fx'){part.metrics=[];part.tables=[];part.sections=[];}
- else if(collection==='markets' && !key.endsWith('news')){part.sessionObservations=sessionEvidence(src);part.sessionNews=safeMarketNews(src.sessionNews || [],src.generatedAt);part.tables=[];part.metrics=[];if(key==='proteins')part.proteinScope=input.proteinScope;}
+ else if(collection==='markets' && !key.endsWith('news')){if(!list(part.marketHistory).length)part.sessionObservations=sessionEvidence(src);part.sessionNews=safeMarketNews(src.sessionNews || [],src.generatedAt);part.tables=[];part.metrics=[];if(key==='proteins')part.proteinScope=input.proteinScope;}
  else if(collection==='mexico'){part.dailyReferences=list(input.dailyReferences);part.sessionObservations=sessionEvidence(src);part.visuals=list(input.visuals);}
  Object.assign(part,structuralEvidence(src));
  if(key==='daily_news')part.financialNews=financialNewsEvidence(src);
@@ -52,7 +52,7 @@ export function panoramaReport(report,{t=value=>value}={}){
  const events=distinctNewsEvents(news);news.splice(0,news.length,...events);
  const facts=chapters.filter(item=>item.kind!=='news').map(item=>({heading:item.label,body:item.fact})),structural=chapters.filter(item=>item.kind==='structural'),seen=new Set(),references=chapters.flatMap(chapter=>list(chapter.model?.references).filter(item=>{const key=JSON.stringify([item.label,item.unit,item.source,item.points]);if(seen.has(key))return false;seen.add(key);return true;}).map(item=>({...item,panoramaChangeUnit:chapter.model.bondExecutive ? 'pb' : '%'})));
  const flags=report.personalization?.sections || {},signals=flags.indicators===false ? [] : panoramaSignals(chapters,{scope,cutoff,weekly:report.analysisPeriod==='weekly',t}).map(item=>flags.charts===false ? {...item,points:[]} : item),implications=flags.risks===false ? [] : panoramaImplications(signals,chapters,{t});
- const scopeLabel=t(scope==='markets' ? 'Mercados · granos, energía, metales y proteínas' : scope==='mexico' ? 'México · economía, bolsa, proteínas y producción' : 'Finanzas · Mercados · México');
+ const scopeLabel=t(scope==='markets' ? 'Mercados · granos, energía, metales y proteínas' : scope==='mexico' ? 'México · economía, bolsa, proteínas y producción' : parts.every(part=>part.collection==='finance') ? 'Finanzas · Bolsa, Bonos, Divisas y Noticias financieras' : 'Finanzas · Mercados · México');
  const results=chapters.flatMap(chapter=>list(chapter.model?.results).map(table=>({...table,title:chapter.label+' · '+table.title}))),annexTables=chapters.flatMap(chapter=>list(chapter.model?.annexTables).map(table=>({...table,title:chapter.label+' · '+table.title})));
  return {panorama:{scope,scopeLabel,signals,chapters,facts,implications,news,structural:structural.map(item=>item.id),sourceCount:parts.length},sessionReport:true,focusedMarket:true,summary:scopeLabel+'. '+t('Señales principales, implicaciones para el negocio y detalle por capítulos. Cada referencia conserva su fecha, unidad y frecuencia.'),summaryPanels:facts,commentary:facts,references,results,annexTables,visuals:chapters.flatMap(item=>list(item.model?.visuals)),metrics:[],history:[],tables:[],statistics:[],followup:[],coverage:'',blocks:[{key:'panorama-summary',number:'1',label:t('Lectura ejecutiva integrada')},...chapters.map((item,index)=>({key:'part-'+item.id,number:String(index+2),label:t(item.label)}))]};
 }

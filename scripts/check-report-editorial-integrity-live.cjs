@@ -18,7 +18,7 @@ async function main(){
  for(const {key,area,snapshot} of samples){
   const selected=process.argv.find(value=>value.startsWith('--key='))?.slice(6);if(selected && selected!==key)continue;
   const input=structuredClone(snapshot.reports.find(report=>report.key===key));assert(input);delete input.executiveBrief;const before=JSON.stringify(input);
-  const provider=new GeminiProvider();assert(provider.isConfigured());assert.equal(MODELS.report,'gemini-4-argon');provider.modelsForTier=()=>[MODELS.report];let calls=0;
+  const provider=new GeminiProvider();assert(provider.isConfigured());assert.equal(MODELS.report,'gemini-4-carbon');provider.modelsForTier=()=>[MODELS.report];let calls=0;
   const generate=provider.generate.bind(provider);provider.generate=options=>{calls++;return generate(options);};
   const started=Date.now(),[report]=await new ExecutiveReportAgent({provider}).enrich([input],{area}),generationMs=Date.now()-started;
   assert.equal(report.executiveBrief.mode,'ai',key+': no se obtuvo una lectura validada');assert.equal(report.executiveBrief.model,MODELS.report);assert.equal(JSON.stringify(input),before);

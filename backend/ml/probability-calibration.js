@@ -39,7 +39,13 @@ function scaleAttribution(logOddsAttribution, weight) {
     if (!logOddsAttribution || typeof logOddsAttribution !== 'object' || weight === 1) return logOddsAttribution;
     const scaled = {};
     for (const [key, val] of Object.entries(logOddsAttribution)) {
-        scaled[key] = Number.isFinite(val) ? Number((val * weight).toFixed(6)) : val;
+        if (Number.isFinite(val)) {
+            scaled[key] = Number((val * weight).toFixed(6));
+        } else if (Array.isArray(val)) {
+            scaled[key] = val.map(item => (Number.isFinite(item) ? Number((item * weight).toFixed(6)) : item));
+        } else {
+            scaled[key] = val;
+        }
     }
     return scaled;
 }
@@ -109,4 +115,4 @@ function calibrateMetaResult(meta, asOf, prior = 0.5) {
     };
 }
 
-module.exports = { fitCalibration, applyCalibration, calibrateMetaResult };
+module.exports = { fitCalibration, applyCalibration, scaleAttribution, calibrateMetaResult };

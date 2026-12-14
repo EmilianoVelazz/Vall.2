@@ -7,6 +7,12 @@
 // - Elasticidades cruzadas VAR(1) sobre retornos logarítmicos
 
 const DAY_MS = 86_400_000;
+const {
+    calendarDaysBetween,
+    effectiveAvailableDate,
+    getReleaseLagDays,
+    inferDriverMaxStalenessDays,
+} = require('./data-contract');
 const mean = values => (values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : 0);
 const stdDev = (values, avg = mean(values)) => {
     if (values.length < 2) return 0;
@@ -39,31 +45,77 @@ function solveLinearSystem(matrix, vector) {
     return aug.map(row => row[size]);
 }
 
-function alignMultivariateSeries(targetPoints, exogenousMap = {}, now = Date.now()) {
+function alignMultivariateSeries(targetPoints, exogenousMap = {}, now = Date.now(), options = {}) {
+    const {
+        respectReleaseLag = true,
+        maxStalenessDays = null,
+        dropShortDrivers = true,
+    } = options || {};
     const target = sanitizePoints(targetPoints, now);
     const entries = exogenousMap instanceof Map
         ? [...exogenousMap.entries()]
         : Object.entries(exogenousMap || {});
-    const cleanExog = entries
-        .map(([name, pts]) => [String(name), sanitizePoints(pts, now)])
-        .filter(([, pts]) => pts.length >= 8);
+    let cleanExog = entries
+        .map(([name, pts]) => {
+            const cleanName = String(name);
+            const cleanPts = sanitizePoints(pts, now);
+            const releaseLagDays = respectReleaseLag ? getReleaseLagDays(cleanName) : 0;
+            const maxStale = Number.isFinite(maxStalenessDays) && maxStalenessDays > 0
+                ? maxStalenessDays
+                : inferDriverMaxStalenessDays(cleanName, cleanPts);
+            return {
+                name: cleanName,
+                pts: cleanPts.map(pt => ({
+                    ...pt,
+                    availableDate: effectiveAvailableDate(pt.date, releaseLagDays),
+                })),
+                releaseLagDays,
+                maxStale,
+            };
+        })
+        .filter(item => item.pts.length >= 8);
 
-    if (!target.length) return { target: [], exogNames: [], aligned: [] };
-    const pointers = Object.fromEntries(cleanExog.map(([name]) => [name, -1]));
+    if (!target.length) return { target: [], exogNames: [], aligned: [], droppedDrivers: [], stalenessDrops: 0 };
+
+    // Evita que una sola exógena con historia muy corta recorte más del 50% de la serie objetivo.
+    const droppedDrivers = [];
+    if (dropShortDrivers && cleanExog.length > 1 && target.length >= 20) {
+        const midpointDate = target[Math.floor(target.length * 0.5)].date;
+        const surviving = [];
+        for (const driver of cleanExog) {
+            const secondAvailable = driver.pts[1]?.availableDate;
+            if (secondAvailable && secondAvailable > midpointDate) {
+                droppedDrivers.push({ name: driver.name, reason: 'late_start', firstAvailable: secondAvailable });
+            } else {
+                surviving.push(driver);
+            }
+        }
+        if (surviving.length) cleanExog = surviving;
+    }
+
+    const pointers = Object.fromEntries(cleanExog.map(item => [item.name, -1]));
     const aligned = [];
+    let stalenessDrops = 0;
 
     for (let i = 0; i < target.length; i++) {
         const pt = target[i];
         const exogAtDate = {};
         const prevExogAtDate = {};
         let complete = true;
-        for (const [name, pts] of cleanExog) {
-            while (pointers[name] + 1 < pts.length && pts[pointers[name] + 1].date <= pt.date) {
+        for (const driver of cleanExog) {
+            const { name, pts, maxStale } = driver;
+            while (pointers[name] + 1 < pts.length && pts[pointers[name] + 1].availableDate <= pt.date) {
                 pointers[name] += 1;
             }
             const idx = pointers[name];
             if (idx < 1) {
                 complete = false;
+                break;
+            }
+            const ageDays = calendarDaysBetween(pts[idx].date, pt.date);
+            if (Number.isFinite(maxStale) && Number.isFinite(ageDays) && ageDays > maxStale) {
+                complete = false;
+                stalenessDrops += 1;
                 break;
             }
             exogAtDate[name] = pts[idx].value;
@@ -84,8 +136,10 @@ function alignMultivariateSeries(targetPoints, exogenousMap = {}, now = Date.now
 
     return {
         target,
-        exogNames: cleanExog.map(([name]) => name),
+        exogNames: cleanExog.map(item => item.name),
         aligned,
+        droppedDrivers,
+        stalenessDrops,
     };
 }
 

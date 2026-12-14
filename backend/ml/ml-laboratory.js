@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const { seriesFreshness, MODEL_VERSION, VALIDATION_PROTOCOL } = require('./protein-forecast-policy');
 const { publishableShowcase } = require('./showcase-publication');
 const { validatedPriceSeries } = require('./validated-series');
+const { FLAT_DEADBAND_PCT, matchObservationForTarget } = require('./data-contract');
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const day = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
     && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
@@ -102,10 +103,11 @@ function reviewForecasts(state, { catalogs, now = Date.now() }) {
             }
             continue;
         }
-        const tolerance = prediction.cadence === 'monthly' ? 31 : 5;
-        const observation = points.find(p => p.date >= prediction.targetAt
-            && Date.parse(p.date) - Date.parse(prediction.targetAt) <= tolerance * 86400000
-            && (prediction.cadence !== 'monthly' || p.date.slice(0, 7) === prediction.targetAt.slice(0, 7)));
+        const observation = matchObservationForTarget({
+            points,
+            targetDate: prediction.targetAt,
+            cadence: prediction.cadence,
+        });
         if (!observation || source.revisions?.some(p => p.date === observation.date)) continue;
         const entry = { predictionId: prediction.id, actual: observation.value, observedAt: observation.date,
             recordedAt: new Date(now).toISOString() };
@@ -117,7 +119,7 @@ function reviewForecasts(state, { catalogs, now = Date.now() }) {
 
 function scores(pairs, key) {
     if (!pairs.length) return { observations: 0, mapePct: null, directionAccuracyPct: null, brier: null };
-    const directional = pairs.filter(p => Math.abs(p.actual - p.baseline) / p.baseline >= .0005);
+    const directional = pairs.filter(p => Math.abs(p.actual - p.baseline) / p.baseline >= FLAT_DEADBAND_PCT / 100);
     const probabilities = directional.filter(p => finite(p[key + 'Probability']));
     return { observations: pairs.length, mapePct: mean(pairs.map(p => percent(p[key], p.actual))),
         directionAccuracyPct: directional.length ? mean(directional.map(p => Number(Math.sign(p[key] - p.baseline) === Math.sign(p.actual - p.baseline)))) * 100 : null,

@@ -47,11 +47,12 @@ function getDokployClient() {
 
 const round = (v, d = 2) => (Number.isFinite(v) ? Number(v.toFixed(d)) : null);
 const mean = arr => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
+const { FLAT_DEADBAND_PCT, MATCH_TOLERANCE_DAYS } = require('./data-contract');
 
 function maxLagDaysForInterval(intervalCode) {
-    if (intervalCode === '1d') return 10;
-    if (intervalCode === '1wk') return 16;
-    return 45;
+    if (intervalCode === '1d') return MATCH_TOLERANCE_DAYS.daily;
+    if (intervalCode === '1wk') return MATCH_TOLERANCE_DAYS.weekly;
+    return MATCH_TOLERANCE_DAYS.monthly;
 }
 function isVerifiedMexicanSniimSeries(identity) {
     return identity?.countryCode === 'MX'
@@ -331,7 +332,7 @@ async function buildClosedLoopAuditAndFeedback({ supabase = getDokployClient(), 
     if (error) throw error;
     const rows = Array.isArray(data) ? data : [];
 
-    const FLAT_ACTUAL_THRESHOLD = 0.0005; // < 0.05% es precio plano: no es alza ni baja
+    const FLAT_ACTUAL_THRESHOLD = FLAT_DEADBAND_PCT / 100; // < 0.05% es precio plano: no es alza ni baja
     const seenWindows = new Set();
     let duplicatesRemoved = 0;
     let excludedUnverified = 0;

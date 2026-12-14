@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { CACHE_DIR } = require('../lib/config');
 const { validatedPriceSeries } = require('./validated-series');
+const { FLAT_DEADBAND_PCT, matchObservationForTarget } = require('./data-contract');
 
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function isVerifiedMexicanSniimSeries(series) {
@@ -124,12 +125,12 @@ function reviewLocalProteinForecasts({ journal = { schemaVersion: 1, predictions
         }
         const points = validatedPriceSeries(source.points, now);
         const exactTargetOnly = isVerifiedMexicanSniimSeries(source);
-        const maxLag = pred.cadence === 'daily' ? 5 : pred.cadence === 'weekly' ? 5 : 31;
-        const actual = points.find(point => exactTargetOnly
-            ? point.date === pred.targetAt
-            : point.date >= pred.targetAt
-                && (Date.parse(point.date) - Date.parse(pred.targetAt)) / 86400000 <= maxLag
-                && (pred.cadence !== 'monthly' || point.date.slice(0, 7) === pred.targetAt.slice(0, 7)));
+        const actual = matchObservationForTarget({
+            points,
+            targetDate: pred.targetAt,
+            cadence: pred.cadence,
+            exactDayOnly: exactTargetOnly,
+        });
         if (!actual) {
             awaiting += 1;
             awaitingWindowKeys.add(predictionWindow(pred));
@@ -146,7 +147,7 @@ function reviewLocalProteinForecasts({ journal = { schemaVersion: 1, predictions
         }
         if (!Number.isFinite(pred.lastValue) || pred.lastValue <= 0) { revised += 1; continue; }
         const change = (actual.value - pred.lastValue) / pred.lastValue;
-        const flat = Math.abs(change) < 0.0005;
+        const flat = Math.abs(change) < FLAT_DEADBAND_PCT / 100;
         const actualUp = Number(change > 0);
         result.evaluations.push({
             ...pred,

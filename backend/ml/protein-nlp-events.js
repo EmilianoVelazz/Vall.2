@@ -112,8 +112,9 @@ function classifyProteinEvent(article, now = Date.now()) {
     const norm = stripAccentsLower(rawText);
     if (!norm || NOISE_EXCLUDE_RE.test(norm)) return null;
 
-    // Filtro de vigencia: descarta artículos sin fecha o mayores a MAX_AGE_DAYS días
+    // Filtro de vigencia: descarta artículos sin fecha, con fecha futura (>5 min) o mayores a MAX_AGE_DAYS días
     if (!Number.isFinite(article.publishedMs)) return null;
+    if (article.publishedMs > now + 5 * 60_000) return null;
     const ageDays = Math.max(0, (now - article.publishedMs) / 86_400_000);
     if (ageDays > MAX_AGE_DAYS) return null;
 

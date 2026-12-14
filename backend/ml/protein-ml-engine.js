@@ -28,6 +28,14 @@ const path = require('node:path');
 const { assessAdaptiveForecast } = require('./adaptive-forecast');
 const { assessMultivariateForecast, alignMultivariateSeries, estimateCrossAssetElasticities } = require('./multivariate-forecast');
 const { analyzeMarketAnomalies } = require('./anomaly-detector');
+const {
+    SCHEMA_VERSION: DATA_CONTRACT_VERSION,
+    classifyDirection: classifyContractDirection,
+    convertToMxnKg,
+    normalizeUnitCode,
+    canonicalSeriesId,
+    validateSeriesWithReport,
+} = require('./data-contract');
 const { loadCachedNlpEvents, computeNlpEventOverlay } = require('./protein-nlp-events');
 const {MODEL_VERSION, VALIDATION_PROTOCOL, targetDate, seriesFreshness, publicationReasons} = require('./protein-forecast-policy');
 
@@ -646,6 +654,8 @@ function buildSpeciesPanelPriors(seriesCatalog = [], enrichedExog = {}, now = Da
                 const cur = seq[t].value;
                 const fut = seq[t + hSteps].value;
                 if (!(cur > 0 && fut > 0)) continue;
+                const dir = classifyContractDirection(cur, fut);
+                if (dir.isFlat) continue;
                 const targetMs = Date.parse(seq[t + hSteps].date);
                 if (!Number.isFinite(targetMs)) continue;
                 const { vector } = buildUnifiedFeatures(seq, t, {
@@ -658,7 +668,7 @@ function buildSpeciesPanelPriors(seriesCatalog = [], enrichedExog = {}, now = Da
                     spreadKey,
                     parityKey,
                 });
-                entries.push({ targetMs, vector, label: fut > cur ? 1 : 0 });
+                entries.push({ targetMs, vector, label: dir.direction > 0 ? 1 : 0 });
             }
             if (entries.length) seriesBuckets.push(entries);
         }
@@ -803,9 +813,11 @@ function rawWalkForwardMetaStack(aligned, { horizonSteps, feedLag, cadence, fxDr
         const cur = aligned[t].value;
         const fut = aligned[t + horizonSteps].value;
         if (!(cur > 0 && fut > 0)) continue;
+        const dir = classifyContractDirection(cur, fut);
+        if (dir.isFlat) continue;
         const { vector } = buildUnifiedFeatures(aligned, t, { feedLag, cadence, fxDriver, fxInvert, upstreamKey, cotKey, spreadKey, parityKey });
         allX.push(vector);
-        allY.push(fut > cur ? 1 : 0);
+        allY.push(dir.direction > 0 ? 1 : 0);
         allCutoffs.push(aligned[t].date);
         allTargets.push(aligned[t + horizonSteps].date);
     }
@@ -1263,9 +1275,11 @@ function buildAbstentionDiagnostics(forecasts = []) {
 }
 
 function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(), panelPrior = null, feedback = null } = {}) {
-    const points = sanitizeSeries(seriesDef.points, now);
+    const seriesId = canonicalSeriesId(seriesDef);
+    const { points, report: dataQuality } = validateSeriesWithReport(seriesDef.points, { now });
     if (points.length < 10) {
         return {
+            seriesId,
             symbol: seriesDef.symbol,
             label: seriesDef.label,
             species: seriesDef.species,
@@ -1276,6 +1290,7 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
             source: seriesDef.source,
             priceType: seriesDef.priceType || 'reported_price',
             observations: points.length,
+            dataQuality,
             available: false,
             reason: `Serie insuficiente (${points.length} observaciones; mínimo 10).`,
             publicationReasons: ['insufficient_observations'],
@@ -1291,9 +1306,9 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
 
     const last = points.at(-1);
     const freshness = seriesFreshness(last.date, seriesDef.cadence, now);
-    if (!freshness.fresh) return {symbol: seriesDef.symbol, label: seriesDef.label, species: seriesDef.species,
+    if (!freshness.fresh) return {seriesId, symbol: seriesDef.symbol, label: seriesDef.label, species: seriesDef.species,
         region: seriesDef.region, country: seriesDef.country, unit: seriesDef.unit, cadence: seriesDef.cadence,
-        available: false, observations: points.length, lastDate: last.date, freshness,
+        available: false, observations: points.length, dataQuality, lastDate: last.date, freshness,
         priceType: seriesDef.priceType || 'reported_price',
         reason: 'Observaciones atrasadas; se conserva la referencia histórica sin publicar un pronóstico.',
         publicationReasons: ['stale_observations'], baselineReference: {value: last.value, observedAt: last.date},
@@ -1534,6 +1549,8 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
         } : null,
         primaryForecast: primary,
         horizons: publishedHorizons,
+        seriesId,
+        dataQuality,
         closedLoopFeedback: feedback ? {
             evaluations: feedback.evaluations,
             directionalHitRatePct: feedback.directionalHitRatePct,
@@ -1690,32 +1707,14 @@ function computeImportParityDashboard(seriesCatalog = [], enrichedExog = {}, now
     const toMxnKg = (entry, originType) => {
         if (!entry?.last?.value) return null;
         const v = entry.last.value;
-        const u = String(entry.unit || '').toLowerCase();
-        let fobMxnKg = null;
-        let convNote = '';
-
-        if (u.includes('usd/100 lb')) {
-            fobMxnKg = (v / 45.359237) * usdMxn;
-            convNote = 'USD/100 lb ÷ 45.359 kg × USD/MXN';
-        } else if (u.includes('us¢/lb') || u.includes('cusd/lb')) {
-            fobMxnKg = (v / 100 / 0.45359237) * usdMxn;
-            convNote = 'US¢/lb ÷ 100 ÷ 0.4536 kg × USD/MXN';
-        } else if (u.includes('usd/lb')) {
-            fobMxnKg = (v / 0.45359237) * usdMxn;
-            convNote = 'USD/lb ÷ 0.4536 kg × USD/MXN';
-        } else if (u.includes('usd/docena')) {
-            fobMxnKg = (v / 0.72) * usdMxn;
-            convNote = 'USD/docena ÷ 0.72 kg aprox. × USD/MXN';
-        } else if (u.includes('eur/100 kg') && eurMxn) {
-            fobMxnKg = (v / 100) * eurMxn;
-            convNote = 'EUR/100 kg ÷ 100 × EUR/MXN';
-        } else if (u.includes('brl/kg') && brlMxn) {
-            fobMxnKg = v * brlMxn;
-            convNote = 'BRL/kg × BRL/MXN';
-        } else if (u.includes('arroba') && brlMxn) {
-            fobMxnKg = (v / 15) * brlMxn;
-            convNote = 'BRL/arroba (15 kg) ÷ 15 × BRL/MXN';
-        }
+        const unitCode = normalizeUnitCode(entry.unit);
+        const fobMxnKg = convertToMxnKg({
+            value: v,
+            unit: entry.unit,
+            unitCode,
+            fxRates: { USDMXN: usdMxn, BRLMXN: brlMxn, EURMXN: eurMxn },
+        });
+        const convNote = unitCode ? `${unitCode} → MXN/kg` : String(entry.unit || '');
         if (!Number.isFinite(fobMxnKg) || fobMxnKg <= 0) return null;
         const freightMxnKg = (FREIGHT_USD_KG[originType] || 0.25) * usdMxn;
         const landedMxnKg = fobMxnKg + freightMxnKg;
@@ -1854,7 +1853,7 @@ function buildProteinMLReport({ seriesCatalog = [], exogenousPools = {}, ingesti
     const globalPoultry = seriesCatalog.find(s => s.symbol === 'GLOBAL-IMF-POULTRY')?.points || [];
     const usEggs = seriesCatalog.find(s => s.symbol === 'US-BLS-EGGS-RETAIL')?.points || [];
     const paritySpecs = [
-        ['PARITY_PORK_MXN', enrichedExog.AMS_PORK || enrichedExog.HE_F, enrichedExog.AMS_PORK ? 45.359237 : 45.359237],
+        ['PARITY_PORK_MXN', enrichedExog.AMS_PORK || enrichedExog.HE_F, 45.359237],
         ['PARITY_BEEF_MXN', enrichedExog.AMS_BEEF || enrichedExog.LE_F, 45.359237],
         ['PARITY_POULTRY_MXN', globalPoultry, 45.359237],
         ['PARITY_EGG_MXN', usEggs, 0.72],
@@ -1891,11 +1890,22 @@ function buildProteinMLReport({ seriesCatalog = [], exogenousPools = {}, ingesti
     const conformalModels = valid.filter(r => String(r.primaryForecast?.modelUsed || '').includes('conformal') || String(r.primaryForecast?.modelUsed || '').includes('adaptive')).length;
     const totalObservations = seriesCatalog.reduce((sum, s) => sum + (s.points?.length || 0), 0);
     const abstentionDiagnostics = buildAbstentionDiagnostics(results);
+    const dataQualitySummary = results.reduce((acc, item) => {
+        const dq = item?.dataQuality;
+        if (!dq) return acc;
+        acc.conflictsDropped += dq.conflictsDropped || 0;
+        acc.outliersQuarantined += dq.outliersQuarantined || 0;
+        acc.futureRejected += dq.futureRejected || 0;
+        acc.invalidDateOrValue += dq.invalidDateOrValue || 0;
+        acc.duplicateExact += dq.duplicateExact || 0;
+        return acc;
+    }, { schemaVersion: DATA_CONTRACT_VERSION, conflictsDropped: 0, outliersQuarantined: 0, futureRejected: 0, invalidDateOrValue: 0, duplicateExact: 0 });
 
     return {
         model: PROTEIN_ML_BRAND,
         displayName: 'ORION ML · Proteínas · validación temporal',
         version: PROTEIN_ML_VERSION,
+        dataContractVersion: DATA_CONTRACT_VERSION,
         validationProtocol: VALIDATION_PROTOCOL,
         dataFingerprint: require('node:crypto').createHash('sha256').update(JSON.stringify({
             series: seriesCatalog.map(def => ({symbol: def.symbol, unit: def.unit, cadence: def.cadence, priceType: def.priceType || 'reported_price', points: sanitizeSeries(def.points, now)})),
@@ -1918,6 +1928,7 @@ function buildProteinMLReport({ seriesCatalog = [], exogenousPools = {}, ingesti
             speciesCovered: Object.keys(SPECIES_META).filter(sp => (summary.bySpecies[sp]?.seriesCount || 0) > 0),
             regionsCovered: Object.keys(REGION_META).filter(reg => (summary.byRegion[reg]?.seriesCount || 0) > 0),
             ingestion: ingestionStats,
+            dataQuality: dataQualitySummary,
             closedLoopAudit: verifiedFeedback?.summary || null,
             nlpEventsStats: activeNlpEvents?.stats || null,
         },

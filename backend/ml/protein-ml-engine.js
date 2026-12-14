@@ -1377,8 +1377,10 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
     const activeExogNames = aligned.length >= 14 ? exogNames : [];
 
     // Select top 4 non-redundant exogenous drivers for Ridge-ARX level forecaster
+    // Only prioritize MXN import parity for liquid daily/weekly benchmarks (cerdo/res), not monthly PPI egg parity.
+    const arxParityKey = (seriesDef.species === 'cerdo' || seriesDef.species === 'res') ? parityKey : null;
     const arxExogMap = {};
-    for (const k of [primaryUpstream, 'FEED_INDEX', regionMeta.fxDriver, 'DIESEL', 'WTI', 'HE_F', 'LE_F'].filter(Boolean)) {
+    for (const k of [arxParityKey, primaryUpstream, 'FEED_INDEX', regionMeta.fxDriver, 'DIESEL', 'WTI', 'HE_F', 'LE_F'].filter(Boolean)) {
         if (exogMap[k] && Object.keys(arxExogMap).length < 4) arxExogMap[k] = exogMap[k];
     }
 

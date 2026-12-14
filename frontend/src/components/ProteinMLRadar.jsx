@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { buildMarranasOrionHandoff, writeOrionReportHandoff } from '../lib/orionHandoff.js';
+import { fetchJsonSWR, peekCachedJson } from '../lib/clientSWR.js';
 import MarranasSimulator from './MarranasSimulator.jsx';
 import ForecastTrackRecord from './ForecastTrackRecord.jsx';
 import FeedCostScenarios from './FeedCostScenarios.jsx';
@@ -85,7 +86,8 @@ export default function ProteinMLRadar({ activeSpecies = 'all', onSelectSpecies 
   const navigate = useNavigate();
   const { user } = useAuth();
   const userEmail = typeof user === 'string' ? user : (user?.email || '');
-  const [data, setData] = useState(null);
+  const cachedInitial = peekCachedJson('/api/vall-proteinas');
+  const [data, setData] = useState(() => (cachedInitial?.available ? cachedInitial : null));
 
   const openInOrion = (opts) => {
     const handoff = buildMarranasOrionHandoff({ ...opts, data, accountEmail: userEmail });
@@ -96,12 +98,11 @@ export default function ProteinMLRadar({ activeSpecies = 'all', onSelectSpecies 
   const [horizon, setHorizon] = useState('1m');
   const [expandedSym, setExpandedSym] = useState(null);  
   const [showAll, setShowAll] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !cachedInitial?.available);
 
   useEffect(() => {
     const ctrl = new AbortController();
-    fetch('/api/vall-proteinas', { credentials: 'include', signal: ctrl.signal })
-      .then((res) => (res.ok ? res.json() : null))
+    fetchJsonSWR('/api/vall-proteinas', { ttlMs: 90_000, credentials: 'include', signal: ctrl.signal })
       .then((json) => {
         if (!ctrl.signal.aborted && json?.available) setData(json);
       })

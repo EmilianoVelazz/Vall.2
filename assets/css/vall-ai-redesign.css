@@ -6682,3 +6682,13 @@ body.vall-ai-body #vaiVoiceAiTranscript { color: #f8fafc; font-size: 0.94rem; li
     right: 14px !important;
   }
 }
+
+/* Fluidez de scroll en conversaciones e historial largos (omite layout fuera de pantalla) */
+body.vall-ai-body .vai-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+body.vall-ai-body .vai-history-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}

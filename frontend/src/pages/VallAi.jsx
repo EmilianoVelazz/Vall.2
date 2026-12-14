@@ -40,7 +40,7 @@ const HOJAS = [
   '/assets/css/header.css?v=9',
   '/assets/css/responsive.css',
   '/assets/css/vall-ai-page.css?v=14',
-  '/assets/css/vall-ai-redesign.css?v=53',
+  '/assets/css/vall-ai-redesign.css?v=54',
 ];
 
 const DEPENDENCIAS = ['/assets/js/data-service.js?v=23', '/assets/js/report-artifacts.js?v=2'];

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { fetchJsonSWR, peekCachedJson } from '../lib/clientSWR.js';
 import Header from '../components/Header.jsx';
 import Footer from '../components/Footer.jsx';
 import ModuleEntryCards from '../components/ModuleEntryCards.jsx';
@@ -141,15 +142,19 @@ export default function Mercados() {
   const simPutProt = useSimuladorOpcion('put', 'proteinas', fuenteProteinas, mxnRate);
   const simCallProt = useSimuladorOpcion('call', 'proteinas', fuenteProteinas, mxnRate);
 
-  const [openInterest, setOpenInterest] = useState(null);
+  const [openInterest, setOpenInterest] = useState(() => {
+    const bruto = peekCachedJson('/api/open-interest');
+    if (!bruto) return null;
+    const oiGranos = procesarOpenInterest(bruto, 'granos');
+    const oiProteinas = procesarOpenInterest(bruto, 'proteinas');
+    return (oiGranos || oiProteinas) ? { granos: oiGranos, proteinas: oiProteinas } : null;
+  });
   useEffect(() => {
     if ((pestana !== 'granos' && pestana !== 'proteinas') || openInterest) return;
     let vivo = true;
     (async () => {
       try {
-        const r = await fetch('/api/open-interest');
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const bruto = await r.json();
+        const bruto = await fetchJsonSWR('/api/open-interest', { ttlMs: 120_000, credentials: 'same-origin' });
         if (!vivo) return;
         const oiGranos = procesarOpenInterest(bruto, 'granos');
         const oiProteinas = procesarOpenInterest(bruto, 'proteinas');

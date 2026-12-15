@@ -106,6 +106,11 @@ export default function ExecutivePulseBrief() {
               <div className="ih-pulse-chips">
                 <span className="ih-pulse-chip opp">{opportunity.stance}</span>
                 {oppPrice && <span className="ih-pulse-chip mono">SNIIM {oppPrice}</span>}
+                {opportunity.netMarginMxnKg != null && (
+                  <span className="ih-pulse-chip mono">
+                    Neto {formatMxnKg(opportunity.netMarginMxnKg)}{opportunity.netMarginPct != null ? ` (${opportunity.netMarginPct}%)` : ''}
+                  </span>
+                )}
               </div>
             </div>
 

@@ -49,6 +49,67 @@
   flex-wrap: wrap;
   gap: .45rem;
 }
+.mis-head-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: .5rem;
+}
+.mis-export-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+.mis-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: .38rem;
+  padding: .36rem .72rem;
+  border-radius: 8px;
+  border: 1px solid rgba(125, 211, 252, .34);
+  background: rgba(56, 189, 248, .12);
+  color: #e0f2fe;
+  font-size: .7rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.mis-action-btn:hover {
+  background: rgba(56, 189, 248, .24);
+  border-color: #7dd3fc;
+  color: #fff;
+}
+.mis-action-btn:focus-visible,
+.mis-orion-btn:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+}
+.mis-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+  padding-top: .25rem;
+}
+.mis-orion-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .36rem .74rem;
+  border-radius: 8px;
+  border: 1px solid rgba(125, 211, 252, .35);
+  background: linear-gradient(135deg, rgba(14, 165, 233, .24), rgba(99, 102, 241, .24));
+  color: #e0f2fe;
+  font-size: .69rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform .15s ease, border-color .15s ease, background .15s ease;
+}
+.mis-orion-btn:hover {
+  transform: translateY(-1px);
+  border-color: #7dd3fc;
+  background: linear-gradient(135deg, rgba(14, 165, 233, .4), rgba(99, 102, 241, .4));
+  color: #fff;
+}
 .mis-pill {
   padding: .34rem .65rem;
   border-radius: 8px;

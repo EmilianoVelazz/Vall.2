@@ -110,6 +110,7 @@ jobs:
           npm run test:ml:lab
           npm run test:ml:publication
           npm run test:ml:integration
+          node scripts/test-margin-intelligence-suite.cjs
           node scripts/test-report-reader-agent.cjs
 
   scalability-and-resilience:

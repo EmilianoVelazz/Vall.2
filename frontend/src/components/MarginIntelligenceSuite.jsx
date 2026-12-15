@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext.jsx';
+import { writeOrionReportHandoff } from '../lib/orionHandoff.js';
 import { fetchJsonSWR, peekCachedJson } from '../lib/clientSWR.js';
 import './MarginIntelligenceSuite.css';
 
@@ -61,10 +64,14 @@ function BacktestChart({ curve }) {
 }
 
 export default function MarginIntelligenceSuite() {
+  const navigate = useNavigate();
+  const { user } = useAuth() || {};
+  const accountEmail = typeof user === 'string' ? user : (user?.email || '');
   const [volumeTons, setVolumeTons] = useState(50);
   const [basisUsd, setBasisUsd] = useState(38);
   const [tiiePct, setTiiePct] = useState(10);
   const [selectedBtSpecies, setSelectedBtSpecies] = useState('res');
+  const [copied, setCopied] = useState(false);
 
   const queryUrl = `/api/livestock-margins?basis=${basisUsd}&tiie=${tiiePct}`;
   const cachedInitial = peekCachedJson(queryUrl);
@@ -117,6 +124,78 @@ export default function MarginIntelligenceSuite() {
   const bt = activeBtEntry?.backtest || null;
   const annualVolumeSavingsMxn = bt ? bt.savingsMxnKg * volumeKgMonth * 12 : null;
 
+  const openSpeciesInOrion = (sp) => {
+    const prompt = [
+      `Analiza el margen neto actual de ${sp.label} en México con estos datos verificados de VALLNews:`,
+      `- Precio físico SNIIM: $${fmtMoney(sp.mexicoPriceMxnKg)} MXN/kg (${sp.plazasCount} plazas, corte ${sp.observedAt || 'vigente'})`,
+      `- Ración (${sp.feedFormula}): $${fmtMoney(sp.balancedFeedMxnKg)} MXN/kg · Costo alimento: $${fmtMoney(sp.feedCostPerKgMeatMxn)} MXN/kg carne`,
+      `- Base física/flete: +$${basisUsd} USD/t · TIIE ref.: ${tiiePct.toFixed(1)}% (${sp.cycleMonths}m) · Costo financiero: $${fmtMoney(sp.financingCostPerKgMeatMxn)} MXN/kg`,
+      `- Margen neto estimado: $${fmtMoney(sp.netMarginAfterFinancingMxnKg)} MXN/kg (${sp.netMarginAfterFinancingPct}%) para un volumen de ${volumeTons} t/mes`,
+      sp.attribution ? `- Atribución 30d: ${sp.attribution.summary}` : null,
+      sp.backtest ? `- Backtest ${sp.backtest.weeksEvaluated}s: spot $${fmtMoney(sp.backtest.spotAvgMxnKg)} vs guiado $${fmtMoney(sp.backtest.guidedAvgMxnKg)} MXN/kg (${fmtSigned(sp.backtest.savingsMxnKg)}/kg)` : null,
+      'Dame recomendaciones accionables de compra y cobertura para los próximos 30 días.',
+    ].filter(Boolean).join('\n');
+    writeOrionReportHandoff({
+      accountEmail,
+      source: 'margin-intelligence-suite',
+      title: `Margen Neto y Cobertura · ${sp.label}`,
+      prompt,
+      createdAt: new Date().toISOString(),
+    });
+    navigate('/orion');
+  };
+
+  const handleExportCsv = () => {
+    const header = [
+      'Especie', 'Precio_MX_MXN_kg', 'Racion_MXN_kg', 'Costo_Alimento_MXN_kg',
+      'Costo_Financiero_TIIE_MXN_kg', 'Margen_Bruto_MXN_kg', 'Margen_Neto_MXN_kg',
+      'Margen_Neto_Pct', 'Percentil_52s', 'Atribucion_30d_Precio_MX',
+      'Atribucion_30d_Granos', 'Atribucion_30d_FX', 'Backtest_Spot_MXN_kg',
+      'Backtest_Guiado_MXN_kg', 'Backtest_Ventaja_MXN_kg',
+    ];
+    const rows = speciesList.map((s) => [
+      `"${s.label}"`,
+      s.mexicoPriceMxnKg ?? '',
+      s.balancedFeedMxnKg ?? '',
+      s.feedCostPerKgMeatMxn ?? '',
+      s.financingCostPerKgMeatMxn ?? '',
+      s.grossMarginOverFeedMxnKg ?? '',
+      s.netMarginAfterFinancingMxnKg ?? '',
+      s.netMarginAfterFinancingPct ?? '',
+      s.range52w?.percentile52w ?? '',
+      s.attribution?.mxPriceEffectMxnKg ?? '',
+      s.attribution?.grainEffectMxnKg ?? '',
+      s.attribution?.fxEffectMxnKg ?? '',
+      s.backtest?.spotAvgMxnKg ?? '',
+      s.backtest?.guidedAvgMxnKg ?? '',
+      s.backtest?.savingsMxnKg ?? '',
+    ].join(','));
+    const csv = `\uFEFF${header.join(',')}\n${rows.join('\n')}\n`;
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vallnews-margenes-backtest-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleCopySummary = async () => {
+    const lines = [
+      `VALLNews · Resumen Ejecutivo de Márgenes Netos (${new Date().toISOString().slice(0, 10)})`,
+      `Insumos: Maíz $${fmtMoney(inputs.cornUsdTon)} USD/t · Pasta Soya $${fmtMoney(inputs.soyUsdTon)} USD/t · Base +$${basisUsd} USD/t · USD/MXN ${fmtMoney(inputs.usdMxn, 4)} · TIIE ${tiiePct.toFixed(1)}% · Volumen ${volumeTons} t/mes`,
+      '',
+      ...speciesList.map((s) => (
+        `• ${s.label}: MX $${fmtMoney(s.mexicoPriceMxnKg)}/kg | Neto $${fmtMoney(s.netMarginAfterFinancingMxnKg)}/kg (${s.netMarginAfterFinancingPct}%) | P${s.range52w?.percentile52w ?? '—'} 52s | ${s.playbook?.label || 'Seguimiento'}`
+      )),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2400);
+    } catch { /* clipboard unavailable */ }
+  };
+
   return (
     <section className="mis-suite" aria-label="Suite de Inteligencia de Márgenes, Atribución y Backtesting">
       <div className="mis-head">
@@ -131,10 +210,20 @@ export default function MarginIntelligenceSuite() {
             financiamiento por ciclo biológico y atribución automática de los últimos 30 días.
           </p>
         </div>
-        <div className="mis-inputs-meta">
-          {inputs.cornUsdTon && <span className="mis-pill">Maíz: <b>${fmtMoney(inputs.cornUsdTon)} USD/t</b></span>}
-          {inputs.soyUsdTon && <span className="mis-pill">Pasta Soya: <b>${fmtMoney(inputs.soyUsdTon)} USD/t</b></span>}
-          {inputs.usdMxn && <span className="mis-pill">USD/MXN: <b>{fmtMoney(inputs.usdMxn, 4)}</b></span>}
+        <div className="mis-head-actions">
+          <div className="mis-inputs-meta">
+            {inputs.cornUsdTon && <span className="mis-pill">Maíz: <b>${fmtMoney(inputs.cornUsdTon)} USD/t</b></span>}
+            {inputs.soyUsdTon && <span className="mis-pill">Pasta Soya: <b>${fmtMoney(inputs.soyUsdTon)} USD/t</b></span>}
+            {inputs.usdMxn && <span className="mis-pill">USD/MXN: <b>{fmtMoney(inputs.usdMxn, 4)}</b></span>}
+          </div>
+          <div className="mis-export-row">
+            <button type="button" className="mis-action-btn" onClick={handleExportCsv}>
+              <i className="fas fa-file-csv" aria-hidden="true" /> Exportar CSV
+            </button>
+            <button type="button" className="mis-action-btn" onClick={handleCopySummary}>
+              <i className={`fas ${copied ? 'fa-check' : 'fa-copy'}`} aria-hidden="true" /> {copied ? '¡Resumen copiado!' : 'Copiar resumen'}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -282,6 +371,12 @@ export default function MarginIntelligenceSuite() {
                   <p>{attr.summary}</p>
                 </div>
               )}
+
+              <div className="mis-card-foot">
+                <button type="button" className="mis-orion-btn" onClick={() => openSpeciesInOrion(sp)}>
+                  <i className="fas fa-sparkles" aria-hidden="true" /> Profundizar {sp.label.split(' ')[0]} en ORION
+                </button>
+              </div>
             </article>
           );
         })}

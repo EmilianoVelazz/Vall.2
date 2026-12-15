@@ -50,6 +50,9 @@ function buildExecutivePulse({ nowMs = Date.now() } = {}) {
             ? `${topOpp.arbitrage.spreadPct > 0 ? '+' : ''}${topOpp.arbitrage.spreadPct}% vs ${topOpp.arbitrage.originCountry}`
             : `Margen ${topOpp.marginOverFeedPct}%`,
         priceMxnKg: topOpp.mexicoPriceMxnKg,
+        netMarginMxnKg: topOpp.netMarginAfterFinancingMxnKg ?? null,
+        netMarginPct: topOpp.netMarginAfterFinancingPct ?? null,
+        attributionSummary: topOpp.attribution?.summary || null,
         detail: topOpp.playbook?.rationale || '',
     } : null;
 
@@ -74,23 +77,36 @@ function buildExecutivePulse({ nowMs = Date.now() } = {}) {
     // 3. Próximo catalizador de alto impacto
     const nextEvent = catalysts?.events?.find(e => e.impact === 'ALTO') || catalysts?.events?.[0] || null;
 
-    // 4. 3 señales clave cuantificadas del día
+    // 4. Señales clave cuantificadas del día
     const keyMoves = [];
     if (margins?.inputs?.usdMxn && margins?.inputs?.cornUsdTon && margins?.inputs?.soyUsdTon) {
         const porkFeed = margins.bySpecies?.cerdo?.balancedFeedMxnTon;
+        const porkNet = margins.bySpecies?.cerdo?.netMarginAfterFinancingMxnKg;
+        const soyTag = margins.inputs.soymealUsdTon ? 'Pasta Soya' : 'Soya';
         keyMoves.push({
             id: 'fx-feed',
             tag: 'FX & Ración',
-            text: `USD/MXN ${margins.inputs.usdMxn} · Maíz $${margins.inputs.cornUsdTon}/t · Soya $${margins.inputs.soyUsdTon}/t${porkFeed ? ` → Ración cerdo $${porkFeed.toLocaleString('es-MX')} MXN/t` : ''}.`,
+            text: `USD/MXN ${margins.inputs.usdMxn} · Maíz $${margins.inputs.cornUsdTon}/t · ${soyTag} $${margins.inputs.soyUsdTon}/t${porkFeed ? ` → Ración cerdo $${porkFeed.toLocaleString('es-MX')} MXN/t` : ''}${porkNet != null ? ` · Margen neto $${porkNet}/kg` : ''}.`,
         });
     }
-    const cerdo = margins?.bySpecies?.cerdo;
-    if (cerdo?.arbitrage) {
+    const topAttrSp = speciesList
+        .filter(s => s.attribution && Number.isFinite(s.attribution.netMarginDeltaMxnKg))
+        .sort((a, b) => Math.abs(b.attribution.netMarginDeltaMxnKg) - Math.abs(a.attribution.netMarginDeltaMxnKg))[0];
+    if (topAttrSp?.attribution) {
         keyMoves.push({
-            id: 'arbitrage',
-            tag: 'Arbitraje MX',
-            text: `Cerdo SNIIM $${cerdo.mexicoPriceMxnKg}/kg vs paridad ${cerdo.arbitrage.originCountry} $${cerdo.arbitrage.landedMxnKg}/kg (${cerdo.arbitrage.spreadPct > 0 ? '+' : ''}${cerdo.arbitrage.spreadPct}% · ${cerdo.playbook.label}).`,
+            id: 'attribution',
+            tag: `Atribución 30d · ${topAttrSp.label.split(' ')[0]}`,
+            text: topAttrSp.attribution.summary,
         });
+    } else {
+        const cerdo = margins?.bySpecies?.cerdo;
+        if (cerdo?.arbitrage) {
+            keyMoves.push({
+                id: 'arbitrage',
+                tag: 'Arbitraje MX',
+                text: `Cerdo SNIIM $${cerdo.mexicoPriceMxnKg}/kg vs paridad ${cerdo.arbitrage.originCountry} $${cerdo.arbitrage.landedMxnKg}/kg (${cerdo.arbitrage.spreadPct > 0 ? '+' : ''}${cerdo.arbitrage.spreadPct}% · ${cerdo.playbook.label}).`,
+            });
+        }
     }
     if (audit?.summary?.totalEvaluated > 0) {
         const cerdoHit = audit.bySpecies?.cerdo?.directionalHitRatePct;

@@ -3,8 +3,10 @@
 const assert = require('node:assert/strict');
 const { buildLivestockMarginReport } = require('../backend/services/livestock-margin-engine');
 const { buildDataObservatory } = require('../backend/services/data-observatory-service');
+const { buildExecutivePulse } = require('../backend/services/executive-pulse-service');
+const { createOrionMcpSession, DEFINITIONS } = require('../backend/ai/mcp-tools');
 
-function run() {
+async function run() {
     // 1. Margin report with default vs overridden basis/TIIE
     const base = buildLivestockMarginReport({ grainBasisUsdTon: 38, annualFinancingRatePct: 10 });
     const highCost = buildLivestockMarginReport({ grainBasisUsdTon: 80, annualFinancingRatePct: 16 });
@@ -38,9 +40,30 @@ function run() {
         assert.ok(['fresh', 'partial', 'stale'].includes(p.status), `Invalid status for ${p.name}`);
     }
 
+    // 3. Executive Pulse integration (Inicio briefing)
+    const pulse = buildExecutivePulse();
+    assert.equal(pulse.available, true, 'Executive pulse should be available');
+    assert.ok(Number.isFinite(pulse.opportunity?.netMarginMxnKg), 'Pulse opportunity should expose netMarginMxnKg');
+    assert.ok(typeof pulse.opportunity?.attributionSummary === 'string', 'Pulse opportunity should expose attributionSummary');
+    assert.ok(pulse.keyMoves.some(m => m.id === 'attribution'), 'Pulse keyMoves should include 30d attribution');
+
+    // 4. ORION MCP data_observatory tool registration & execution
+    assert.ok(DEFINITIONS.data_observatory, 'data_observatory must be registered in MCP DEFINITIONS');
+    const session = await createOrionMcpSession({ data_observatory: async () => buildDataObservatory() });
+    try {
+        const mcpObs = await session.call('data_observatory');
+        assert.equal(mcpObs.available, true, 'MCP data_observatory call must return available payload');
+        assert.ok(mcpObs.totals.totalObservations >= 50000, 'MCP data_observatory must include real observation count');
+    } finally {
+        await session.close();
+    }
+
     console.log(
-        `Margin Intelligence & Data Observatory: OK · ${base.species.length} especies (atribución + backtest 64s) · ${obs.totals.totalSeries} series / ${obs.totals.totalObservations} obs / ${obs.providers.length} fuentes`,
+        `Margin Intelligence, Pulse & ORION MCP Observatory: OK · ${base.species.length} especies (atribución + backtest 64s) · ${obs.totals.totalSeries} series / ${obs.totals.totalObservations} obs / ${obs.providers.length} fuentes`,
     );
 }
 
-run();
+run().catch(err => {
+    console.error(err);
+    process.exitCode = 1;
+});

@@ -533,3 +533,77 @@
   border-color: #38bdf8;
   box-shadow: 0 0 0 2px rgba(56, 189, 248, .22);
 }
+
+.mis-stress {
+  margin-top: 1.2rem;
+  padding: 1rem 1.15rem;
+  border-radius: 14px;
+  background: rgba(11, 24, 38, .78);
+  border: 1px solid rgba(148, 196, 234, .2);
+}
+.mis-stress-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: .5rem;
+  margin-bottom: .8rem;
+}
+.mis-stress-head h3 {
+  margin: .2rem 0 0;
+  font-size: .95rem;
+  color: #f8fbff;
+}
+.mis-stress-head small {
+  font-size: .68rem;
+  color: rgba(190, 210, 232, .7);
+}
+.mis-stress-table-wrap {
+  overflow-x: auto;
+}
+.mis-stress-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .76rem;
+}
+.mis-stress-table th {
+  text-align: left;
+  padding: .5rem .6rem;
+  color: rgba(190, 210, 232, .76);
+  font-size: .66rem;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  border-bottom: 1px solid rgba(148, 196, 234, .2);
+}
+.mis-stress-table td {
+  padding: .55rem .6rem;
+  color: #e2e8f0;
+  border-bottom: 1px solid rgba(148, 196, 234, .1);
+}
+.mis-stress-table td.num {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mis-stress-table td.is-danger { color: #fca5a5; font-weight: 700; }
+.mis-stress-table td.is-warn { color: #fcd34d; font-weight: 700; }
+.mis-stress-table td.is-pos { color: #6ee7b7; font-weight: 700; }
+
+@media print {
+  header, footer, .mis-controls, .mis-export-row, .mis-orion-btn, .mis-thresholds-panel, .mis-bt-tabs {
+    display: none !important;
+  }
+  .mis-suite, .mis-card, .mis-backtest, .mis-stress {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+  .mis-suite h2, .mis-suite h3, .mis-suite strong, .mis-stress-table td, .mis-stress-table th {
+    color: #0f172a !important;
+  }
+  .mis-suite p, .mis-suite small, .mis-kpi span, .mis-sp-sub {
+    color: #475569 !important;
+  }
+}

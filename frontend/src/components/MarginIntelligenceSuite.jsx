@@ -307,6 +307,9 @@ export default function MarginIntelligenceSuite() {
             <button type="button" className="mis-action-btn" onClick={handleCopySummary}>
               <i className={`fas ${copied ? 'fa-check' : 'fa-copy'}`} aria-hidden="true" /> {copied ? '¡Resumen copiado!' : 'Copiar resumen'}
             </button>
+            <button type="button" className="mis-action-btn" onClick={() => window.print()}>
+              <i className="fas fa-print" aria-hidden="true" /> Imprimir / PDF
+            </button>
           </div>
         </div>
       </div>
@@ -607,6 +610,62 @@ export default function MarginIntelligenceSuite() {
           </div>
         </div>
       )}
+
+      <div className="mis-stress" aria-label="Matriz de estrés de márgenes">
+        <div className="mis-stress-head">
+          <div>
+            <span className="mis-kicker">
+              <i className="fas fa-bolt" aria-hidden="true" />
+              MATRIZ DE ESTRÉS DE PLANTA ({volumeTons} t / mes)
+            </span>
+            <h3>Resiliencia de margen neto: Actual vs. Estrés (+10% FX / +15% Granos) vs. Favorable (-10% Granos)</h3>
+          </div>
+          <small>Simulación determinista a precio físico MX constante para dimensionar riesgo de capital de trabajo</small>
+        </div>
+        <div className="mis-stress-table-wrap">
+          <table className="mis-stress-table">
+            <thead>
+              <tr>
+                <th>Especie</th>
+                <th>Actual (MXN/kg)</th>
+                <th>Estrés FX+10% / Gr+15%</th>
+                <th>Impacto mensual estrés</th>
+                <th>Favorable Gr-10%</th>
+                <th>Ahorro mensual fav.</th>
+              </tr>
+            </thead>
+            <tbody>
+              {speciesList.map((sp) => {
+                const price = Number(sp.mexicoPriceMxnKg);
+                const feed = Number(sp.feedCostPerKgMeatMxn);
+                const fin = Number(sp.financingCostPerKgMeatMxn) || 0;
+                const baseNet = Number(sp.netMarginAfterFinancingMxnKg);
+                if (!Number.isFinite(price) || !Number.isFinite(feed) || !Number.isFinite(baseNet)) return null;
+                const stressNet = price - (feed * 1.265) - fin;
+                const favNet = price - (feed * 0.90) - fin;
+                const stressDeltaMxn = (stressNet - baseNet) * volumeKgMonth;
+                const favDeltaMxn = (favNet - baseNet) * volumeKgMonth;
+                return (
+                  <tr key={`stress-${sp.species}`}>
+                    <td><strong>{sp.label}</strong></td>
+                    <td className="num">${fmtMoney(baseNet)}</td>
+                    <td className={`num ${stressNet <= 0 ? 'is-danger' : stressNet < baseNet * 0.65 ? 'is-warn' : ''}`}>
+                      ${fmtMoney(stressNet)}
+                    </td>
+                    <td className="num is-danger">
+                      {`${stressDeltaMxn >= 0 ? '+' : ''}$${Math.round(stressDeltaMxn).toLocaleString('es-MX')}`}
+                    </td>
+                    <td className="num is-pos">${fmtMoney(favNet)}</td>
+                    <td className="num is-pos">
+                      {`+$${Math.round(Math.max(0, favDeltaMxn)).toLocaleString('es-MX')}`}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
   );
 }

@@ -975,3 +975,21 @@ html:has(body.vn-dark-inicio) { scroll-behavior:smooth; }
 @media (max-width: 900px) {
   .ih-proactive-grid { grid-template-columns: 1fr; }
 }
+@media print {
+  .ih-pulse-cta, .ih-pulse-link, .ih-proactive-cta {
+    display: none !important;
+  }
+  .ih-pulse-card, .ih-proactive-strip, .ih-proactive-card {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+  .ih-pulse-card h3, .ih-pulse-kpi-val, .ih-proactive-card strong {
+    color: #0f172a !important;
+  }
+  .ih-pulse-card p, .ih-proactive-card small {
+    color: #475569 !important;
+  }
+}

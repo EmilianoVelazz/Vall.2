@@ -218,29 +218,50 @@ export default function MarginIntelligenceSuite() {
 
   const handleExportCsv = () => {
     const header = [
-      'Especie', 'Precio_MX_MXN_kg', 'Racion_MXN_kg', 'Costo_Alimento_MXN_kg',
+      'Especie', 'Volumen_t_mes', 'Base_USD_t', 'TIIE_Pct',
+      'Precio_MX_MXN_kg', 'Racion_MXN_kg', 'Costo_Alimento_MXN_kg',
       'Costo_Financiero_TIIE_MXN_kg', 'Margen_Bruto_MXN_kg', 'Margen_Neto_MXN_kg',
       'Margen_Neto_Pct', 'Percentil_52s', 'Atribucion_30d_Precio_MX',
       'Atribucion_30d_Granos', 'Atribucion_30d_FX', 'Backtest_Spot_MXN_kg',
       'Backtest_Guiado_MXN_kg', 'Backtest_Ventaja_MXN_kg',
+      'Estres_FX10_Granos15_MXN_kg', 'Impacto_Mensual_Estres_MXN',
+      'Favorable_GranosMenos10_MXN_kg', 'Ahorro_Mensual_Favorable_MXN',
     ];
-    const rows = speciesList.map((s) => [
-      `"${s.label}"`,
-      s.mexicoPriceMxnKg ?? '',
-      s.balancedFeedMxnKg ?? '',
-      s.feedCostPerKgMeatMxn ?? '',
-      s.financingCostPerKgMeatMxn ?? '',
-      s.grossMarginOverFeedMxnKg ?? '',
-      s.netMarginAfterFinancingMxnKg ?? '',
-      s.netMarginAfterFinancingPct ?? '',
-      s.range52w?.percentile52w ?? '',
-      s.attribution?.mxPriceEffectMxnKg ?? '',
-      s.attribution?.grainEffectMxnKg ?? '',
-      s.attribution?.fxEffectMxnKg ?? '',
-      s.backtest?.spotAvgMxnKg ?? '',
-      s.backtest?.guidedAvgMxnKg ?? '',
-      s.backtest?.savingsMxnKg ?? '',
-    ].join(','));
+    const rows = speciesList.map((s) => {
+      const price = Number(s.mexicoPriceMxnKg);
+      const feed = Number(s.feedCostPerKgMeatMxn);
+      const fin = Number(s.financingCostPerKgMeatMxn) || 0;
+      const baseNet = Number(s.netMarginAfterFinancingMxnKg);
+      const validStress = Number.isFinite(price) && Number.isFinite(feed) && Number.isFinite(baseNet);
+      const stressNet = validStress ? Number((price - (feed * 1.265) - fin).toFixed(2)) : '';
+      const stressDelta = validStress ? Math.round((stressNet - baseNet) * volumeKgMonth) : '';
+      const favNet = validStress ? Number((price - (feed * 0.90) - fin).toFixed(2)) : '';
+      const favDelta = validStress ? Math.round(Math.max(0, (favNet - baseNet) * volumeKgMonth)) : '';
+      return [
+        `"${s.label}"`,
+        volumeTons,
+        basisUsd,
+        effectiveTiie.toFixed(2),
+        s.mexicoPriceMxnKg ?? '',
+        s.balancedFeedMxnKg ?? '',
+        s.feedCostPerKgMeatMxn ?? '',
+        s.financingCostPerKgMeatMxn ?? '',
+        s.grossMarginOverFeedMxnKg ?? '',
+        s.netMarginAfterFinancingMxnKg ?? '',
+        s.netMarginAfterFinancingPct ?? '',
+        s.range52w?.percentile52w ?? '',
+        s.attribution?.mxPriceEffectMxnKg ?? '',
+        s.attribution?.grainEffectMxnKg ?? '',
+        s.attribution?.fxEffectMxnKg ?? '',
+        s.backtest?.spotAvgMxnKg ?? '',
+        s.backtest?.guidedAvgMxnKg ?? '',
+        s.backtest?.savingsMxnKg ?? '',
+        stressNet,
+        stressDelta,
+        favNet,
+        favDelta,
+      ].join(',');
+    });
     const csv = `\uFEFF${header.join(',')}\n${rows.join('\n')}\n`;
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -256,9 +277,15 @@ export default function MarginIntelligenceSuite() {
       `VALLNews · Resumen Ejecutivo de Márgenes Netos (${new Date().toISOString().slice(0, 10)})`,
       `Insumos: Maíz $${fmtMoney(inputs.cornUsdTon)} USD/t · Pasta Soya $${fmtMoney(inputs.soyUsdTon)} USD/t · Base +$${basisUsd} USD/t · USD/MXN ${fmtMoney(inputs.usdMxn, 4)} · TIIE ${effectiveTiie.toFixed(2)}% · Volumen ${volumeTons} t/mes`,
       '',
-      ...speciesList.map((s) => (
-        `• ${s.label}: MX $${fmtMoney(s.mexicoPriceMxnKg)}/kg | Neto $${fmtMoney(s.netMarginAfterFinancingMxnKg)}/kg (${s.netMarginAfterFinancingPct}%) | P${s.range52w?.percentile52w ?? '—'} 52s | ${s.playbook?.label || 'Seguimiento'}`
-      )),
+      ...speciesList.map((s) => {
+        const price = Number(s.mexicoPriceMxnKg);
+        const feed = Number(s.feedCostPerKgMeatMxn);
+        const fin = Number(s.financingCostPerKgMeatMxn) || 0;
+        const stressTxt = Number.isFinite(price) && Number.isFinite(feed)
+          ? ` | Estrés FX+10%/Gr+15%: $${fmtMoney(price - (feed * 1.265) - fin)}/kg`
+          : '';
+        return `• ${s.label}: MX $${fmtMoney(s.mexicoPriceMxnKg)}/kg | Neto $${fmtMoney(s.netMarginAfterFinancingMxnKg)}/kg (${s.netMarginAfterFinancingPct}%)${stressTxt} | P${s.range52w?.percentile52w ?? '—'} 52s | ${s.playbook?.label || 'Seguimiento'}`;
+      }),
     ];
     try {
       await navigator.clipboard.writeText(lines.join('\n'));

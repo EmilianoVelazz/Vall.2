@@ -589,6 +589,15 @@
 .mis-stress-table td.is-warn { color: #fcd34d; font-weight: 700; }
 .mis-stress-table td.is-pos { color: #6ee7b7; font-weight: 700; }
 
+.mis-action-btn:focus-visible,
+.mis-orion-btn:focus-visible,
+.mis-bt-tab:focus-visible,
+.mis-reset-link:focus-visible,
+.mis-ctrl input[type="range"]:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
 @media print {
   header, footer, .mis-controls, .mis-export-row, .mis-orion-btn, .mis-thresholds-panel, .mis-bt-tabs {
     display: none !important;

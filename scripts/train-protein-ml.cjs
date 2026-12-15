@@ -617,6 +617,18 @@ function loadVerifiedCacheSeries() {
         { sym: 'MERCO-BR-CEPEA-BEEF', species: 'res', region: 'LATAM', country: 'Brasil', countryCode: 'BR', cadence: 'weekly' },
         { sym: 'MERCO-BR-CEPEA-EGG', species: 'huevo', region: 'LATAM', country: 'Brasil', countryCode: 'BR', cadence: 'weekly' },
         { sym: 'AR-CATTLE-0', species: 'res', region: 'LATAM', country: 'Argentina', countryCode: 'AR', cadence: 'daily' },
+        { sym: 'AR-CATTLE-1', species: 'res', region: 'LATAM', country: 'Argentina', countryCode: 'AR', cadence: 'daily' },
+        { sym: 'CL-RETAIL-0', species: 'pollo', region: 'LATAM', country: 'Chile', countryCode: 'CL', cadence: 'weekly' },
+        { sym: 'CL-RETAIL-1', species: 'pollo', region: 'LATAM', country: 'Chile', countryCode: 'CL', cadence: 'weekly' },
+        { sym: 'CL-RETAIL-2', species: 'huevo', region: 'LATAM', country: 'Chile', countryCode: 'CL', cadence: 'weekly' },
+        { sym: 'CL-RETAIL-3', species: 'cerdo', region: 'LATAM', country: 'Chile', countryCode: 'CL', cadence: 'weekly' },
+        { sym: 'CL-RETAIL-4', species: 'res', region: 'LATAM', country: 'Chile', countryCode: 'CL', cadence: 'weekly' },
+        { sym: 'CO-CHICKEN-0', species: 'pollo', region: 'LATAM', country: 'Colombia', countryCode: 'CO', cadence: 'weekly' },
+        { sym: 'CO-CHICKEN-1', species: 'pollo', region: 'LATAM', country: 'Colombia', countryCode: 'CO', cadence: 'weekly' },
+        { sym: 'PE-AVES-0', species: 'pollo', region: 'LATAM', country: 'Perú', countryCode: 'PE', cadence: 'daily' },
+        { sym: 'PE-AVES-1', species: 'pollo', region: 'LATAM', country: 'Perú', countryCode: 'PE', cadence: 'daily' },
+        { sym: 'PE-AVES-2', species: 'huevo', region: 'LATAM', country: 'Perú', countryCode: 'PE', cadence: 'daily' },
+        { sym: 'QC-PORK-GLOBAL', species: 'cerdo', region: 'GLOBAL', country: 'Canadá', countryCode: 'CA', cadence: 'daily' },
         { sym: 'MERCO-AR-CANUELAS-BEEF', species: 'res', region: 'LATAM', country: 'Argentina', countryCode: 'AR', cadence: 'weekly' },
         { sym: 'MERCO-CL-ODEPA-PORK', species: 'cerdo', region: 'LATAM', country: 'Chile', countryCode: 'CL', cadence: 'weekly' },
         { sym: 'MERCO-CL-ODEPA-BEEF', species: 'res', region: 'LATAM', country: 'Chile', countryCode: 'CL', cadence: 'weekly' },
@@ -1108,4 +1120,4 @@ if (require.main === module) {
         });
 }
 
-module.exports = { runProteinTrainingPipeline, persistToDokploy, fetchMexicoSniimHistory, parseSniimAllRows, refreshToday, fetchDgAgriMultiYear, fetchUsdaAmsDaily };
+module.exports = { runProteinTrainingPipeline, persistToDokploy, fetchMexicoSniimHistory, parseSniimAllRows, refreshToday, fetchDgAgriMultiYear, fetchUsdaAmsDaily, fetchFredSeries };

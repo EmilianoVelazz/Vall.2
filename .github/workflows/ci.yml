@@ -4,6 +4,14 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint-and-build:
@@ -19,6 +27,9 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
 
       - name: Install root dependencies
         run: npm ci
@@ -46,14 +57,19 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
 
       - name: Install root dependencies
         run: npm ci
 
-      - name: Security, auth, billing and admin suites
+      - name: Security, auth, validation, billing and admin suites
         run: |
           npm run test:security
           npm run test:auth:security
+          node scripts/test-report-input-abuse.cjs
+          node scripts/test-report-session-binding.cjs
           npm run test:billing
           node scripts/test-admin-loopus.cjs
 
@@ -70,6 +86,9 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
 
       - name: Install root dependencies
         run: npm ci
@@ -86,9 +105,43 @@ jobs:
           npm run test:intelligence
           npm run test:forecast
           npm run test:proteins
+          npm run test:ml:improvements
+          npm run test:ml:readiness
+          npm run test:ml:lab
           npm run test:ml:publication
           npm run test:ml:integration
           node scripts/test-report-reader-agent.cjs
+
+  scalability-and-resilience:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Load, history capacity and resilience suites
+        run: |
+          npm run test:load
+          node scripts/test-report-history-capacity.cjs
+          npm run test:resilience
+
+      - name: Upload load report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-test-report
+          path: output/seguridad-carga/carga.json
+          if-no-files-found: ignore
 
   reports-news-ui:
     runs-on: ubuntu-latest
@@ -103,6 +156,9 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
 
       - name: Install root dependencies
         run: npm ci

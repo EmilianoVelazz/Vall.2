@@ -31,14 +31,78 @@ function median(values) {
     return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-function quantile(values, q) {
+function conformalQuantile(values, level) {
     if (!values.length) return null;
     const sorted = [...values].sort((a, b) => a - b);
-    const pos = clamp(q, 0, 1) * (sorted.length - 1);
-    const lo = Math.floor(pos);
-    const hi = Math.ceil(pos);
-    if (lo === hi) return sorted[lo];
-    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+    const n = sorted.length;
+    const rankIndex = Math.min(n - 1, Math.max(0, Math.ceil((n + 1) * clamp(level, 0, 1)) - 1));
+    return sorted[rankIndex];
+}
+
+function alignCausalSeries(targetPoints, rawExog, maxStale, now) {
+    if (!Array.isArray(rawExog) || rawExog.length < 8) return null;
+    const { points: exog } = validateSeriesWithReport(rawExog, { now });
+    if (exog.length < 8) return null;
+    const aligned = new Array(targetPoints.length).fill(null);
+    let p = -1;
+    for (let i = 0; i < targetPoints.length; i++) {
+        const refDate = targetPoints[i].date;
+        while (p + 1 < exog.length && exog[p + 1].date <= refDate) p += 1;
+        if (p >= 0) {
+            const age = calendarDaysBetween(exog[p].date, refDate);
+            if (Number.isFinite(age) && age >= 0 && age <= maxStale && exog[p].value > 0) {
+                aligned[i] = exog[p].value;
+            }
+        }
+    }
+    return aligned;
+}
+
+function buildCausalExogFeatureMatrix(points, exogenousSeries = {}, { feedLag = 4, shortLag = 3, cadence = 'daily', now = Date.now() } = {}) {
+    const maxStale = Math.max(MAX_STALENESS_DAYS_BY_CADENCE[cadence] || 28, 35);
+    const feedAligned = alignCausalSeries(points, exogenousSeries?.feed, maxStale, now);
+    const fxAligned = alignCausalSeries(points, exogenousSeries?.fx, maxStale, now);
+    const upstreamAligned = alignCausalSeries(points, exogenousSeries?.upstream, maxStale, now);
+
+    const activeDrivers = [];
+    const safeFeedLag = Math.max(1, Math.round(feedLag || shortLag));
+    const colsByDriver = [];
+
+    if (feedAligned) {
+        const col = points.map((_, idx) => {
+            const cur = feedAligned[Math.max(0, idx - Math.min(safeFeedLag, idx))];
+            const prev = feedAligned[Math.max(0, idx - Math.min(safeFeedLag + shortLag, idx))];
+            return cur > 0 && prev > 0 ? clamp(Math.log(cur / prev), -0.25, 0.25) : 0;
+        });
+        if (col.filter(v => Math.abs(v) > 1e-6).length >= Math.max(8, Math.floor(points.length * 0.45))) {
+            activeDrivers.push('feed_lag');
+            colsByDriver.push(col);
+        }
+    }
+    if (fxAligned) {
+        const col = points.map((_, idx) => {
+            const cur = fxAligned[idx];
+            const prev = fxAligned[Math.max(0, idx - shortLag)];
+            return cur > 0 && prev > 0 ? clamp(Math.log(cur / prev), -0.15, 0.15) : 0;
+        });
+        if (col.filter(v => Math.abs(v) > 1e-6).length >= Math.max(8, Math.floor(points.length * 0.45))) {
+            activeDrivers.push('fx');
+            colsByDriver.push(col);
+        }
+    }
+    if (upstreamAligned) {
+        const col = points.map((_, idx) => {
+            const cur = upstreamAligned[idx];
+            const prev = upstreamAligned[Math.max(0, idx - shortLag)];
+            return cur > 0 && prev > 0 ? clamp(Math.log(cur / prev), -0.25, 0.25) : 0;
+        });
+        if (col.filter(v => Math.abs(v) > 1e-6).length >= Math.max(8, Math.floor(points.length * 0.45))) {
+            activeDrivers.push('upstream');
+            colsByDriver.push(col);
+        }
+    }
+
+    return { activeDrivers, colsByDriver };
 }
 
 function solveLinear(matrix, rhs) {
@@ -190,29 +254,8 @@ function activeStructuralParams(overrides = {}) {
     };
 }
 
-function assessStructuralProteinForecast(rawPoints, {
-    horizon = 5,
-    cadence = 'daily',
-    seriesCatalog = [],
-    seriesDef = {},
-    now = Date.now(),
-    hyperparams = {},
-} = {}) {
-    const hp = activeStructuralParams(hyperparams);
-    const { points } = validateSeriesWithReport(rawPoints, { now });
-    const h = Math.max(1, Math.round(horizon));
-    const minTrain = Math.max(hp.minTrainFloor, h + 10);
-    if (points.length < minTrain + h + 12) {
-        return { eligible: false, reason: 'insufficient_history' };
-    }
-
-    const { peerValues, peerCount } = buildCausalPeerSeries(seriesCatalog, { ...seriesDef, cadence }, points, now);
-    const shortLag = cadence === 'monthly' ? 2 : cadence === 'weekly' ? 3 : 5;
-
-    const features = points.map((_, idx) => buildRowFeatures(points, peerValues, idx, shortLag, hp.emaSpan));
+function evaluateStructuralFeatureSet(points, features, { h, shortLag, minTrain, hp }) {
     const n = points.length;
-
-    // Pares supervisados (t -> t + h)
     const pairX = [];
     const pairY = [];
     const pairTargetIdx = [];
@@ -288,12 +331,12 @@ function assessStructuralProteinForecast(rawPoints, {
 
     const effectiveImpPct = Math.min(allImpPct, nonOverlapImpPct);
 
-    // Cobertura empírica Conformal P80 en ventanas purgadas (split causal sobre residuos previos)
+    // Cobertura empírica Conformal P80 en ventanas purgadas con corrección de muestra finita (Vovk)
     const relResiduals = evalRecords.map(r => r.relErr);
     let covHits = 0;
     let covTotal = 0;
     for (let i = 8; i < relResiduals.length; i++) {
-        const q80Prev = Math.max(0.005, quantile(relResiduals.slice(0, i), 0.8) || 0.02);
+        const q80Prev = Math.max(0.005, conformalQuantile(relResiduals.slice(0, i), 0.8) || 0.02);
         if (relResiduals[i] <= q80Prev) covHits += 1;
         covTotal += 1;
     }
@@ -306,8 +349,8 @@ function assessStructuralProteinForecast(rawPoints, {
     const lastVal = points[n - 1].value;
     const latestPredRet = clamp(predictRidge(finalWeights, features[n - 1]), -hp.retClamp, hp.retClamp);
     const predictedValue = round(lastVal * Math.exp(latestPredRet), 4);
-    const q80 = Math.max(0.005, quantile(relResiduals, 0.8) || 0.025);
-    const q90 = Math.max(q80 * 1.15, quantile(relResiduals, 0.9) || 0.038);
+    const q80 = Math.max(0.005, conformalQuantile(relResiduals, 0.8) || 0.025);
+    const q90 = Math.max(q80 * 1.15, conformalQuantile(relResiduals, 0.9) || 0.038);
 
     const low80 = round(Math.max(0.0001, predictedValue * (1 - q80)), 4);
     const high80 = round(predictedValue * (1 + q80), 4);
@@ -321,8 +364,7 @@ function assessStructuralProteinForecast(rawPoints, {
 
     return {
         eligible,
-        model: peerCount >= 2 ? 'spatial_structural_conformal' : 'reversion_structural_conformal',
-        peerCount,
+        effectiveImpPct,
         forecast: {
             value: predictedValue,
             conformal80: { lowerBound: low80, upperBound: high80, empiricalCoveragePct: conformal80CoveragePct },
@@ -336,6 +378,69 @@ function assessStructuralProteinForecast(rawPoints, {
             nonOverlappingImprovementPct: round(nonOverlapImpPct, 2),
             conformal80CoveragePct,
         },
+    };
+}
+
+function assessStructuralProteinForecast(rawPoints, {
+    horizon = 5,
+    cadence = 'daily',
+    seriesCatalog = [],
+    seriesDef = {},
+    exogenousSeries = null,
+    feedLag = 4,
+    now = Date.now(),
+    hyperparams = {},
+} = {}) {
+    const hp = activeStructuralParams(hyperparams);
+    const { points } = validateSeriesWithReport(rawPoints, { now });
+    const h = Math.max(1, Math.round(horizon));
+    const minTrain = Math.max(hp.minTrainFloor, h + 10);
+    if (points.length < minTrain + h + 12) {
+        return { eligible: false, reason: 'insufficient_history' };
+    }
+
+    const { peerValues, peerCount } = buildCausalPeerSeries(seriesCatalog, { ...seriesDef, cadence }, points, now);
+    const shortLag = cadence === 'monthly' ? 2 : cadence === 'weekly' ? 3 : 5;
+
+    const baseFeatures = points.map((_, idx) => buildRowFeatures(points, peerValues, idx, shortLag, hp.emaSpan));
+    const baseResult = evaluateStructuralFeatureSet(points, baseFeatures, { h, shortLag, minTrain, hp });
+
+    let chosen = baseResult;
+    let usedExogDrivers = [];
+
+    if (exogenousSeries && typeof exogenousSeries === 'object') {
+        const { activeDrivers, colsByDriver } = buildCausalExogFeatureMatrix(points, exogenousSeries, {
+            feedLag,
+            shortLag,
+            cadence,
+            now,
+        });
+        if (activeDrivers.length) {
+            const exogFeatures = baseFeatures.map((row, idx) => [
+                ...row,
+                ...colsByDriver.map(col => col[idx]),
+            ]);
+            const exogHp = { ...hp, ridge: hp.ridge + 0.5 * activeDrivers.length };
+            const exogResult = evaluateStructuralFeatureSet(points, exogFeatures, { h, shortLag, minTrain, hp: exogHp });
+            const baseScore = baseResult.eligible ? baseResult.effectiveImpPct : -Infinity;
+            const exogScore = exogResult.eligible ? exogResult.effectiveImpPct : -Infinity;
+            if (exogResult.eligible && exogScore > baseScore + 0.15) {
+                chosen = exogResult;
+                usedExogDrivers = activeDrivers;
+            }
+        }
+    }
+
+    if (!chosen.forecast) return chosen;
+
+    const baseModelName = peerCount >= 2 ? 'spatial_structural_conformal' : 'reversion_structural_conformal';
+    return {
+        eligible: chosen.eligible,
+        model: usedExogDrivers.length ? `${baseModelName}_exog` : baseModelName,
+        peerCount,
+        exogenousDrivers: usedExogDrivers,
+        forecast: chosen.forecast,
+        evaluation: chosen.evaluation,
     };
 }
 

@@ -20,6 +20,8 @@ import {
 import PanelOpenInterest from './PanelOpenInterest.jsx';
 import { SimuladorOpcion } from './SimuladorOpcion.jsx';
 import ProteinMLRadar from '../ProteinMLRadar.jsx';
+import MarginIntelligenceSuite from '../MarginIntelligenceSuite.jsx';
+import DataObservatoryPanel from '../DataObservatoryPanel.jsx';
 
 export default function PanelProteinas({
   hora, proteinas, balanceMx, openInterest, simPutProt, simCallProt,
@@ -336,7 +338,9 @@ export default function PanelProteinas({
 
       <SimuladorOpcion tipo="put" s={simPutProt} />
       <SimuladorOpcion tipo="call" s={simCallProt} />
+      <MarginIntelligenceSuite />
       <ProteinMLRadar />
+      <DataObservatoryPanel />
     </div>
   );
 }

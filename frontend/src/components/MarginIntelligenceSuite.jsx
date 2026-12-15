@@ -1,0 +1,350 @@
+import { useEffect, useMemo, useState } from 'react';
+import { fetchJsonSWR, peekCachedJson } from '../lib/clientSWR.js';
+import './MarginIntelligenceSuite.css';
+
+const fmtMoney = (v, d = 2) => (
+  Number.isFinite(Number(v))
+    ? Number(v).toLocaleString('es-MX', { minimumFractionDigits: d, maximumFractionDigits: d })
+    : '—'
+);
+
+const fmtSigned = (v) => {
+  if (!Number.isFinite(Number(v))) return '—';
+  const n = Number(v);
+  return `${n >= 0 ? '+' : ''}$${fmtMoney(n, 2)}`;
+};
+
+function stanceTone(stance) {
+  if (stance === 'COMPRAR_OPORTUNIDAD') return 'buy';
+  if (stance === 'COTIZAR_IMPORTACION') return 'warn';
+  if (stance === 'CUBRIR_RIESGO') return 'risk';
+  return 'neutral';
+}
+
+function BacktestChart({ curve }) {
+  const geom = useMemo(() => {
+    if (!Array.isArray(curve) || curve.length < 3) return null;
+    const W = 680;
+    const H = 148;
+    const padX = 14;
+    const padY = 14;
+    const allPrices = curve.flatMap((c) => [c.spotPrice, c.guidedPrice]).filter(Number.isFinite);
+    const minP = Math.min(...allPrices);
+    const maxP = Math.max(...allPrices);
+    const span = Math.max(0.5, maxP - minP);
+    const xAt = (i) => padX + (i / (curve.length - 1)) * (W - padX * 2);
+    const yAt = (v) => H - padY - ((v - minP) / span) * (H - padY * 2);
+    const spotPts = curve.map((c, i) => `${xAt(i).toFixed(1)},${yAt(c.spotPrice).toFixed(1)}`).join(' ');
+    const guidedPts = curve.map((c, i) => `${xAt(i).toFixed(1)},${yAt(c.guidedPrice).toFixed(1)}`).join(' ');
+    const triggers = curve
+      .map((c, i) => (c.triggered ? { x: xAt(i), y: yAt(c.guidedPrice), date: c.date, price: c.guidedPrice } : null))
+      .filter(Boolean);
+    return { W, H, spotPts, guidedPts, triggers, minP, maxP };
+  }, [curve]);
+
+  if (!geom) return null;
+
+  return (
+    <svg className="mis-bt-svg" viewBox={`0 0 ${geom.W} ${geom.H}`} preserveAspectRatio="none" role="img" aria-label="Comparativa histórica precio spot versus compra guiada VALLNews">
+      <line x1="14" y1="14" x2={geom.W - 14} y2="14" stroke="rgba(148,196,234,0.14)" strokeDasharray="3 4" />
+      <line x1="14" y1={geom.H / 2} x2={geom.W - 14} y2={geom.H / 2} stroke="rgba(148,196,234,0.12)" strokeDasharray="3 4" />
+      <line x1="14" y1={geom.H - 14} x2={geom.W - 14} y2={geom.H - 14} stroke="rgba(148,196,234,0.14)" strokeDasharray="3 4" />
+      <polyline fill="none" stroke="#94a3b8" strokeWidth="1.7" strokeDasharray="5 4" points={geom.spotPts} vectorEffect="non-scaling-stroke" />
+      <polyline fill="none" stroke="#34d399" strokeWidth="2.3" points={geom.guidedPts} vectorEffect="non-scaling-stroke" />
+      {geom.triggers.map((t) => (
+        <circle key={t.date} cx={t.x} cy={t.y} r="3.6" fill="#fbbf24" stroke="#0b1826" strokeWidth="1.2">
+          <title>{`Cobertura activada ${t.date}: $${fmtMoney(t.price)} MXN/kg`}</title>
+        </circle>
+      ))}
+    </svg>
+  );
+}
+
+export default function MarginIntelligenceSuite() {
+  const [volumeTons, setVolumeTons] = useState(50);
+  const [basisUsd, setBasisUsd] = useState(38);
+  const [tiiePct, setTiiePct] = useState(10);
+  const [selectedBtSpecies, setSelectedBtSpecies] = useState('res');
+
+  const queryUrl = `/api/livestock-margins?basis=${basisUsd}&tiie=${tiiePct}`;
+  const cachedInitial = peekCachedJson(queryUrl);
+  const [report, setReport] = useState(() => (cachedInitial?.available ? cachedInitial : null));
+  const [loading, setLoading] = useState(() => !cachedInitial?.available);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      fetchJsonSWR(queryUrl, { ttlMs: 60_000, credentials: 'include', signal: ctrl.signal })
+        .then((json) => {
+          if (!ctrl.signal.aborted && json?.available) setReport(json);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!ctrl.signal.aborted) setLoading(false);
+        });
+    }, 180);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [queryUrl]);
+
+  const speciesList = useMemo(() => (Array.isArray(report?.species) ? report.species : []), [report]);
+
+  const activeBtEntry = useMemo(() => (
+    speciesList.find((s) => s.species === selectedBtSpecies && s.backtest)
+    || speciesList.find((s) => s.backtest)
+    || null
+  ), [speciesList, selectedBtSpecies]);
+
+  if (loading && !report) {
+    return (
+      <section className="mis-suite" aria-label="Suite de Inteligencia de Márgenes y Backtesting">
+        <div className="mis-head">
+          <div>
+            <span className="mis-kicker"><i className="fas fa-chart-pie" /> VALL DECISION INTELLIGENCE</span>
+            <h2>Cargando inteligencia de márgenes, atribución y backtesting…</h2>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (!report?.available || !speciesList.length) return null;
+
+  const inputs = report.inputs || {};
+  const volumeKgMonth = volumeTons * 1000;
+  const bt = activeBtEntry?.backtest || null;
+  const annualVolumeSavingsMxn = bt ? bt.savingsMxnKg * volumeKgMonth * 12 : null;
+
+  return (
+    <section className="mis-suite" aria-label="Suite de Inteligencia de Márgenes, Atribución y Backtesting">
+      <div className="mis-head">
+        <div>
+          <span className="mis-kicker">
+            <i className="fas fa-scale-balanced" aria-hidden="true" />
+            VALL DECISION INTELLIGENCE · MÁRGENES, ATRIBUCIÓN Y BACKTESTING
+          </span>
+          <h2>Inteligencia de Márgenes Netos y Cobertura Histórica</h2>
+          <p>
+            Desglose real por kilogramo integrando pasta de soya <b>CBOT ZM=F</b>, maíz <b>ZC=F</b>, base física/flete México,
+            financiamiento por ciclo biológico y atribución automática de los últimos 30 días.
+          </p>
+        </div>
+        <div className="mis-inputs-meta">
+          {inputs.cornUsdTon && <span className="mis-pill">Maíz: <b>${fmtMoney(inputs.cornUsdTon)} USD/t</b></span>}
+          {inputs.soyUsdTon && <span className="mis-pill">Pasta Soya: <b>${fmtMoney(inputs.soyUsdTon)} USD/t</b></span>}
+          {inputs.usdMxn && <span className="mis-pill">USD/MXN: <b>{fmtMoney(inputs.usdMxn, 4)}</b></span>}
+        </div>
+      </div>
+
+      <div className="mis-controls" aria-label="Parámetros operativos interactivos">
+        <div className="mis-ctrl">
+          <label htmlFor="mis-vol-slider">
+            <span>Volumen mensual de planta</span>
+            <strong>{volumeTons} t / mes</strong>
+          </label>
+          <input
+            id="mis-vol-slider"
+            type="range"
+            min="5"
+            max="500"
+            step="5"
+            value={volumeTons}
+            onChange={(e) => setVolumeTons(Number(e.target.value))}
+          />
+          <small>{volumeKgMonth.toLocaleString('es-MX')} kg mensuales para estimar impacto en pesos</small>
+        </div>
+        <div className="mis-ctrl">
+          <label htmlFor="mis-basis-slider">
+            <span>Base física + flete grano (MX)</span>
+            <strong>+${basisUsd} USD/t</strong>
+          </label>
+          <input
+            id="mis-basis-slider"
+            type="range"
+            min="0"
+            max="120"
+            step="2"
+            value={basisUsd}
+            onChange={(e) => setBasisUsd(Number(e.target.value))}
+          />
+          <small>Diferencial puerto/ferrocarril sobre futuros CBOT</small>
+        </div>
+        <div className="mis-ctrl">
+          <label htmlFor="mis-tiie-slider">
+            <span>Costo financiero anual (TIIE ref.)</span>
+            <strong>{tiiePct.toFixed(1)}%</strong>
+          </label>
+          <input
+            id="mis-tiie-slider"
+            type="range"
+            min="0"
+            max="20"
+            step="0.5"
+            value={tiiePct}
+            onChange={(e) => setTiiePct(Number(e.target.value))}
+          />
+          <small>Prorrateado al ciclo biológico de engorda/producción</small>
+        </div>
+      </div>
+
+      <div className="mis-grid">
+        {speciesList.map((sp) => {
+          const total = sp.mexicoPriceMxnKg || 1;
+          const feedShare = Math.min(100, Math.max(0, ((sp.feedCostPerKgMeatMxn || 0) / total) * 100));
+          const finShare = Math.min(100 - feedShare, Math.max(0, ((sp.financingCostPerKgMeatMxn || 0) / total) * 100));
+          const netShare = Math.max(0, 100 - feedShare - finShare);
+          const monthlyNetMxn = Number.isFinite(sp.netMarginAfterFinancingMxnKg)
+            ? sp.netMarginAfterFinancingMxnKg * volumeKgMonth
+            : null;
+          const pct52 = sp.range52w?.percentile52w ?? 50;
+          const attr = sp.attribution;
+
+          return (
+            <article className="mis-card" key={sp.species}>
+              <div className="mis-card-top">
+                <div>
+                  <div className="mis-sp-title">
+                    <span>{sp.label}</span>
+                  </div>
+                  <div className="mis-sp-sub">
+                    {sp.feedFormula} · Ciclo {sp.cycleMonths}m · {sp.plazasCount} plazas ({sp.observedAt || '—'})
+                  </div>
+                </div>
+                {sp.playbook && (
+                  <span className={`mis-stance ${stanceTone(sp.playbook.stance)}`} title={sp.playbook.rationale}>
+                    {sp.playbook.label}
+                  </span>
+                )}
+              </div>
+
+              <div className="mis-kpis">
+                <div className="mis-kpi">
+                  <span>Precio físico MX</span>
+                  <strong>${fmtMoney(sp.mexicoPriceMxnKg)}</strong>
+                  <small>MXN/kg mediana</small>
+                </div>
+                <div className="mis-kpi highlight">
+                  <span>Margen neto est.</span>
+                  <strong>${fmtMoney(sp.netMarginAfterFinancingMxnKg)}</strong>
+                  <small>{sp.netMarginAfterFinancingPct ?? '—'}% tras TIIE</small>
+                </div>
+                <div className="mis-kpi">
+                  <span>Margen ({volumeTons}t/mes)</span>
+                  <strong>{monthlyNetMxn != null ? `$${Math.round(monthlyNetMxn).toLocaleString('es-MX')}` : '—'}</strong>
+                  <small>MXN mensuales</small>
+                </div>
+              </div>
+
+              <div className="mis-bar-block">
+                <div className="mis-bar-label">
+                  <span>Estructura por kg (Alimento vs. Margen neto)</span>
+                  <span>Ratio {sp.feedToMeatRatio ?? '—'}x</span>
+                </div>
+                <div className="mis-stack" aria-hidden="true">
+                  <span className="mis-seg-feed" style={{ width: `${feedShare}%` }} />
+                  <span className="mis-seg-fin" style={{ width: `${finShare}%` }} />
+                  <span className="mis-seg-net" style={{ width: `${netShare}%` }} />
+                </div>
+                <div className="mis-legend">
+                  <span><i className="mis-seg-feed" />Alimento ${fmtMoney(sp.feedCostPerKgMeatMxn)}</span>
+                  <span><i className="mis-seg-fin" />Financ. ${fmtMoney(sp.financingCostPerKgMeatMxn)}</span>
+                  <span><i className="mis-seg-net" />Neto ${fmtMoney(sp.netMarginAfterFinancingMxnKg)}</span>
+                </div>
+              </div>
+
+              {sp.range52w && (
+                <div className="mis-bar-block">
+                  <div className="mis-bar-label">
+                    <span>Percentil 52 semanas: <b>P{pct52} ({sp.range52w.zone})</b></span>
+                    <span>${fmtMoney(sp.range52w.min52w)} – ${fmtMoney(sp.range52w.max52w)}</span>
+                  </div>
+                  <div className="mis-pct-track" aria-hidden="true">
+                    <span className="mis-pct-pin" style={{ left: `${Math.max(4, Math.min(96, pct52))}%` }} />
+                  </div>
+                </div>
+              )}
+
+              {attr && (
+                <div className="mis-attr">
+                  <div className="mis-attr-chips">
+                    <span className={`mis-chip ${attr.mxPriceEffectMxnKg >= 0 ? 'pos' : 'neg'}`}>
+                      Precio MX {fmtSigned(attr.mxPriceEffectMxnKg)}
+                    </span>
+                    <span className={`mis-chip ${attr.grainEffectMxnKg >= 0 ? 'pos' : 'neg'}`}>
+                      Granos {fmtSigned(attr.grainEffectMxnKg)}
+                    </span>
+                    <span className={`mis-chip ${attr.fxEffectMxnKg >= 0 ? 'pos' : 'neg'}`}>
+                      USD/MXN {fmtSigned(attr.fxEffectMxnKg)}
+                    </span>
+                  </div>
+                  <p>{attr.summary}</p>
+                </div>
+              )}
+            </article>
+          );
+        })}
+      </div>
+
+      {bt && (
+        <div className="mis-backtest">
+          <div className="mis-bt-head">
+            <div>
+              <span className="mis-kicker">
+                <i className="fas fa-clock-rotate-left" aria-hidden="true" />
+                BACKTESTING CAUSAL DE COMPRAS ({bt.weeksEvaluated} SEMANAS REALES · CERO FUGA FUTURA)
+              </span>
+              <h3>Compra Spot Semanal vs. Cobertura Oportunista VALLNews ({activeBtEntry.label})</h3>
+            </div>
+            <div className="mis-bt-tabs" role="tablist" aria-label="Elegir especie para backtesting">
+              {speciesList.filter((s) => s.backtest).map((s) => (
+                <button
+                  key={s.species}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeBtEntry.species === s.species}
+                  className={`mis-bt-tab${activeBtEntry.species === s.species ? ' active' : ''}`}
+                  onClick={() => setSelectedBtSpecies(s.species)}
+                >
+                  {s.label.split(' ')[0]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mis-bt-kpis">
+            <div className="mis-kpi">
+              <span>Promedio Spot Semanal</span>
+              <strong>${fmtMoney(bt.spotAvgMxnKg)}</strong>
+              <small>MXN/kg ({bt.fromDate} → {bt.toDate})</small>
+            </div>
+            <div className="mis-kpi">
+              <span>Promedio Guiado VALLNews</span>
+              <strong>${fmtMoney(bt.guidedAvgMxnKg)}</strong>
+              <small>{bt.triggeredCoverages} coberturas ({bt.coverageSharePct}% semanas)</small>
+            </div>
+            <div className={`mis-kpi${bt.savingsMxnKg >= 0 ? ' highlight' : ''}`}>
+              <span>Ventaja histórica / kg</span>
+              <strong>{fmtSigned(bt.savingsMxnKg)}</strong>
+              <small>{bt.savingsPct >= 0 ? '+' : ''}{bt.savingsPct}% vs. spot puro</small>
+            </div>
+            <div className={`mis-kpi${(annualVolumeSavingsMxn || 0) >= 0 ? ' highlight' : ''}`}>
+              <span>Impacto anual ({volumeTons}t/mes)</span>
+              <strong>{annualVolumeSavingsMxn != null ? `${annualVolumeSavingsMxn >= 0 ? '+' : ''}$${Math.round(annualVolumeSavingsMxn).toLocaleString('es-MX')}` : '—'}</strong>
+              <small>MXN/año (referencia histórica)</small>
+            </div>
+          </div>
+
+          <div className="mis-bt-chart-wrap">
+            <BacktestChart curve={bt.curve} />
+            <div className="mis-bt-foot">
+              <span>— Línea punteada gris: precio spot semanal · — Línea verde: costo efectivo guiado · ● Puntos ámbar: ventanas de cobertura activadas</span>
+              <span>{bt.strategy}. Desempeño histórico no garantiza resultados futuros.</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

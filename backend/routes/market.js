@@ -340,7 +340,18 @@ router.get('/marranas', serveProteinMLForecasts);
 router.get('/vall-proteinas', serveProteinMLForecasts);
 router.get('/livestock-margins', (req, res) => {
     const { buildLivestockMarginReport } = require('../services/livestock-margin-engine');
-    const report = buildLivestockMarginReport();
+    const rawBasis = req.query.basis !== undefined ? Number(req.query.basis) : undefined;
+    const rawTiie = req.query.tiie !== undefined ? Number(req.query.tiie) : undefined;
+    const opts = {};
+    if (Number.isFinite(rawBasis) && rawBasis >= 0 && rawBasis <= 250) opts.grainBasisUsdTon = rawBasis;
+    if (Number.isFinite(rawTiie) && rawTiie >= 0 && rawTiie <= 40) opts.annualFinancingRatePct = rawTiie;
+    const report = buildLivestockMarginReport(opts);
+    res.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=900');
+    res.status(report.available ? 200 : 503).json(report);
+});
+router.get('/data-observatory', (req, res) => {
+    const { buildDataObservatory } = require('../services/data-observatory-service');
+    const report = buildDataObservatory();
     res.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=900');
     res.status(report.available ? 200 : 503).json(report);
 });

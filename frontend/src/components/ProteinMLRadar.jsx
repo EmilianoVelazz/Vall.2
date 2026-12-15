@@ -6,6 +6,7 @@ import { fetchJsonSWR, peekCachedJson } from '../lib/clientSWR.js';
 import MarranasSimulator from './MarranasSimulator.jsx';
 import ForecastTrackRecord from './ForecastTrackRecord.jsx';
 import FeedCostScenarios from './FeedCostScenarios.jsx';
+import './ProteinMLRadar.css';
 
 const REGIONES = [
   { id: 'ALL', label: 'Todas las regiones' },
@@ -160,7 +161,7 @@ export default function ProteinMLRadar({ activeSpecies = 'all', onSelectSpecies 
           <h2>VALL-Proteínas · Pronóstico ML de proteínas animales</h2>
           <p>
             Modelo ML especializado de <b>VALL-Proteínas</b>, integrado en ORION y evaluado con <b>{(stats.totalObservationsIngested || 0).toLocaleString('es-MX')}</b> observaciones históricas
-            (México SNIIM 3 años, EE. UU. USDA AMS/Primarios/PPI/CME, Europa DG AGRI 6 años, Latinoamérica y FMI Global), cruzado con
+            (México SNIIM hasta 5 años, EE. UU. USDA AMS/Primarios/PPI/CME, Europa DG AGRI 6 años, Latinoamérica y FMI Global), cruzado con
             <b> paridad de importación MXN/kg</b>, <b>radar NLP sanitario y comercial (H5N1 · PPA · Barrenador · Aranceles)</b>, <b>CFTC Commitments of Traders</b>, spreads Choice/Select y Belly/Carcass, sacrificio <b>IBGE Brasil</b>, ración balanceada, diésel, gas natural y divisas.
           </p>
         </div>

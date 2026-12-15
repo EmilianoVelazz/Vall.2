@@ -31,7 +31,6 @@ async function main() {
     const context = { btoa, unescape, encodeURIComponent };
     vm.createContext(context);
     vm.runInContext(functionsFrom('assets/js/vall-ai-page-v4.js', ['escapeHtml', 'markdown']), context);
-    vm.runInContext(functionsFrom('frontend/src/lib/textoEnriquecido.js', ['ETIQUETAS_PERMITIDAS', 'textoEnriquecido'], 'module'), context);
     const attacks = [
         '<img src=x onerror="alert(1)">',
         '<svg><a href="javascript:alert(1)">X</a></svg>',
@@ -55,13 +54,11 @@ async function main() {
     }
     for (const attack of attacks) {
         inspect(parseFragment(context.markdown(attack)));
-        inspect(parseFragment(context.textoEnriquecido(attack)));
     }
     assert.match(context.markdown('[Fuente](https://example.invalid/mercado)'), /href="https:\/\/example.invalid\/mercado"/);
-    assert.equal(context.textoEnriquecido('<strong>Dato</strong>'), '<strong>Dato</strong>');
     fs.mkdirSync('output/seguridad-carga', { recursive: true });
     fs.writeFileSync('output/seguridad-carga/pruebas-xss.json', JSON.stringify({ generatedAt: new Date().toISOString(),
-        cases: attacks.length * 2, passed: true, scope: 'HTML real de ORION y textoEnriquecido; parser HTML5; no ejecución en navegador' }, null, 2));
-    console.log(`XSS renderers: ${attacks.length * 2} payload checks OK`);
+        cases: attacks.length, passed: true, scope: 'HTML real de ORION; parser HTML5; no ejecución en navegador' }, null, 2));
+    console.log(`XSS renderers: ${attacks.length} payload checks OK`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

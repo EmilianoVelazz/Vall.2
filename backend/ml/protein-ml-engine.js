@@ -1423,6 +1423,12 @@ function forecastProteinSeries(seriesDef, exogenousPools = {}, { now = Date.now(
                 cadence: seriesDef.cadence,
                 seriesCatalog,
                 seriesDef,
+                exogenousSeries: {
+                    feed: enrichedExog.FEED_INDEX || null,
+                    fx: regionMeta.fxDriver ? (enrichedExog[regionMeta.fxDriver] || null) : null,
+                    upstream: primaryUpstream ? (exogMap[primaryUpstream] || null) : null,
+                },
+                feedLag,
                 now,
             });
         } catch { structural = null; }

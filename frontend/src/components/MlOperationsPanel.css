@@ -14,7 +14,7 @@
 .ml-ops-kpis > article, .ml-ops-card { border: 1px solid #33445d; border-radius: 15px; background: #112033; padding: 1.2rem; min-width: 0; }
 .ml-ops-kpis > article { background: linear-gradient(130deg, #1c314c, #122237); }
 .ml-ops-kpis > article > span { font-size: .75rem; color: #b5c5dc; }
-.ml-ops-kpis strong { display: block; font-size: 2rem; letter-spacing: -.035em; margin: .7rem 0 .2rem; color: #f4f8ff; }
+.ml-ops-kpis strong { display: block; font-size: 2rem; letter-spacing: -.035em; margin: .7rem 0 .2rem; color: #f4f8ff; font-variant-numeric: tabular-nums; }
 .ml-ops-kpis strong small { font-size: .7rem; letter-spacing: 0; font-weight: 500; }
 .ml-ops-kpis p { font-size: .73rem; }
 .ml-ops-card { margin-bottom: 1rem; }
@@ -22,7 +22,7 @@
 .ml-ops-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 .ml-ops-card dl { margin: 1rem 0; font-size: .82rem; }
 .ml-ops-card dl > div { display: flex; justify-content: space-between; align-items: start; gap: 1rem; padding: .65rem 0; border-bottom: 1px solid #2b3c52; }
-.ml-ops-card dt { color: #a5b7cf; }.ml-ops-card dd { margin: 0; font-weight: 700; white-space: nowrap; }
+.ml-ops-card dt { color: #a5b7cf; }.ml-ops-card dd { margin: 0; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ml-ops-alert { display: flex; align-items: start; gap: .7rem; padding: .85rem 1rem; background: #1a3047; border-radius: 9px; border-left: 3px solid #83baff; }
 .ml-ops .ml-ops-alert--warning { border-left-color: #edbd6b; background: #302c23; color: #e2c995; }
 .ml-ops .ml-ops-alert--error { border-left-color: #f38c8c; background: #34242c; color: #f4b5b5; }
@@ -34,7 +34,7 @@
 .ml-ops-table { max-width: 100%; overflow: auto; }.ml-ops-table:focus-visible { outline: 2px solid #96c2ff; outline-offset: 3px; }
 .ml-ops-table table { width: 100%; min-width: 550px; border-collapse: collapse; font-size: .8rem; text-align: left; }
 .ml-ops-table th, .ml-ops-table td { padding: .8rem .65rem; border-bottom: 1px solid #2c3d54; }
-.ml-ops-table th { color: #b8cae4; font-weight: 600; }.ml-ops-table td { color: #e2ecfb; }
+.ml-ops-table th { color: #b8cae4; font-weight: 600; }.ml-ops-table td { color: #e2ecfb; font-variant-numeric: tabular-nums; }
 .ml-ops-privacy, .ml-ops-empty { padding: .85rem; border: 1px dashed #38516d; border-radius: 9px; }
 .ml-ops-family { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.2rem; }
 .ml-ops-family button { color: #b3c6de; background: #17283d; border: 1px solid #3a526e; border-radius: 9px; padding: .7rem 1rem; cursor: pointer; }

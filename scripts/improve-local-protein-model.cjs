@@ -22,15 +22,60 @@ async function main(){
  if(process.argv.includes('--review-only')){console.log(JSON.stringify(updateLocalProteinTracking({artifact:old,force:true}).summary));return;}
  let corpus=fs.existsSync(candidateFile)?JSON.parse(fs.readFileSync(candidateFile,'utf8')):original;
  if(!process.argv.includes('--train-from-corpus')){
-  const {fetchMexicoSniimHistory,fetchDgAgriMultiYear,refreshToday}=require('./train-protein-ml.cjs');refreshToday();
-  console.log('[local] Ampliando SNIIM (36 meses) y DG AGRI Europa (cerdo, res, pollo, huevo). No hay conexión de escritura a la base compartida.');
-  const mexican=await fetchMexicoSniimHistory({monthsBack:36,maxPlazasPerSpecies:24,requestText:cachedSource});
+  const {fetchMexicoSniimHistory,fetchDgAgriMultiYear,fetchUsdaAmsDaily,fetchFredSeries,refreshToday}=require('./train-protein-ml.cjs');refreshToday();
+  console.log('[local] Ampliando SNIIM (48-60 meses, hasta 32 plazas/especie), DG AGRI Europa, USDA AMS y FRED. Sin escrituras a la base compartida.');
+  const mexican=await fetchMexicoSniimHistory({monthsBack:48,maxPlazasPerSpecies:32,requestText:cachedSource});
   if(!mexican.length)throw Error('No se recuperaron históricos mexicanos; se conserva el modelo anterior.');
   let european=[];
   try{european=await fetchDgAgriMultiYear();}catch(error){console.warn('[local] DG AGRI no disponible, se conserva catálogo previo:',error.message);}
-  const keepBase=original.seriesCatalog.filter(s=>s.region!=='MX'&&(!european.length||!String(s.symbol||'').startsWith('EU-DGAGRI-')));
-  corpus={...original,generatedAt:new Date().toISOString(),seriesCatalog:[...keepBase,...european,...mexican]};atomicWrite(candidateFile,corpus);
-  console.log('[local] '+JSON.stringify({mexicanSeries:mexican.length,europeanDgAgriSeries:european.length,observations:mexican.reduce((sum,s)=>sum+s.points.length,0),entities:new Set(mexican.map(s=>s.stateCode)).size}));
+  let usdaBundle={series:[],spreads:{}};
+  try{usdaBundle=await fetchUsdaAmsDaily()||{series:[],spreads:{}};}catch(error){console.warn('[local] USDA AMS no disponible, se conserva catálogo previo:',error.message);}
+  const LIVE_REGIONAL_META={
+   'CEPEA-181':{species:'pollo',region:'LATAM',country:'Brasil',countryCode:'BR',cadence:'daily',priceBasis:'wholesale'},
+   'CEPEA-130':{species:'pollo',region:'LATAM',country:'Brasil',countryCode:'BR',cadence:'daily',priceBasis:'wholesale'},
+   'AR-CATTLE-0':{species:'res',region:'LATAM',country:'Argentina',countryCode:'AR',cadence:'daily',priceBasis:'carcass'},
+   'AR-CATTLE-1':{species:'res',region:'LATAM',country:'Argentina',countryCode:'AR',cadence:'daily',priceBasis:'carcass'},
+   'CL-RETAIL-0':{species:'pollo',region:'LATAM',country:'Chile',countryCode:'CL',cadence:'weekly',priceBasis:'retail'},
+   'CL-RETAIL-1':{species:'pollo',region:'LATAM',country:'Chile',countryCode:'CL',cadence:'weekly',priceBasis:'retail'},
+   'CL-RETAIL-2':{species:'huevo',region:'LATAM',country:'Chile',countryCode:'CL',cadence:'weekly',priceBasis:'retail'},
+   'CL-RETAIL-3':{species:'cerdo',region:'LATAM',country:'Chile',countryCode:'CL',cadence:'weekly',priceBasis:'retail'},
+   'CL-RETAIL-4':{species:'res',region:'LATAM',country:'Chile',countryCode:'CL',cadence:'weekly',priceBasis:'retail'},
+   'CO-CHICKEN-0':{species:'pollo',region:'LATAM',country:'Colombia',countryCode:'CO',cadence:'weekly',priceBasis:'wholesale'},
+   'CO-CHICKEN-1':{species:'pollo',region:'LATAM',country:'Colombia',countryCode:'CO',cadence:'weekly',priceBasis:'wholesale'},
+   'PE-AVES-0':{species:'pollo',region:'LATAM',country:'Perú',countryCode:'PE',cadence:'daily',priceBasis:'wholesale'},
+   'PE-AVES-1':{species:'pollo',region:'LATAM',country:'Perú',countryCode:'PE',cadence:'daily',priceBasis:'retail'},
+   'PE-AVES-2':{species:'huevo',region:'LATAM',country:'Perú',countryCode:'PE',cadence:'daily',priceBasis:'wholesale'},
+   'QC-PORK-GLOBAL':{species:'cerdo',region:'GLOBAL',country:'Canadá',countryCode:'CA',cadence:'daily',priceBasis:'carcass'},
+   'RNM-31458':{species:'huevo',region:'EU',country:'Francia',countryCode:'FR',cadence:'daily',priceBasis:'wholesale'},
+   'RNM-720156':{species:'pollo',region:'EU',country:'Francia',countryCode:'FR',cadence:'weekly',priceBasis:'wholesale'},
+   'RNM-1470156':{species:'pollo',region:'EU',country:'Francia',countryCode:'FR',cadence:'weekly',priceBasis:'wholesale'},
+  };
+  let liveRegionalSeries=[];
+  try{
+   const {loadProteinPrices}=require('../backend/lib/report-protein-prices');
+   const prevBySym=new Map((original.seriesCatalog||[]).map(s=>[s.symbol,s]));
+   const previousQuotes=[...prevBySym.values()].filter(s=>LIVE_REGIONAL_META[s.symbol]).map(s=>({ticker:s.symbol,country:s.country,label:s.label,unit:s.unit,cadence:s.cadence,series:s.points||[]}));
+   const liveRes=await loadProteinPrices({previous:previousQuotes,timeoutMs:15000});
+   const liveList=Array.isArray(liveRes)?liveRes:(liveRes?.quotes||[]);
+   for(const q of liveList){
+    const meta=LIVE_REGIONAL_META[q.ticker];if(!meta||!Array.isArray(q.series)||!q.series.length)continue;
+    const prev=prevBySym.get(q.ticker);
+    const byDate=new Map();
+    for(const pt of [...(prev?.points||[]),...q.series]){if(pt?.date&&Number.isFinite(pt.value)&&pt.value>0)byDate.set(pt.date,{date:pt.date,value:pt.value});}
+    const mergedPoints=[...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date));
+    if(mergedPoints.length)liveRegionalSeries.push({symbol:q.ticker,label:q.label||prev?.label||q.ticker,species:meta.species,region:meta.region,country:meta.country,countryCode:meta.countryCode,market:q.market||prev?.market||meta.country,unit:q.unit||prev?.unit||'',currency:q.currency||prev?.currency||'',cadence:meta.cadence,priceBasis:meta.priceBasis,basis:q.basis||prev?.basis||'',source:q.source||prev?.source||'Official Feed',url:q.url||prev?.url||null,points:mergedPoints});
+   }
+  }catch(error){console.warn('[local] Conectores regionales LATAM/CEPEA/RNM no disponibles, se conserva catálogo previo:',error.message);}
+  const updatedExog={...(original.exogenousPools||{}),...(usdaBundle.spreads||{})};
+  const fredExogDefs=[['USDMXN','DEXMXUS','2018-01-01'],['DIESEL','GASDESW','2018-01-01'],['NATGAS','DHHNGSP','2018-01-01'],['DXY','DTWEXBGS','2015-01-01'],['US_FOOD_CPI','CUSR0000SAF11','2015-01-01'],['SOYBEANS','PSOYBUSDM','2015-01-01'],['USDBRL','DEXBZUS','2018-01-01']];
+  const fredExogSettled=await Promise.allSettled(fredExogDefs.map(async([k,id,minDate])=>[k,await fetchFredSeries(id,{minDate})]));
+  let refreshedExogCount=0;
+  for(const r of fredExogSettled){if(r.status==='fulfilled'&&r.value[1]?.length>=12){updatedExog[r.value[0]]=r.value[1];refreshedExogCount++;}}
+  const usdaSymbols=new Set((usdaBundle.series||[]).map(s=>s.symbol));
+  const liveRegionalSymbols=new Set(liveRegionalSeries.map(s=>s.symbol));
+  const keepBase=original.seriesCatalog.filter(s=>s.region!=='MX'&&(!european.length||!String(s.symbol||'').startsWith('EU-DGAGRI-'))&&!usdaSymbols.has(s.symbol)&&!liveRegionalSymbols.has(s.symbol));
+  corpus={...original,generatedAt:new Date().toISOString(),exogenousPools:updatedExog,seriesCatalog:[...keepBase,...(usdaBundle.series||[]),...liveRegionalSeries,...european,...mexican]};atomicWrite(candidateFile,corpus);
+  console.log('[local] '+JSON.stringify({mexicanSeries:mexican.length,europeanDgAgriSeries:european.length,usdaAmsSeries:(usdaBundle.series||[]).length,liveRegionalSeries:liveRegionalSeries.length,refreshedFredExog:refreshedExogCount,totalSeries:corpus.seriesCatalog.length,observations:corpus.seriesCatalog.reduce((sum,s)=>sum+(s.points?.length||0),0),entities:new Set(mexican.map(s=>s.stateCode)).size}));
   if(process.argv.includes('--ingest-only'))return;
  }
  const {buildProteinMLReport}=require('../backend/ml/protein-ml-engine'),now=Date.now();

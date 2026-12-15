@@ -7,6 +7,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { verifyToken, requireProfileAdmin } = require('./auth');
 const { accountKey, createWorkGate } = require('../lib/resource-limits');
+const { z, validateRequest } = require('../lib/validate-request');
 
 const adminMlHeavyLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -63,16 +64,26 @@ router.get('/admin/loopus-proposals', verifyToken, requireProfileAdmin, async (r
     }
 });
 
-router.post('/admin/loopus-proposals/approve-high-confidence', verifyToken, requireProfileAdmin, express.json({ limit: '4kb' }), async (req, res) => {
+const approveHighConfBodySchema = z.object({
+    minConfidence: z.coerce.number().min(50).max(100).optional(),
+    domain: z.enum(['chat', 'reports', 'both']).optional().nullable(),
+    limit: z.coerce.number().int().min(1).max(200).optional(),
+    reviewNotes: z.string().max(1000).optional(),
+});
+
+router.post(
+    '/admin/loopus-proposals/approve-high-confidence',
+    verifyToken,
+    requireProfileAdmin,
+    express.json({ limit: '4kb' }),
+    validateRequest({ body: approveHighConfBodySchema }),
+    async (req, res) => {
     try {
-        const minConfidence = Number(req.body?.minConfidence ?? 90);
-        if (!Number.isFinite(minConfidence) || minConfidence < 50 || minConfidence > 100) {
-            return res.status(400).json({ success: false, error: 'Umbral de confianza inválido (debe ser entre 50 y 100).' });
-        }
-        const domain = typeof req.body?.domain === 'string' && ['chat', 'reports', 'both'].includes(req.body.domain) ? req.body.domain : null;
-        const limit = Math.min(200, Math.max(1, Number(req.body?.limit) || 50));
+        const minConfidence = req.validated.body.minConfidence ?? 90;
+        const domain = req.validated.body.domain || null;
+        const limit = req.validated.body.limit ?? 50;
         const { approveHighConfidenceProposals } = require('../ai/ml-persistence');
-        const result = await approveHighConfidenceProposals({ minConfidence, domain, limit, reviewNotes: req.body?.reviewNotes });
+        const result = await approveHighConfidenceProposals({ minConfidence, domain, limit, reviewNotes: req.validated.body.reviewNotes });
         res.set('Cache-Control', 'private, no-store');
         res.json({ success: true, ...result });
     } catch (error) {
@@ -219,12 +230,13 @@ router.post('/admin/loopus-knowledge/reindex', verifyToken, requireProfileAdmin,
     }
 }));
 
-router.get('/admin/loopus-sft-export', verifyToken, requireProfileAdmin, async (req, res) => {
+const sftExportQuerySchema = z.object({
+    format: z.string().trim().transform(v => v.toLowerCase()).pipe(z.enum(['gemini', 'openai_chat'])).optional(),
+});
+
+router.get('/admin/loopus-sft-export', verifyToken, requireProfileAdmin, validateRequest({ query: sftExportQuerySchema }), async (req, res) => {
     try {
-        const rawFormat = String(req.query?.format || 'gemini').trim().toLowerCase();
-        if (!['gemini', 'openai_chat'].includes(rawFormat)) {
-            return res.status(400).json({ success: false, error: 'Formato SFT inválido. Usa gemini u openai_chat.' });
-        }
+        const rawFormat = req.validated.query.format || 'gemini';
         const { buildSftDataset } = require('../ai/sft-dataset-builder');
         const dataset = buildSftDataset({ format: rawFormat });
         res.set('Cache-Control', 'private, no-store');
@@ -237,17 +249,26 @@ router.get('/admin/loopus-sft-export', verifyToken, requireProfileAdmin, async (
     }
 });
 
-router.post('/admin/loopus-proposals/:id/review', verifyToken, requireProfileAdmin, express.json({ limit: '8kb' }), async (req, res) => {
+const proposalReviewParamsSchema = z.object({
+    id: z.string().trim().regex(/^(?:[1-9]\d{0,14}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i, 'Identificador de propuesta inválido.'),
+});
+const proposalReviewBodySchema = z.object({
+    status: z.enum(['approved', 'rejected', 'pending_human_review']),
+    reviewNotes: z.string().max(1000).optional(),
+});
+
+router.post(
+    '/admin/loopus-proposals/:id/review',
+    verifyToken,
+    requireProfileAdmin,
+    express.json({ limit: '8kb' }),
+    validateRequest({ params: proposalReviewParamsSchema, body: proposalReviewBodySchema }),
+    async (req, res) => {
     try {
-        const rawId = String(req.params.id || '').trim();
-        const validId = /^(?:[1-9]\d{0,14}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(rawId);
-        if (!validId) return res.status(400).json({ success: false, error: 'Identificador de propuesta inválido.' });
-        const status = req.body?.status;
-        if (!['approved', 'rejected', 'pending_human_review'].includes(status)) {
-            return res.status(400).json({ success: false, error: 'Estado inválido. Usa approved, rejected o pending_human_review.' });
-        }
+        const rawId = req.validated.params.id;
+        const status = req.validated.body.status;
         const { reviewRuleProposal } = require('../ai/ml-persistence');
-        const updated = await reviewRuleProposal(rawId, { status, reviewNotes: req.body?.reviewNotes });
+        const updated = await reviewRuleProposal(rawId, { status, reviewNotes: req.validated.body.reviewNotes });
         res.set('Cache-Control', 'private, no-store');
         res.json({ success: true, proposal: updated });
     } catch (error) {

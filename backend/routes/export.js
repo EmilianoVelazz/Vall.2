@@ -4,6 +4,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { reportMailStatus, mailTransport, mailFailure, mailAutomationEnabled, mailSender } = require('../services/report-mailer');
 const { verifyToken } = require('./auth');
+const { z, validateRequest } = require('../lib/validate-request');
 const { hasBearerSecret } = require('../lib/request-security');
 const { reportOwnerBinding } = require('../lib/report-session-owner');
 const { accountKey, createWorkGate, boundedJson } = require('../lib/resource-limits');
@@ -327,11 +328,21 @@ router.post('/report-email-schedules/batch', verifyToken, scheduleLimiter, expre
     }
 });
 
-router.post('/report-email-schedules/cancel', verifyToken, express.json({ limit: '8kb' }), reportOwnerBinding, async (req, res) => {
+const cancelScheduleBodySchema = z.object({
+    area: z.enum(['finance', 'markets', 'mexico']),
+    reportKey: z.string().trim().min(1).max(48),
+});
+
+router.post(
+    '/report-email-schedules/cancel',
+    verifyToken,
+    express.json({ limit: '8kb' }),
+    reportOwnerBinding,
+    validateRequest({ body: cancelScheduleBodySchema }),
+    async (req, res) => {
     try {
-        const area = ['finance', 'markets', 'mexico'].includes(req.body?.area) ? req.body.area : '';
-        const reportKey = clean(req.body?.reportKey, 48);
-        if (!area || !reportKey) return res.status(400).json({ success: false, error: 'Programación no válida.' });
+        const area = req.validated.body.area;
+        const reportKey = clean(req.validated.body.reportKey, 48);
         await reportEmailSchedules.remove(String(req.user.email || '').toLowerCase(), area, reportKey);
         res.json({ success: true });
     } catch (error) {
@@ -366,13 +377,24 @@ function startReportEmailScheduler() {
     };
 }
 
-router.get('/report-download/:token', verifyToken, async (req, res) => {
+const reportDownloadParamsSchema = z.object({
+    token: z.string().trim().min(1).max(160).regex(/^[A-Za-z0-9._-]+$/, 'Token de descarga inválido'),
+});
+const reportDownloadQuerySchema = z.object({
+    preview: z.enum(['0', '1']).optional(),
+});
+
+router.get(
+    '/report-download/:token',
+    verifyToken,
+    validateRequest({ params: reportDownloadParamsSchema, query: reportDownloadQuerySchema }),
+    async (req, res) => {
     try {
-        const file = await reportFileStore.get(req.params.token, req.user?.email);
+        const file = await reportFileStore.get(req.validated.params.token, req.user?.email);
         if (!file) return res.status(404).json({ success: false, error: 'El archivo no está disponible. Puedes recuperarlo desde el contenido guardado del chat.' });
         // La vista previa se abre dentro de ORION. No consume el archivo: el
         // usuario todavía puede descargar exactamente ese PDF después de revisarlo.
-        const preview = req.query?.preview === '1' && file.mime === 'application/pdf';
+        const preview = req.validated.query.preview === '1' && file.mime === 'application/pdf';
         if (preview) {
             // Sólo PDFs generados por el servidor y del propietario autenticado.
             // HTML, descargas normales y errores mantienen el bloqueo de marcos.

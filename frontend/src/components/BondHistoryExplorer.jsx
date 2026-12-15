@@ -2,6 +2,7 @@ import {useId,useState} from 'react';
 import {useReportText} from '../lib/reportLocale.jsx';
 import {reportNumber} from '../lib/reportNumberFormat.js';
 import {bondChangeComparison,bondYearMonthGrid} from '../../../shared/report-bond-comparison.mjs';
+import {writeOrionReportHandoff} from '../lib/orionHandoff.js';
 import './ReportBondHistory.css';
 
 const MODES=[['levels','Evolución'],['change','Cambio en pb'],['years','Mapa por año']];
@@ -10,9 +11,11 @@ export default function BondHistoryExplorer({visual,renderChart}){
   const series=visual.series.find(item=>item.id===reference) || visual.series[0],grid=bondYearMonthGrid(visual,series),comparison=bondChangeComparison(visual);
   const active=mode==='change' && !comparison ? 'levels' : mode,cell=grid?.rows.flatMap(row=>row.cells).find(item=>item.period===selected && item.value!==null);
   const months=Array.from({length:12},(_,month)=>new Intl.DateTimeFormat(t.locale,{month:'short',timeZone:'UTC'}).format(Date.UTC(2020,month,1)));
+  const handoffBond=()=>{writeOrionReportHandoff({source:'bond-explorer',title:`Tasas y bonos · ${visual.title}`,prompt:`Analiza la curva y evolución reciente de ${visual.title} (${series?.label || 'bonos soberanos'}) y cómo impacta el costo de financiamiento (TIIE/tasas) y los márgenes operativos en México.`,createdAt:new Date().toISOString()});};
   return <section className="erh-bond-explorer" aria-label={visual.title}>
     <div className="erh-bond-modes" role="group" aria-label={t('Vista de {value0}',{value0:visual.title})}>
       {MODES.map(([key,label])=><button type="button" key={key} aria-pressed={active===key} disabled={key==='change' && !comparison} onClick={()=>setMode(key)}>{t(label)}</button>)}
+      <a className="erh-orion-inline-cta" href="/orion" onClick={handoffBond}>{t('Analizar tasas en ORION')}</a>
     </div>
     {active==='years' && grid ? <figure className="erh-chart erh-market-chart erh-bond-calendar" aria-label={t('Mapa por año')+' · '+visual.title}>
       <figcaption><span>{visual.title}</span><small>{visual.unit}</small></figcaption>

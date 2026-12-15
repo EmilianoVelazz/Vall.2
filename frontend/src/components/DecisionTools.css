@@ -240,3 +240,32 @@
     border-radius: 12px;
   }
 }
+
+.vn-tool-table {
+  font-variant-numeric: tabular-nums;
+}
+.vn-tool-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .75rem;
+}
+.vn-tool-orion-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .42rem .8rem;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, .45);
+  background: linear-gradient(135deg, rgba(14, 165, 233, .2), rgba(99, 102, 241, .2));
+  color: inherit;
+  font-size: .74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform .15s ease, border-color .15s ease;
+}
+.vn-tool-orion-btn:hover {
+  transform: translateY(-1px);
+  border-color: #38bdf8;
+}

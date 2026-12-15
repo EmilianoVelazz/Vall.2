@@ -1,11 +1,36 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext.jsx';
+import { writeOrionReportHandoff } from '../lib/orionHandoff.js';
 import { reportJsonRequest } from '../lib/reportRequest.js';
 import './DecisionTools.css';
 
 const FEED_IMPORT_PATTERN = /ma[ií]z\s+(?:amarillo|cbot)|sorgo|harina.*soya|pasta.*soya/i;
 
 export default function MexicoPhysicalGrains() {
+  const navigate = useNavigate();
+  const { user } = useAuth() || {};
   const [state, setState] = useState({ loading: true, rows: [], feedBenchmarks: [], error: '' });
+
+  const openGrainsInOrion = () => {
+    const accountEmail = typeof user === 'string' ? user : (user?.email || '');
+    const mxSummary = state.rows.slice(0, 4).map((r) => `${r.label}: ${r.value} ${r.unit} (${r.observedAt})`).join('; ');
+    const intlSummary = state.feedBenchmarks.slice(0, 4).map((r) => `${r.label}: ${r.value} ${r.unit} (${r.observedAt})`).join('; ');
+    const prompt = [
+      'Analiza el abastecimiento de granos físicos en México frente a referencias internacionales y su impacto en los márgenes pecuarios actuales (con TIIE 28d Banxico vigente):',
+      mxSummary ? `- Plazas físicas México: ${mxSummary}` : null,
+      intlSummary ? `- Referencias internacionales de ración: ${intlSummary}` : null,
+      'Calcula implicaciones de base física + flete MX y dime en qué insumo conviene cubrir compras esta semana.',
+    ].filter(Boolean).join('\n');
+    writeOrionReportHandoff({
+      accountEmail,
+      source: 'mexico-physical-grains',
+      title: 'Granos físicos México vs. CBOT y márgenes',
+      prompt,
+      createdAt: new Date().toISOString(),
+    });
+    navigate('/orion');
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -103,8 +128,17 @@ export default function MexicoPhysicalGrains() {
 
   return (
     <section className="vn-decision-tool" aria-labelledby="mx-physical-grains-title">
-      <span className="vn-tool-kicker">Abastecimiento de alimento</span>
-      <h3 id="mx-physical-grains-title">Granos físicos publicados para México y referencias de ración</h3>
+      <div className="vn-tool-header-row">
+        <div>
+          <span className="vn-tool-kicker">Abastecimiento de alimento</span>
+          <h3 id="mx-physical-grains-title">Granos físicos publicados para México y referencias de ración</h3>
+        </div>
+        {(state.rows.length > 0 || state.feedBenchmarks.length > 0) && (
+          <button type="button" className="vn-tool-orion-btn" onClick={openGrainsInOrion}>
+            <i className="fas fa-wand-magic-sparkles" aria-hidden="true" /> Analizar base y ración en ORION
+          </button>
+        )}
+      </div>
       <p>
         Plazas mayoristas de México (FAO FPMA / SNIIM) separadas de las referencias internacionales de importación para maíz amarillo, sorgo y pasta de soya. Nunca se mezclan unidades ni mercados.
       </p>

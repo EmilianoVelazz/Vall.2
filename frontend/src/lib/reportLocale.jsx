@@ -65,7 +65,7 @@ export function reportText(language = 'es') {
 }
 
 export function useReportTextFor(language = 'es') {
-  const currentVersion = useSyncExternalStore(subscribeCatalog, () => version);
+  const currentVersion = useSyncExternalStore(subscribeCatalog, () => version, () => version);
   useEffect(() => {
     if (language && language !== 'es' && !loadedLabels) {
       void ensureReportLanguageCatalog().catch(() => {});

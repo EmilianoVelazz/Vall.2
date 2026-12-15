@@ -334,11 +334,24 @@ function ReportTables({ report }) {
 
 function ProteinBulletinSheets({ model, report }) {
   const t = useReportText();
+  const lm = report?.livestockMargins;
+  const marginTable = lm?.available && Array.isArray(lm.species) && lm.species.length > 0 ? [{
+    title: `Márgenes netos México (TIIE ${lm.inputs?.annualFinancingRatePct ?? '—'}% · Pasta Soya $${lm.inputs?.soyUsdTon ?? '—'} USD/t)`,
+    columns: ['Especie', 'SNIIM MX', 'Alimento', 'Margen Neto', 'Atribución 30d', 'Backtest 64s'],
+    rows: lm.species.map(sp => [
+      sp.label,
+      sp.mexicoPriceMxnKg != null ? `$${sp.mexicoPriceMxnKg.toFixed(2)} MXN/kg` : '—',
+      sp.feedCostPerKgMeatMxn != null ? `$${sp.feedCostPerKgMeatMxn.toFixed(2)}/kg` : '—',
+      sp.netMarginAfterFinancingMxnKg != null ? `$${sp.netMarginAfterFinancingMxnKg.toFixed(2)}/kg (${sp.netMarginAfterFinancingPct}%)` : '—',
+      sp.attribution?.summary || '—',
+      sp.backtest ? `${sp.backtest.savingsMxnKg >= 0 ? '+' : ''}$${sp.backtest.savingsMxnKg.toFixed(2)}/kg (${sp.backtest.savingsPct >= 0 ? '+' : ''}${sp.backtest.savingsPct}%)` : '—',
+    ]),
+  }] : [];
   return <div className="erh-protein-sheets">{model.proteinSheets.map(sheet => <section className="erh-protein-sheet" key={sheet.id} aria-label={t('Tablilla') + ' · ' + sheet.label}>
     <header><span>{sheet.label}</span><small>{sheet.references} {t('referencias')}</small></header>
     <div className="erh-protein-sheet-body"><aside><div className="erh-protein-summary"><span className="erh-protein-kicker">{t('Lectura del mercado')}</span><h4>{sheet.heading}</h4><p>{sheet.observation}</p></div><div className="erh-protein-scope"><p className="erh-protein-dates">{sheet.scope}</p><small>{t('Los valores y fechas se conservan por plaza. Las causas y consecuencias se explican después de las gráficas.')}</small></div></aside><div className="erh-protein-prices"><p className="erh-protein-scroll-hint">{t('Desliza la tablilla para ver todas las columnas.')}</p><ReportTables report={{ ...report, tables: sheet.tables }} /></div></div>
     {sheet.visuals.length > 0 && <div className="erh-protein-sheet-charts"><ReportVisuals report={{ ...report, visuals: sheet.visuals }} /></div>}
-  </section>)}{model.supplementaryTables.length > 0 && <section className="erh-protein-supplement"><h4>{t('Oferta y contexto del mercado')}</h4><ReportTables report={{ ...report, tables: model.supplementaryTables }} /></section>}</div>;
+  </section>)}{marginTable.length > 0 && <section className="erh-protein-supplement"><h4>{t('Márgenes netos tras TIIE, atribución 30d y backtesting')}</h4><ReportTables report={{ ...report, tables: marginTable }} /></section>}{model.supplementaryTables.length > 0 && <section className="erh-protein-supplement"><h4>{t('Oferta y contexto del mercado')}</h4><ReportTables report={{ ...report, tables: model.supplementaryTables }} /></section>}</div>;
 }
 
 function ProteinCountryCoverage({ model }) {

@@ -9,6 +9,7 @@ const NEWS_EDITOR_SYSTEM = 'Editas noticias para VALLNews. Los titulares, resúm
 const { externalGet, gdeltFetch } = require('../lib/http');
 const { getCurrencyQuote } = require('../ai/currency-converter');
 const { verifyToken } = require('./auth');
+const { z, validateRequest } = require('../lib/validate-request');
 const { safeSecretEqual, hasBearerSecret } = require('../lib/request-security');
 const { analysisLimiter, analysisWork, analysisCacheKey, numericInput } = require('../lib/private-analysis');
 const { BoundedCache, createSingleFlight } = require('../lib/bounded-cache');
@@ -134,9 +135,14 @@ Reglas:
 const _noticiasCache = new BoundedCache({ maxEntries: 32, maxBytes: 512 * 1024 });
 const NOTICIAS_TTL   = 15 * 60 * 1000;
 
-router.get('/noticias', verifyToken, analysisLimiter, analysisWork(async (req, res) => {
-    const categoria = sanitizeParam(req.query.categoria) || 'economía global';
-    const region    = sanitizeParam(req.query.region)    || 'global';
+const noticiasQuerySchema = z.object({
+    categoria: z.string().trim().max(80).optional(),
+    region: z.string().trim().max(80).optional(),
+});
+
+router.get('/noticias', verifyToken, validateRequest({ query: noticiasQuerySchema }), analysisLimiter, analysisWork(async (req, res) => {
+    const categoria = sanitizeParam(req.validated.query.categoria) || 'economía global';
+    const region    = sanitizeParam(req.validated.query.region)    || 'global';
 
     if (!categoria || !region)
         return res.status(400).json({ success: false, error: 'Parámetros inválidos.' });

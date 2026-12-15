@@ -1,21 +1,22 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { animate, createScope, stagger } from 'animejs';
 import Header from '../components/Header.jsx';
 import ConstelacionOrion from '../components/ConstelacionOrion.jsx';
 import Footer from '../components/Footer.jsx';
-import AdminProfiles from '../components/AdminProfiles.jsx';
-import AccountBilling from '../components/AccountBilling.jsx';
-import ExecutiveAlertsPanel from '../components/ExecutiveAlertsPanel.jsx';
 import usePageStyles from '../lib/usePageStyles.js';
 import { useReducedMotion } from '../lib/useInicioMotion.js';
 import { apiPost } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import useIdioma, { IDIOMAS } from '../lib/idioma.js';
 import { ESQUELETO } from '../lib/hojasComunes.js';
+import { readMarginThresholds, writeMarginThresholds } from '../lib/marginThresholdAlerts.js';
 import './Configuracion.css';
 
 const AdminLoopus = lazy(() => import('../components/AdminLoopus.jsx'));
+const AdminProfiles = lazy(() => import('../components/AdminProfiles.jsx'));
+const AdminHealthPanel = lazy(() => import('../components/AdminHealthPanel.jsx'));
+const AccountBilling = lazy(() => import('../components/AccountBilling.jsx'));
+const ExecutiveAlertsPanel = lazy(() => import('../components/ExecutiveAlertsPanel.jsx'));
 
 const SECTIONS = [
   { id: 'inicio', group: 'cuenta', label: 'Mi cuenta', icon: 'fa-house', hint: 'Resumen ejecutivo de tu identidad, seguridad y preferencias en VALLNews.', terms: 'resumen principal cuenta' },
@@ -45,6 +46,15 @@ const LOOPUS_SECTION = {
   icon: 'fa-brain',
   hint: 'Revisión y gobernanza de reglas analíticas propuestas para ORION.',
   terms: 'loopus aprendizaje ml reglas propuestas ia',
+};
+
+const HEALTH_SECTION = {
+  id: 'salud',
+  group: 'admin',
+  label: 'Salud operativa',
+  icon: 'fa-heart-pulse',
+  hint: 'Latencia API p50/p95, frescura de informes ejecutivos, worker y cobertura del Observatorio ML.',
+  terms: 'salud operativa health latencia p95 telemetria worker observatorio ml',
 };
 
 const NAV_GROUPS = [
@@ -201,7 +211,7 @@ export default function Configuracion() {
   const email = profile?.email || user || '';
   const displayName = profile?.displayName || (email ? email.split('@')[0] : 'Tu cuenta');
   const role = profile?.role === 'admin' ? 'Administrador' : profile ? 'Usuario' : 'Cuenta VALLNews';
-  const sections = profile?.role === 'admin' ? [...SECTIONS, PROFILE_SECTION, LOOPUS_SECTION] : SECTIONS;
+  const sections = profile?.role === 'admin' ? [...SECTIONS, PROFILE_SECTION, LOOPUS_SECTION, HEALTH_SECTION] : SECTIONS;
   const active = sections.find(item => item.id === params.get('seccion')) || SECTIONS[0];
   const matches = search.trim()
     ? sections.filter(item => normalize(`${item.label} ${item.terms}`).includes(normalize(search.trim())))
@@ -287,25 +297,84 @@ export default function Configuracion() {
     setVisiblePasswords({});
   }, [active.id]);
 
-  // Choreographed entrance for section panels and cards using Anime.js
+  // Choreographed entrance for section panels and cards using dynamic Anime.js
   useEffect(() => {
     if (reducedMotion || !workspaceRef.current) return undefined;
     const targets = workspaceRef.current.querySelectorAll('[data-ac-animate]');
     if (!targets.length) return undefined;
 
-    const scope = createScope({ root: workspaceRef.current }).add(() => {
-      animate('[data-ac-animate]', {
-        opacity: [0, 1],
-        translateY: [14, 0],
-        scale: [0.99, 1],
-        duration: 480,
-        delay: stagger(55, { start: 20 }),
-        ease: 'outQuart',
+    let cancelled = false;
+    let scope = null;
+    import('animejs').then(({ animate, createScope, stagger }) => {
+      if (cancelled || !workspaceRef.current) return;
+      scope = createScope({ root: workspaceRef.current }).add(() => {
+        animate('[data-ac-animate]', {
+          opacity: [0, 1],
+          translateY: [14, 0],
+          scale: [0.99, 1],
+          duration: 480,
+          delay: stagger(55, { start: 20 }),
+          ease: 'outQuart',
+        });
       });
-    });
+    }).catch(() => {});
 
-    return () => scope.revert();
+    return () => {
+      cancelled = true;
+      scope?.revert();
+    };
   }, [active.id, reducedMotion]);
+
+  const handleExportPlantBackup = () => {
+    const key = email || 'default';
+    let plantProfile = null;
+    try {
+      const raw = window.localStorage.getItem(`vallnews:plant-profile:${key}`);
+      plantProfile = raw ? JSON.parse(raw) : null;
+    } catch { plantProfile = null; }
+    const thresholds = readMarginThresholds(key);
+    const backup = {
+      schema: 'vallnews-plant-backup-v1',
+      exportedAt: new Date().toISOString(),
+      account: key,
+      plantProfile,
+      thresholds,
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vallnews-planta-umbrales-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setNotice({ type: 'ok', message: 'Respaldo de perfil de planta y umbrales descargado.' });
+  };
+
+  const handleImportPlantBackup = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        if (!parsed || typeof parsed !== 'object' || (!parsed.plantProfile && !parsed.thresholds)) {
+          throw new Error('Archivo JSON inválido para respaldo de planta.');
+        }
+        const key = email || 'default';
+        if (parsed.plantProfile && typeof parsed.plantProfile === 'object') {
+          window.localStorage.setItem(`vallnews:plant-profile:${key}`, JSON.stringify(parsed.plantProfile));
+        }
+        if (parsed.thresholds && typeof parsed.thresholds === 'object') {
+          writeMarginThresholds(key, parsed.thresholds);
+        }
+        setNotice({ type: 'ok', message: 'Perfil de planta y umbrales restaurados correctamente.' });
+      } catch (err) {
+        setNotice({ type: 'error', message: err.message || 'No se pudo importar el respaldo JSON.' });
+      }
+    };
+    reader.readAsText(file);
+  };
 
   function go(id) {
     focusSection.current = true;
@@ -611,7 +680,9 @@ export default function Configuracion() {
 
           {active.id === 'perfiles' && profile?.role === 'admin' && (
             <div className="ac-admin-stage" data-ac-animate="panel">
-              <AdminProfiles />
+              <Suspense fallback={<p className="ac-load-status" role="status">Cargando perfiles de acceso…</p>}>
+                <AdminProfiles />
+              </Suspense>
             </div>
           )}
 
@@ -619,6 +690,14 @@ export default function Configuracion() {
             <div className="ac-admin-stage" data-ac-animate="panel">
               <Suspense fallback={<p className="ac-load-status" role="status">Cargando Proyecto Loopus…</p>}>
                 <AdminLoopus />
+              </Suspense>
+            </div>
+          )}
+
+          {active.id === 'salud' && profile?.role === 'admin' && (
+            <div className="ac-admin-stage" data-ac-animate="panel">
+              <Suspense fallback={<p className="ac-load-status" role="status">Cargando diagnóstico operativo…</p>}>
+                <AdminHealthPanel />
               </Suspense>
             </div>
           )}
@@ -716,7 +795,11 @@ export default function Configuracion() {
             </>
           )}
 
-          {active.id === 'alertas' && <ExecutiveAlertsPanel />}
+          {active.id === 'alertas' && (
+            <Suspense fallback={<p className="ac-load-status" role="status">Cargando alertas ejecutivas…</p>}>
+              <ExecutiveAlertsPanel />
+            </Suspense>
+          )}
           {active.id === 'negocio' && (
             <Panel
               icon="fa-store"
@@ -967,7 +1050,11 @@ export default function Configuracion() {
             </div>
           )}
 
-          {['planes', 'pagos'].includes(active.id) && <AccountBilling key={user || ''} view={active.id} accountEmail={user || email} />}
+          {['planes', 'pagos'].includes(active.id) && (
+            <Suspense fallback={<p className="ac-load-status" role="status">Cargando facturación y planes…</p>}>
+              <AccountBilling key={user || ''} view={active.id} accountEmail={user || email} />
+            </Suspense>
+          )}
 
           {active.id === 'privacidad' && (
             <div className="ac-content-grid">
@@ -1015,6 +1102,25 @@ export default function Configuracion() {
                     {exporting ? 'Preparando copia…' : 'Descargar mis datos'}
                     <Icon name="fa-download" />
                   </button>
+                </Panel>
+
+                <Panel
+                  icon="fa-sliders"
+                  title="Respaldo de planta y umbrales (JSON)"
+                  intro="Exporta o restaura tu volumen mensual, base física, TIIE y umbrales de alerta para usarlos en otro equipo."
+                  onPointerMove={handleCardPointerMove}
+                >
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center' }}>
+                    <button className="ac-secondary-btn" type="button" onClick={handleExportPlantBackup}>
+                      Exportar planta y umbrales
+                      <Icon name="fa-file-export" />
+                    </button>
+                    <label className="ac-secondary-btn" style={{ cursor: 'pointer', margin: 0 }}>
+                      Importar respaldo JSON
+                      <Icon name="fa-file-import" />
+                      <input type="file" accept="application/json,.json" hidden onChange={handleImportPlantBackup} />
+                    </label>
+                  </div>
                 </Panel>
               </div>
 

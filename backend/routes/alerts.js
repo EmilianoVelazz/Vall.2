@@ -3,6 +3,7 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { verifyToken } = require('./auth');
+const { z, validateRequest } = require('../lib/validate-request');
 const { accountKey } = require('../lib/resource-limits');
 const { reportMailStatus, mailFailure } = require('../services/report-mailer');
 const {
@@ -51,10 +52,17 @@ router.get('/alerts/config', verifyToken, async (req, res) => {
     }
 });
 
-router.post('/alerts/config', verifyToken, async (req, res) => {
+const alertConfigBodySchema = z.object({
+    enabled: z.boolean().optional(),
+    email: z.string().trim().max(254).optional(),
+    cooldownHours: z.coerce.number().min(1).max(168).optional(),
+    rules: z.union([z.array(z.record(z.string(), z.unknown())).max(25), z.record(z.string(), z.unknown())]).optional(),
+}).passthrough();
+
+router.post('/alerts/config', verifyToken, validateRequest({ body: alertConfigBodySchema }), async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try {
-        const config = await saveAccountAlertConfigAsync(req.user.email, req.body || {});
+        const config = await saveAccountAlertConfigAsync(req.user.email, req.validated.body || {});
         const liveEvaluation = evaluateRulesAgainstLiveMarket(config.rules);
         const mail = reportMailStatus();
         res.json({

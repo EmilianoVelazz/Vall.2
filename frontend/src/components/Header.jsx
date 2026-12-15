@@ -3,6 +3,7 @@ import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import useIdioma, { IDIOMAS } from '../lib/idioma.js';
 import { apiPost } from '../api/client.js';
+import { writeOrionReportHandoff } from '../lib/orionHandoff.js';
 import './Header.css';
 
 /*
@@ -273,6 +274,65 @@ export default function Header() {
     return () => document.removeEventListener('keydown', atajo);
   }, []);
 
+  const preguntarOrion = useCallback((prompt, titulo = 'Consulta desde Paleta de Comandos') => {
+    const accountEmail = typeof user === 'string' ? user : (user?.email || '');
+    writeOrionReportHandoff({
+      accountEmail,
+      source: 'command-palette',
+      title: titulo,
+      prompt,
+      createdAt: new Date().toISOString(),
+    });
+    navigate('/orion');
+  }, [navigate, user]);
+
+  /* Atajos directos a los motores de inteligencia y análisis de ORION. */
+  const INTELIGENCIA = useMemo(() => [
+    {
+      id: 'intel-margenes', icono: 'fa-scale-balanced', tono: 'mercados',
+      texto: 'Márgenes Netos y TIIE Banxico',
+      descripcion: 'Desglose por kg con pasta de soya ZM=F, base física MX y TIIE 28d en vivo',
+      claves: 'margen margenes neto tiie banxico pasta soya maiz racion fcr cerdo res pollo huevo',
+      a: '/mercados',
+    },
+    {
+      id: 'intel-backtest', icono: 'fa-clock-rotate-left', tono: 'mercados',
+      texto: 'Backtesting de Compras (64 semanas)',
+      descripcion: 'Spot semanal vs. cobertura oportunista guiada por señales VALLNews',
+      claves: 'backtest backtesting cobertura spot compra ahorro historico percentil',
+      a: '/mercados',
+    },
+    {
+      id: 'intel-observatorio', icono: 'fa-satellite-dish', tono: 'mercados',
+      texto: 'Observatorio de Calidad y Frescura',
+      descripcion: 'Auditoría en vivo de fuentes oficiales (SNIIM, USDA, DG AGRI, CEPEA, FRED)',
+      claves: 'observatorio frescura fuentes sniim usda cepea dg agri odepa midagri fred calidad ml',
+      a: '/mercados',
+    },
+    {
+      id: 'orion-atribucion', icono: 'fa-wand-magic-sparkles', tono: 'ai',
+      texto: 'ORION · ¿Qué movió los márgenes en 30 días?',
+      descripcion: 'Atribución automática entre precio MX, granos y USD/MXN',
+      claves: 'atribucion 30 dias movimiento margen fx tipo cambio granos porque subio bajo',
+      hacer: () => preguntarOrion(
+        'Haz un resumen ejecutivo de la atribución de márgenes de los últimos 30 días (cerdo, res, pollo y huevo), separando efecto precio físico MX, maíz/pasta de soya y tipo de cambio USD/MXN.',
+        'Atribución de márgenes 30d',
+      ),
+      cerrar: true,
+    },
+    {
+      id: 'orion-cobertura', icono: 'fa-bolt', tono: 'ai',
+      texto: 'ORION · Estrategia de compra y cobertura hoy',
+      descripcion: 'Cruza percentiles 52s, paridad de importación y backtesting 64s',
+      claves: 'estrategia compra cobertura oportunidad importar paridad recomendacion',
+      hacer: () => preguntarOrion(
+        'Con base en los márgenes netos tras TIIE, percentiles de 52 semanas, paridad de importación y backtesting de 64 semanas, ¿en qué especie conviene adelantar compra hoy y dónde conviene esperar?',
+        'Estrategia de compra y cobertura',
+      ),
+      cerrar: true,
+    },
+  ], [preguntarOrion]);
+
   /* Un solo acceso permite encontrar el selector desde la búsqueda, sin
      duplicar las seis opciones en cada consulta. */
   const ACCIONES = useMemo(() => [
@@ -291,10 +351,11 @@ export default function Header() {
   const TODO = useMemo(
     () => [
       ...SECCIONES.map((d) => ({ ...d, grupo: 'Secciones' })),
+      ...INTELIGENCIA.map((d) => ({ ...d, grupo: 'Inteligencia y Atajos' })),
       ...OTRAS.map((d) => ({ ...d, grupo: 'Otras páginas' })),
       ...ACCIONES.map((d) => ({ ...d, grupo: 'Acciones' })),
     ],
-    [ACCIONES]
+    [INTELIGENCIA, ACCIONES]
   );
 
   /* Puntuación. Antes era un `includes` sobre el nombre y nada más: escribir
@@ -318,14 +379,28 @@ export default function Header() {
   }, []);
 
   const resultados = useMemo(() => {
-    const q = plano(consulta.trim());
+    const raw = consulta.trim();
+    const q = plano(raw);
     if (!q) return TODO;
-    return TODO
+    const matched = TODO
       .map((d) => ({ d, p: puntuar(d, q) }))
       .filter((x) => x.p > 0)
       .sort((a, b) => b.p - a.p)
       .map((x) => x.d);
-  }, [consulta, TODO, puntuar]);
+    if (raw.length >= 3) {
+      matched.push({
+        id: 'orion-consulta-libre',
+        icono: 'fa-wand-magic-sparkles',
+        tono: 'ai',
+        grupo: 'ORION AI',
+        texto: `Preguntar a ORION: “${raw.slice(0, 72)}${raw.length > 72 ? '…' : ''}”`,
+        descripcion: 'Abre el chat de ORION con esta consulta pre-cargada',
+        hacer: () => preguntarOrion(raw, 'Consulta rápida desde Ctrl+K'),
+        cerrar: true,
+      });
+    }
+    return matched;
+  }, [consulta, TODO, puntuar, preguntarOrion]);
 
   /* La lista se pinta por grupos, pero el teclado recorre una sola secuencia:
      por eso el índice del marcado es el de `resultados` y los encabezados se
@@ -333,7 +408,7 @@ export default function Header() {
      aparecen si el orden no los mezcla, así que al buscar se muestran planos. */
   const agrupados = useMemo(() => {
     if (consulta.trim()) return [{ grupo: null, items: resultados }];
-    const orden = ['Secciones', 'Otras páginas', 'Acciones'];
+    const orden = ['Secciones', 'Inteligencia y Atajos', 'Otras páginas', 'Acciones'];
     return orden
       .map((grupo) => ({ grupo, items: resultados.filter((d) => d.grupo === grupo) }))
       .filter((g) => g.items.length);

@@ -8,6 +8,7 @@ const { verifyToken, requireSessionOrInternal } = require('./auth');
 const { analysisLimiter, analysisWork, analysisCacheKey, proteinAnalysisInput } = require('../lib/private-analysis');
 const { boundedJson } = require('../lib/resource-limits');
 const { BoundedCache, createSingleFlight } = require('../lib/bounded-cache');
+const { z, validateRequest } = require('../lib/validate-request');
 
 const router = express.Router();
 const externalFlight = createSingleFlight(32);
@@ -57,18 +58,25 @@ let _bnxCircuitOpen  = false;
 let _bnxCircuitUntil = 0;
 const BNX_CIRCUIT_MS = 6 * 60 * 60 * 1000; // 6 horas — un log por turno de caché
 
-router.get('/banxico/:serie/history', requireSessionOrInternal, async (req, res) => {
-    const { serie } = req.params;
-    const start = String(req.query.start || '');
-    const end = String(req.query.end || '');
-    if (!/^[A-Z0-9]+$/i.test(serie)) return res.status(400).json({ error: 'Serie inválida' });
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) {
-        return res.status(400).json({ error: 'Fechas inválidas. Usa YYYY-MM-DD.' });
-    }
+const banxicoSerieParamsSchema = z.object({
+    serie: z.string().trim().regex(/^[A-Za-z0-9]{2,32}$/, 'Serie Banxico inválida'),
+});
+const banxicoHistoryQuerySchema = z.object({
+    start: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha start inválida. Usa YYYY-MM-DD.'),
+    end: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha end inválida. Usa YYYY-MM-DD.'),
+});
+
+router.get(
+    '/banxico/:serie/history',
+    requireSessionOrInternal,
+    validateRequest({ params: banxicoSerieParamsSchema, query: banxicoHistoryQuerySchema }),
+    async (req, res) => {
+    const { serie } = req.validated.params;
+    const { start, end } = req.validated.query;
     const startDate = new Date(`${start}T00:00:00Z`);
     const endDate = new Date(`${end}T00:00:00Z`);
-    if (startDate > endDate || endDate - startDate > 20 * 366 * 86400000) {
-        return res.status(400).json({ error: 'El periodo debe ser válido y no superar 20 años.' });
+    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || startDate > endDate || endDate - startDate > 20 * 366 * 86400000) {
+        return res.status(400).json({ error: 'El periodo debe ser válido y no superar 20 años.', code: 'INVALID_QUERY' });
     }
     const cacheKey = `${serie}:${start}:${end}`;
     const hit = _bnxCache.get(cacheKey);
@@ -109,9 +117,12 @@ router.get('/banxico/:serie/history', requireSessionOrInternal, async (req, res)
  * Se devuelve el payload del SIE tal cual porque el cliente lo lee crudo:
  * data-service.js hace j.bmx.series[0].datos[0].dato.
  */
-router.get('/banxico/:serie', requireSessionOrInternal, async (req, res) => {
-    const { serie } = req.params;
-    if (!/^[A-Z0-9]+$/i.test(serie)) return res.status(400).json({ error: 'Serie inválida' });
+router.get(
+    '/banxico/:serie',
+    requireSessionOrInternal,
+    validateRequest({ params: banxicoSerieParamsSchema }),
+    async (req, res) => {
+    const { serie } = req.validated.params;
 
     const hit = _bnxCache.get(serie);
     if (hit && Date.now() - hit.ts < BNX_TTL) {
@@ -170,11 +181,12 @@ const USDA_TTL = 12 * 60 * 60 * 1000;
 const USDA_NASS_KEY = process.env.USDA_NASS_KEY || '';
 const ALLOWED_USDA_COMMODITIES = new Set(['CORN', 'SOYBEANS', 'WHEAT', 'COTTON', 'SORGHUM', 'RICE']);
 
-router.get('/usda/crop-progress', async (req, res) => {
-    const commodity = String(req.query.commodity || 'CORN').trim().toUpperCase();
-    if (!ALLOWED_USDA_COMMODITIES.has(commodity)) {
-        return res.status(400).json({ error: 'Cultivo USDA no permitido.' });
-    }
+const usdaCropQuerySchema = z.object({
+    commodity: z.string().trim().transform(v => v.toUpperCase()).pipe(z.enum([...ALLOWED_USDA_COMMODITIES])).optional(),
+});
+
+router.get('/usda/crop-progress', validateRequest({ query: usdaCropQuerySchema }), async (req, res) => {
+    const commodity = req.validated.query.commodity || 'CORN';
     const cacheKey = `usda_cp_${commodity}`;
     const hit = _usdaCache.get(cacheKey);
     
@@ -592,11 +604,19 @@ router.get('/fao/outlook', async (req, res) => {
 const _ecbCache = new Map();
 const ECB_TTL = 12 * 60 * 60 * 1000;
 
-router.get('/ecb/:area/history', async (req, res) => {
-    const area = String(req.params.area || '').toUpperCase();
-    if (!/^[A-Z]{2}$/.test(area)) return res.status(400).json({ error: 'Área inválida' });
+const ecbHistoryParamsSchema = z.object({
+    area: z.string().trim().regex(/^[A-Za-z]{2}$/, 'Área BCE inválida').transform(v => v.toUpperCase()),
+});
+const yearsWindowQuerySchema = z.object({
+    years: z.coerce.number().int().min(1).max(20).optional(),
+});
 
-    const years = Math.min(20, Math.max(1, parseInt(req.query.years, 10) || 5));
+router.get(
+    '/ecb/:area/history',
+    validateRequest({ params: ecbHistoryParamsSchema, query: yearsWindowQuerySchema }),
+    async (req, res) => {
+    const { area } = req.validated.params;
+    const years = req.validated.query.years ?? 5;
     const n = years * 12;
     const cacheKey = `${area}:${n}`;
     const hit = _ecbCache.get(cacheKey);
@@ -684,13 +704,16 @@ async function fetchOecdLongRate(series, years) {
     return points;
 }
 
-router.get('/fred/:series/history', async (req, res) => {
-    const series = String(req.params.series || '').toUpperCase();
-    if (!FRED_BOND_SERIES.has(series)) {
-        return res.status(400).json({ error: 'Serie soberana no permitida.' });
-    }
+const fredSeriesParamsSchema = z.object({
+    series: z.string().trim().transform(v => v.toUpperCase()).pipe(z.enum([...FRED_BOND_SERIES])),
+});
 
-    const years = Math.min(20, Math.max(1, parseInt(req.query.years, 10) || 5));
+router.get(
+    '/fred/:series/history',
+    validateRequest({ params: fredSeriesParamsSchema, query: yearsWindowQuerySchema }),
+    async (req, res) => {
+    const { series } = req.validated.params;
+    const years = req.validated.query.years ?? 5;
     const cacheKey = `${series}:${years}`;
     const hit = _fredBondCache.get(cacheKey);
     if (hit && Date.now() - hit.ts < FRED_BOND_TTL) return res.json(hit.data);
@@ -776,8 +799,12 @@ async function fetchChinaBondYear(year) {
     });
 }
 
-router.get('/chinabond/history', async (req, res) => {
-    const years = Math.min(10, Math.max(1, parseInt(req.query.years, 10) || 5));
+const chinaBondQuerySchema = z.object({
+    years: z.coerce.number().int().min(1).max(10).optional(),
+});
+
+router.get('/chinabond/history', validateRequest({ query: chinaBondQuerySchema }), async (req, res) => {
+    const years = req.validated.query.years ?? 5;
     const hit = _chinaBondCache.get(years);
     if (hit && Date.now() - hit.ts < CHINA_BOND_TTL) return res.json(hit.data);
 
@@ -1239,12 +1266,16 @@ let _gdeltBloqueadoHasta = 0;
 let _gdeltCola = Promise.resolve();
 let _gdeltPendientes = 0;
 
-router.get('/gdelt', async (req, res) => {
-    const query = String(req.query.query || '').slice(0, 300);
-    const mode = String(req.query.mode || 'ArtList');
-    const maxrecords = Math.min(Math.max(parseInt(req.query.maxrecords, 10) || 10, 1), 75);
-    if (!query) return res.status(400).json({ error: 'Falta el parámetro query.' });
-    if (!/^[A-Za-z]+$/.test(mode)) return res.status(400).json({ error: 'Modo inválido.' });
+const gdeltQuerySchema = z.object({
+    query: z.string().trim().min(1, 'Falta el parámetro query.').max(300),
+    mode: z.string().trim().regex(/^[A-Za-z]{1,32}$/, 'Modo inválido.').optional(),
+    maxrecords: z.coerce.number().int().min(1).max(75).optional(),
+});
+
+router.get('/gdelt', validateRequest({ query: gdeltQuerySchema }), async (req, res) => {
+    const query = req.validated.query.query;
+    const mode = req.validated.query.mode || 'ArtList';
+    const maxrecords = req.validated.query.maxrecords ?? 10;
 
     const clave = `${query}|${mode}|${maxrecords}`;
     const fresco = _gdeltCache.get(clave);
@@ -1306,11 +1337,12 @@ const FINNHUB_TOKEN = process.env.FINNHUB_TOKEN || '';
 const _finnhubCache = cacheSimple(10 * 60 * 1000);
 const FINNHUB_CATEGORIAS = new Set(['general', 'forex', 'crypto', 'merger']);
 
-router.get('/finnhub-news', requireSessionOrInternal, async (req, res) => {
-    const category = String(req.query.category || 'general');
-    if (!FINNHUB_CATEGORIAS.has(category)) {
-        return res.status(400).json({ error: 'Categoría no soportada por Finnhub.' });
-    }
+const finnhubNewsQuerySchema = z.object({
+    category: z.enum([...FINNHUB_CATEGORIAS]).optional(),
+});
+
+router.get('/finnhub-news', requireSessionOrInternal, validateRequest({ query: finnhubNewsQuerySchema }), async (req, res) => {
+    const category = req.validated.query.category || 'general';
     const fresco = _finnhubCache.get(category);
     if (fresco) {
         res.set('Cache-Control', 'private, max-age=600');

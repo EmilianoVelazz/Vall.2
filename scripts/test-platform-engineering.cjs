@@ -40,6 +40,44 @@ function run() {
     assert.equal(resBad.body.code, 'INVALID_QUERY');
     assert.ok(Array.isArray(resBad.body.details) && resBad.body.details.length >= 1);
 
+    // 1b. Zod params + strict query validation (Banxico / Stock-history / Commodity contracts)
+    const paramsMw = validateRequest({
+        params: z.object({ serie: z.string().trim().regex(/^[A-Za-z0-9]{2,32}$/) }),
+        query: z.object({
+            ticker: z.string().trim().min(1).max(20).regex(/^[A-Za-z0-9\-^.=]+$/).transform(v => v.toUpperCase()),
+            range: z.enum(['1d', '5d', '1y', 'max']).optional(),
+        }).strict(),
+    });
+    nextCalled = false;
+    const reqStrictOk = { params: { serie: 'SF43783' }, query: { ticker: 'tsn', range: '1y' } };
+    const resStrictOk = mockRes();
+    paramsMw(reqStrictOk, resStrictOk, () => { nextCalled = true; });
+    assert.equal(nextCalled, true);
+    assert.equal(reqStrictOk.validated.params.serie, 'SF43783');
+    assert.equal(reqStrictOk.validated.query.ticker, 'TSN');
+
+    nextCalled = false;
+    const reqBadParam = { params: { serie: '../etc/passwd' }, query: { ticker: 'TSN' } };
+    const resBadParam = mockRes();
+    paramsMw(reqBadParam, resBadParam, () => { nextCalled = true; });
+    assert.equal(nextCalled, false);
+    assert.equal(resBadParam.statusCode, 400);
+    assert.equal(resBadParam.body.code, 'INVALID_PARAMS');
+
+    nextCalled = false;
+    const reqExtraKey = { params: { serie: 'SF43783' }, query: { ticker: 'TSN', extra: '1' } };
+    const resExtraKey = mockRes();
+    paramsMw(reqExtraKey, resExtraKey, () => { nextCalled = true; });
+    assert.equal(nextCalled, false);
+    assert.equal(resExtraKey.statusCode, 400);
+    assert.equal(resExtraKey.body.code, 'INVALID_QUERY');
+
+    // Verify route modules load cleanly with Zod middleware attached
+    const externalRouter = require('../backend/routes/external');
+    const marketModule = require('../backend/routes/market');
+    assert.equal(typeof externalRouter, 'function');
+    assert.equal(typeof (marketModule.router || marketModule), 'function');
+
     // 2. API Telemetry (p50/p95 + path normalization + bounded cardinality)
     assert.equal(normalizeRoutePath('/api/users/12345/reports/550e8400-e29b-41d4-a716-446655440000?foo=bar'), '/api/users/:id/reports/:uuid');
     const tel = createApiTelemetry();

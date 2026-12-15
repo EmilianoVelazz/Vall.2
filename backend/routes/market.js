@@ -16,6 +16,7 @@ const {
     usdaAmsProteinSnapshot, faoFpmaMexicoFeedSnapshot,
 } = require('../ai/protein-training-sources');
 const { verifyToken, requireSessionOrInternal, isVerifiedAdmin } = require('./auth');
+const { z, validateRequest } = require('../lib/validate-request');
 const { hasBearerSecret } = require('../lib/request-security');
 const executiveReportStore = require('../services/market-report-store');
 const { executiveReportAgent } = require('../ai/executive-report-agent');
@@ -733,11 +734,13 @@ async function _runCommodityWarmer(label = 'warmup') {
     console.log(`[commodity] ${label} complete`);
 }
 
-router.get('/commodity', requireSessionOrInternal, (req, res) => {
+const commodityQuerySchema = z.object({
+    fn: z.string().trim().transform(v => v.toUpperCase()).pipe(z.enum([...ALLOWED_COMMODITIES])),
+});
+
+router.get('/commodity', requireSessionOrInternal, validateRequest({ query: commodityQuerySchema }), (req, res) => {
     res.set('Cache-Control', 'private, max-age=600');
-    const fn = (req.query.fn || '').toUpperCase();
-    if (!ALLOWED_COMMODITIES.has(fn))
-        return res.status(400).json({ error: 'Commodity no permitida' });
+    const fn = req.validated.query.fn;
     const hit = _avComCache.get(fn);
     if (hit) {
         if (Date.now() - hit.ts >= AV_COM_TTL) _fetchOneCommodity(fn); // fire-and-forget
@@ -755,19 +758,16 @@ const STOCK_MAX_STALE = 3 * 24 * 60 * 60 * 1000;
 const YAHOO_INTERVALS = new Set(['1m', '5m', '15m', '30m', '1h', '1d', '1wk', '1mo']);
 const YAHOO_RANGES    = new Set(['1d', '5d', '1mo', '3mo', '6mo', '1y', '2y', '3y', '4y', '5y', '10y', '20y', 'ytd', 'max']);
 
-router.get('/stock-history', async (req, res) => {
-    if (Object.keys(req.query).some(key => !['ticker', 'interval', 'range'].includes(key))
-        || ['ticker', 'interval', 'range'].some(key => req.query[key] != null && typeof req.query[key] !== 'string')) {
-        return res.status(400).json({ error: 'Parámetros inválidos.' });
-    }
-    const ticker   = (req.query.ticker   || '').trim().toUpperCase();
-    const interval = (req.query.interval || '1d').trim();
-    const range    = (req.query.range    || '1y').trim();
+const stockHistoryQuerySchema = z.object({
+    ticker: z.string().trim().min(1).max(20).regex(/^[A-Za-z0-9\-^.=]+$/, 'ticker inválido').transform(v => v.toUpperCase()),
+    interval: z.string().trim().pipe(z.enum([...YAHOO_INTERVALS])).optional(),
+    range: z.string().trim().pipe(z.enum([...YAHOO_RANGES])).optional(),
+}).strict();
 
-    if (!ticker || !/^[A-Z0-9\-^.=]+$/i.test(ticker) || ticker.length > 20)
-        return res.status(400).json({ error: 'ticker inválido' });
-    if (!YAHOO_INTERVALS.has(interval)) return res.status(400).json({ error: 'interval inválido' });
-    if (!YAHOO_RANGES.has(range))       return res.status(400).json({ error: 'range inválido' });
+router.get('/stock-history', validateRequest({ query: stockHistoryQuerySchema }), async (req, res) => {
+    const ticker   = req.validated.query.ticker;
+    const interval = req.validated.query.interval || '1d';
+    const range    = req.validated.query.range    || '1y';
 
     res.set('Cache-Control', 'public, s-maxage=900, stale-while-revalidate=1800');
 

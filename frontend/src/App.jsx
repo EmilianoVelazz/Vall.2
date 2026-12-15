@@ -6,6 +6,7 @@ const NotFound = lazy(() => import('./components/PublicSite.jsx').then((mod) => 
 import SiteMetadata from './components/SiteMetadata.jsx';
 import publicSite from '../../shared/public-site.json';
 import RouteErrorBoundary from './components/RouteErrorBoundary.jsx';
+import NetworkStatusBanner from './components/NetworkStatusBanner.jsx';
 import { iniciarTema } from './lib/tema.js';
 import { iniciarIdioma } from './lib/idioma.js';
 import { precargarDesdeEnlace, precargarRuta } from './lib/routePrefetch.js';
@@ -136,7 +137,7 @@ export default function App() {
   return (
 
     <>
-      <SiteMetadata /><RestablecerScrollDeRuta />
+      <SiteMetadata /><RestablecerScrollDeRuta /><NetworkStatusBanner />
       <RouteErrorBoundary><Suspense fallback={null}>
         <Routes>
           {/* La presentación y el login son públicos; la plataforma exige sesión. */}

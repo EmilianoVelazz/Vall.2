@@ -18,3 +18,9 @@ const isPublicContentRoute = /^\/(?:soluciones\/|metodologia$|contacto$)/.test(w
 if (window.location.pathname === '/') precargarRuta('/').then(mount, mount);
 else if (isPublicContentRoute) import('./components/PublicSite.jsx').then(mount, mount);
 else mount();
+
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/assets/sw.js').catch(() => {});
+  }, { once: true });
+}

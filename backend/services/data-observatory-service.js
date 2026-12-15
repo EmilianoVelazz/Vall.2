@@ -8,10 +8,12 @@
 // ============================================================================
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { seriesFreshness } = require('../ml/protein-forecast-policy');
 
 const CACHE_DIR = path.resolve(__dirname, '../cache');
+const HEARTBEAT_FILE = path.join(os.tmpdir(), 'vallnews-worker.heartbeat');
 const CORPUS_FILE = path.join(CACHE_DIR, 'protein-ml-training-corpus.json');
 const PROTEIN_ML_FILE = path.join(CACHE_DIR, 'protein-ml-forecasts.json');
 const SHOWCASE_FILE = path.join(CACHE_DIR, 'ml-predictions-showcase.json');
@@ -44,6 +46,26 @@ function statSignature(filePath) {
         return `${s.mtimeMs}:${s.size}`;
     } catch {
         return 'missing';
+    }
+}
+
+function readWorkerHeartbeat(nowMs = Date.now()) {
+    try {
+        if (!fs.existsSync(HEARTBEAT_FILE)) {
+            return { status: 'local_embedded', pid: null, uptimeSec: null, rssMb: null, ageSec: null };
+        }
+        const hb = JSON.parse(fs.readFileSync(HEARTBEAT_FILE, 'utf8'));
+        const ageSec = Number.isFinite(hb?.ts) ? Math.max(0, Math.round((nowMs - hb.ts) / 1000)) : null;
+        const alive = hb?.status === 'ok' && ageSec != null && ageSec <= 120;
+        return {
+            status: alive ? 'running' : 'stale',
+            pid: hb?.pid ?? null,
+            uptimeSec: hb?.uptimeSec ?? null,
+            rssMb: hb?.rssMb ?? null,
+            ageSec,
+        };
+    } catch {
+        return { status: 'local_embedded', pid: null, uptimeSec: null, rssMb: null, ageSec: null };
     }
 }
 
@@ -248,6 +270,7 @@ function buildDataObservatory({ nowMs = Date.now(), corpus = null, proteinArtifa
         byRegion: [...regionMap.values()],
         providers,
         abstentionTopReasons,
+        worker: readWorkerHeartbeat(nowMs),
     };
 
     if (useCache) {

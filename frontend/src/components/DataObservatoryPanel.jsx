@@ -36,7 +36,7 @@ export default function DataObservatoryPanel() {
 
   if (!obs?.available) return null;
 
-  const { totals = {}, quality = {}, byRegion = [], providers = [], abstentionTopReasons = [] } = obs;
+  const { totals = {}, quality = {}, byRegion = [], providers = [], abstentionTopReasons = [], worker = null, apiTelemetry = null } = obs;
   const maxRegObs = Math.max(1, ...byRegion.map((r) => r.observations || 0));
 
   return (
@@ -154,6 +154,28 @@ export default function DataObservatoryPanel() {
           </div>
         </div>
       </div>
+
+      {(worker || apiTelemetry) && (
+        <div className="dop-ops-strip" aria-label="Salud operativa de API y Worker">
+          {worker && (
+            <span className={`dop-status ${worker.status === 'running' ? 'fresh' : 'partial'}`}>
+              Worker: {worker.status === 'running' ? `Activo · ${worker.rssMb ?? '—'} MB` : 'Modo integrado'}
+            </span>
+          )}
+          {apiTelemetry && (
+            <>
+              <span className="dop-reason">
+                API: {(apiTelemetry.totalRequests || 0).toLocaleString('es-MX')} reqs · errores 5xx: {apiTelemetry.serverErrorRatePct ?? 0}%
+              </span>
+              {(apiTelemetry.topRoutes || []).slice(0, 3).map((r) => (
+                <span className="dop-reason" key={r.route}>
+                  {r.route.replace(/^GET\s+/, '')}: p50 {r.p50Ms}ms / p95 {r.p95Ms}ms
+                </span>
+              ))}
+            </>
+          )}
+        </div>
+      )}
 
       {abstentionTopReasons.length > 0 && (
         <div className="dop-abstention">

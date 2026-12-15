@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext.jsx';
+import { writeOrionReportHandoff } from '../lib/orionHandoff.js';
 import { TEMAS_NOTICIAS, SUBTEMAS_NOTICIAS, fechaNoticia } from '../lib/noticias.js';
 import { imagenesNoticia, imagenReferenciaNoticia } from '../lib/noticiasImagenes.js';
 import './NoticiasLectura.css';
@@ -48,8 +51,31 @@ export function Metadata({ article }) {
 }
 
 export function VentanaNoticia({ article, related, saved = false, onToggleSave, onClose, onOpen }) {
+  const navigate = useNavigate();
+  const { user } = useAuth() || {};
   const dialogRef = useRef(null);
   const headingRef = useRef(null);
+
+  const analizarEnOrion = () => {
+    const accountEmail = typeof user === 'string' ? user : (user?.email || '');
+    const prompt = [
+      `Analiza el impacto económico y comercial de esta noticia en México y en los márgenes pecuarios/mercados de VALLNews:`,
+      `- Titular: "${article.title}"`,
+      `- Fuente: ${article.source}${article.publishedAt ? ` (${fechaNoticia(article.publishedAt)})` : ''}`,
+      `- Tema: ${article.topicLabel || 'Mercados'}`,
+      article.description ? `- Resumen: ${article.description}` : null,
+      'Cruza esta noticia con nuestros márgenes netos tras TIIE, paridad de importación y riesgos activos para dar 3 conclusiones accionables.',
+    ].filter(Boolean).join('\n');
+    writeOrionReportHandoff({
+      accountEmail,
+      source: 'news-reader',
+      title: `Impacto de noticia · ${article.title.slice(0, 64)}`,
+      prompt,
+      createdAt: new Date().toISOString(),
+    });
+    onClose?.();
+    navigate('/orion');
+  };
   useEffect(() => {
     const dialog = dialogRef.current;
     const previousFocus = document.activeElement;
@@ -93,6 +119,9 @@ export function VentanaNoticia({ article, related, saved = false, onToggleSave, 
     <div className="nt-reader-bar">
       <span><Icon name="fa-book-open" /> Lectura de noticias <b>VALLNews</b></span>
       <div className="nt-reader-actions">
+        <button type="button" className="nt-reader-orion" onClick={analizarEnOrion}>
+          <Icon name="fa-wand-magic-sparkles" /> Analizar en ORION
+        </button>
         {onToggleSave && (
           <button type="button" className="nt-reader-save" onClick={() => onToggleSave(article, !saved)}>
             <Icon name="fa-bookmark" /> {saved ? 'Quitar de Guardadas' : 'Guardar para después'}

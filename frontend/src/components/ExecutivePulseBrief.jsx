@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext.jsx';
+import { writeOrionReportHandoff } from '../lib/orionHandoff.js';
 
 function splitMetric(raw = '') {
   const text = String(raw || '').trim();
@@ -46,7 +48,10 @@ function riskSeverity(score) {
 }
 
 export default function ExecutivePulseBrief() {
+  const navigate = useNavigate();
+  const { user } = useAuth() || {};
   const [pulse, setPulse] = useState(null);
+  const [signals, setSignals] = useState([]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -56,10 +61,28 @@ export default function ExecutivePulseBrief() {
         if (!ctrl.signal.aborted && json?.available) setPulse(json);
       })
       .catch(() => {});
+    fetch('/api/proactive-signals?limit=3', { credentials: 'include', signal: ctrl.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!ctrl.signal.aborted && Array.isArray(json?.signals)) setSignals(json.signals);
+      })
+      .catch(() => {});
     return () => ctrl.abort();
   }, []);
 
   if (!pulse?.available) return null;
+
+  const openSignalInOrion = (sig) => {
+    const accountEmail = typeof user === 'string' ? user : (user?.email || '');
+    writeOrionReportHandoff({
+      accountEmail,
+      source: 'proactive-signal',
+      title: sig.title,
+      prompt: `Analiza esta señal proactiva detectada hoy en VALLNews y dame un plan de acción para los próximos 15-30 días:\n- Señal (${sig.severity}): ${sig.title}\n- Detalle: ${sig.detail}`,
+      createdAt: new Date().toISOString(),
+    });
+    navigate('/orion');
+  };
 
   const { opportunity, risk, nextCatalyst, keyMoves = [], asOfDate } = pulse;
   const oppMetric = opportunity ? splitMetric(opportunity.metric) : null;
@@ -236,6 +259,30 @@ export default function ExecutivePulseBrief() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {signals.length > 0 && (
+        <div className="ih-proactive-strip" aria-label="Señales proactivas disparadas hoy">
+          <div className="ih-proactive-head">
+            <span><i className="fa-solid fa-radar" aria-hidden="true" /> Señales proactivas activas ({signals.length})</span>
+            <Link to="/mercados">Ver Suite de Márgenes →</Link>
+          </div>
+          <div className="ih-proactive-grid">
+            {signals.map((sig) => (
+              <button
+                key={sig.id}
+                type="button"
+                className={`ih-proactive-card sev-${sig.severity === 'CRÍTICA' ? 'crit' : sig.severity === 'ALTA' ? 'high' : 'watch'}`}
+                onClick={() => openSignalInOrion(sig)}
+              >
+                <span className="ih-proactive-sev">{sig.severity}</span>
+                <strong>{sig.title}</strong>
+                <small>{sig.detail}</small>
+                <span className="ih-proactive-cta">Analizar en ORION <i className="fa-solid fa-arrow-right" aria-hidden="true" /></span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </section>

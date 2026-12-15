@@ -890,3 +890,88 @@ html:has(body.vn-dark-inicio) { scroll-behavior:smooth; }
   color: #96b2d4 !important;
   font-size: 0.68rem !important;
 }
+
+/* ── Franja de señales proactivas en vivo (/api/proactive-signals) ── */
+.ih-proactive-strip {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(125, 211, 252, .2);
+  background: linear-gradient(155deg, rgba(17, 33, 54, .78), rgba(11, 23, 39, .88));
+  font-variant-numeric: tabular-nums;
+}
+.ih-proactive-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: .72rem;
+  font-weight: 700;
+  color: #bae6fd;
+}
+.ih-proactive-head a {
+  color: #7dd3fc;
+  text-decoration: none;
+  font-size: .7rem;
+}
+.ih-proactive-head a:hover { text-decoration: underline; }
+.ih-proactive-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.ih-proactive-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  text-align: left;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 196, 234, .16);
+  background: rgba(255, 255, 255, .035);
+  color: #e6eef8;
+  cursor: pointer;
+  transition: transform .15s ease, border-color .15s ease, background .15s ease;
+}
+.ih-proactive-card:hover {
+  transform: translateY(-1px);
+  border-color: rgba(125, 211, 252, .45);
+  background: rgba(255, 255, 255, .06);
+}
+.ih-proactive-card.sev-crit { border-left: 3px solid #f87171; }
+.ih-proactive-card.sev-high { border-left: 3px solid #fbbf24; }
+.ih-proactive-card.sev-watch { border-left: 3px solid #38bdf8; }
+.ih-proactive-sev {
+  font-size: .6rem;
+  font-weight: 800;
+  letter-spacing: .08em;
+  color: #fde68a;
+}
+.ih-proactive-card.sev-crit .ih-proactive-sev { color: #fca5a5; }
+.ih-proactive-card.sev-watch .ih-proactive-sev { color: #7dd3fc; }
+.ih-proactive-card strong {
+  font-size: .78rem;
+  line-height: 1.3;
+  color: #f8fbff;
+}
+.ih-proactive-card small {
+  font-size: .67rem;
+  line-height: 1.4;
+  color: rgba(206, 222, 240, .74);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ih-proactive-cta {
+  margin-top: auto;
+  padding-top: 4px;
+  font-size: .66rem;
+  font-weight: 700;
+  color: #7dd3fc;
+}
+@media (max-width: 900px) {
+  .ih-proactive-grid { grid-template-columns: 1fr; }
+}

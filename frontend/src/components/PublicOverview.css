@@ -91,3 +91,35 @@
   .public-overview[data-motion="true"] .public-map-flow { animation-duration: 3s !important; animation-iteration-count: infinite !important; }
   .public-overview[data-motion="true"] .public-map-node-ring { animation-duration: 2.6s !important; animation-iteration-count: infinite !important; }
 }
+
+.public-proof-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .65rem;
+  list-style: none;
+  margin: 1.15rem 0 1.35rem;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+.public-proof-strip li {
+  display: flex;
+  flex-direction: column;
+  gap: .16rem;
+  padding: .62rem .72rem;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 196, 234, .18);
+  background: rgba(255, 255, 255, .035);
+}
+.public-proof-strip strong {
+  font-size: .78rem;
+  color: #f0f7ff;
+  letter-spacing: -.01em;
+}
+.public-proof-strip span {
+  font-size: .66rem;
+  color: rgba(206, 222, 240, .72);
+  line-height: 1.35;
+}
+@media (max-width: 720px) {
+  .public-proof-strip { grid-template-columns: 1fr; }
+}

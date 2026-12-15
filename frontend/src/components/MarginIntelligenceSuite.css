@@ -410,3 +410,15 @@
   .mis-kpis { grid-template-columns: 1fr; }
   .mis-bt-kpis { grid-template-columns: 1fr; }
 }
+
+.mis-reset-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #7dd3fc;
+  font-size: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.mis-reset-link:hover { color: #bae6fd; }

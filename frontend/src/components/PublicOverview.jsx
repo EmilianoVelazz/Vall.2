@@ -61,6 +61,11 @@ export default function PublicOverview({ moving = true, children }) {
         <div className="public-overview-copy" data-overview-reveal>
           <h2 id="public-overview-title">{site.pages['/'].heading}</h2>
           <p className="public-lead">Conecta las finanzas, los mercados productivos y la investigación. Encuentra el contexto detrás de cada movimiento.</p>
+          <ul className="public-proof-strip" aria-label="Criterios de verificación de datos">
+            <li><strong>14 fuentes oficiales</strong><span>SNIIM · USDA · DG AGRI · Banxico · FRED</span></li>
+            <li><strong>Bandas Conformal P80</strong><span>Validación temporal sin fuga futura</span></li>
+            <li><strong>Backtesting 64 semanas</strong><span>Márgenes netos y cobertura histórica</span></li>
+          </ul>
           <a className="public-overview-explore" href="#vallnews-soluciones">Encuentra tu perspectiva <span aria-hidden="true">↓</span></a>
         </div>
         <div className="public-overview-visual" aria-hidden="true" data-overview-reveal>

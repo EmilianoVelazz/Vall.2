@@ -162,4 +162,72 @@ router.get('/marranas/alertas', serveMarranasAlerts);
 router.get('/proteinas/ml-alertas', serveMarranasAlerts);
 router.get('/vall-proteinas/alertas', serveMarranasAlerts);
 
+const proactiveSignalsQuerySchema = z.object({
+    species: z.enum(['all', 'cerdo', 'res', 'pollo', 'huevo']).optional(),
+    limit: z.coerce.number().int().min(1).max(30).optional(),
+});
+
+router.get('/proactive-signals', validateRequest({ query: proactiveSignalsQuerySchema }), (req, res) => {
+    const { loadCachedProteinML, buildMarranasAlerts } = require('../ml/protein-ml-engine');
+    const { buildLivestockMarginReport } = require('../services/livestock-margin-engine');
+    const q = req.validated.query || {};
+    const speciesFilter = q.species && q.species !== 'all' ? q.species : null;
+    const limit = q.limit ?? 12;
+
+    const artifact = loadCachedProteinML();
+    const margins = buildLivestockMarginReport({ proteinArtifact: artifact });
+    const mlAlerts = artifact ? buildMarranasAlerts(artifact, { species: speciesFilter, limit: 20 }) : [];
+
+    const signals = [];
+    for (const sp of (margins?.species || [])) {
+        if (speciesFilter && sp.species !== speciesFilter) continue;
+        const pct = sp.range52w?.percentile52w;
+        if (Number.isFinite(pct) && pct <= 25) {
+            signals.push({
+                id: `buy-window-${sp.species}`,
+                kind: 'VENTANA_COMPRA',
+                severity: 'ALTA',
+                species: sp.species,
+                title: `Ventana favorable en ${sp.label} (Percentil P${pct} de 52 semanas)`,
+                detail: `SNIIM MX $${sp.mexicoPriceMxnKg}/kg · Margen neto tras TIIE $${sp.netMarginAfterFinancingMxnKg}/kg (${sp.netMarginAfterFinancingPct}%).`,
+                priority: 95 - pct,
+            });
+        }
+        if (sp.attribution && Math.abs(sp.attribution.netMarginDeltaMxnKg || 0) >= 2.0) {
+            signals.push({
+                id: `margin-move-${sp.species}`,
+                kind: 'ATRIBUCION_MARGEN',
+                severity: Math.abs(sp.attribution.netMarginDeltaMxnKg) >= 4 ? 'ALTA' : 'VIGILANCIA',
+                species: sp.species,
+                title: `Movimiento relevante de margen en ${sp.label} (${sp.attribution.netMarginDeltaMxnKg >= 0 ? '+' : ''}$${sp.attribution.netMarginDeltaMxnKg} MXN/kg en 30d)`,
+                detail: sp.attribution.summary,
+                priority: 80 + Math.abs(sp.attribution.netMarginDeltaMxnKg) * 2,
+            });
+        }
+    }
+    for (const a of mlAlerts) {
+        if (['CHOQUE_VOLATILIDAD', 'EVENTO_SANITARIO_NLP', 'ARBITRAJE_IMPORTACION'].includes(a.type)) {
+            signals.push({
+                id: a.id,
+                kind: a.type,
+                severity: a.severity,
+                species: a.species,
+                title: a.title,
+                detail: a.detail,
+                priority: a.priority || 70,
+            });
+        }
+    }
+
+    const ordered = signals.sort((a, b) => (b.priority || 0) - (a.priority || 0)).slice(0, limit);
+    res.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=900');
+    res.json({
+        available: true,
+        generatedAt: new Date().toISOString(),
+        tiiePct: margins?.inputs?.annualFinancingRatePct ?? null,
+        count: ordered.length,
+        signals: ordered,
+    });
+});
+
 module.exports = router;

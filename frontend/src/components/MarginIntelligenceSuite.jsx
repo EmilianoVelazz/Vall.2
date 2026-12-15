@@ -63,17 +63,42 @@ function BacktestChart({ curve }) {
   );
 }
 
+const PLANT_PROFILE_PREFIX = 'vallnews:plant-profile:';
+
+function readPlantProfile(email) {
+  try {
+    const raw = window.localStorage.getItem(`${PLANT_PROFILE_PREFIX}${email || 'default'}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function MarginIntelligenceSuite() {
   const navigate = useNavigate();
   const { user } = useAuth() || {};
   const accountEmail = typeof user === 'string' ? user : (user?.email || '');
-  const [volumeTons, setVolumeTons] = useState(50);
-  const [basisUsd, setBasisUsd] = useState(38);
-  const [tiiePct, setTiiePct] = useState(10);
-  const [selectedBtSpecies, setSelectedBtSpecies] = useState('res');
+  const initialProfile = useMemo(() => readPlantProfile(accountEmail), [accountEmail]);
+  const [volumeTons, setVolumeTons] = useState(() => (Number.isFinite(initialProfile?.volumeTons) ? initialProfile.volumeTons : 50));
+  const [basisUsd, setBasisUsd] = useState(() => (Number.isFinite(initialProfile?.basisUsd) ? initialProfile.basisUsd : 38));
+  const [tiiePct, setTiiePct] = useState(() => (Number.isFinite(initialProfile?.tiiePct) ? initialProfile.tiiePct : null));
+  const [selectedBtSpecies, setSelectedBtSpecies] = useState(() => initialProfile?.selectedBtSpecies || 'res');
   const [copied, setCopied] = useState(false);
 
-  const queryUrl = `/api/livestock-margins?basis=${basisUsd}&tiie=${tiiePct}`;
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        `${PLANT_PROFILE_PREFIX}${accountEmail || 'default'}`,
+        JSON.stringify({ volumeTons, basisUsd, tiiePct, selectedBtSpecies }),
+      );
+    } catch { /* ignore quota errors */ }
+  }, [accountEmail, volumeTons, basisUsd, tiiePct, selectedBtSpecies]);
+
+  const queryUrl = tiiePct != null
+    ? `/api/livestock-margins?basis=${basisUsd}&tiie=${tiiePct}`
+    : `/api/livestock-margins?basis=${basisUsd}`;
   const cachedInitial = peekCachedJson(queryUrl);
   const [report, setReport] = useState(() => (cachedInitial?.available ? cachedInitial : null));
   const [loading, setLoading] = useState(() => !cachedInitial?.available);
@@ -120,16 +145,24 @@ export default function MarginIntelligenceSuite() {
   if (!report?.available || !speciesList.length) return null;
 
   const inputs = report.inputs || {};
+  const effectiveTiie = tiiePct != null ? tiiePct : (Number.isFinite(inputs.annualFinancingRatePct) ? inputs.annualFinancingRatePct : 6.42);
   const volumeKgMonth = volumeTons * 1000;
   const bt = activeBtEntry?.backtest || null;
   const annualVolumeSavingsMxn = bt ? bt.savingsMxnKg * volumeKgMonth * 12 : null;
+
+  const resetToBanxicoDefaults = () => {
+    setVolumeTons(50);
+    setBasisUsd(38);
+    setTiiePct(null);
+    setSelectedBtSpecies('res');
+  };
 
   const openSpeciesInOrion = (sp) => {
     const prompt = [
       `Analiza el margen neto actual de ${sp.label} en México con estos datos verificados de VALLNews:`,
       `- Precio físico SNIIM: $${fmtMoney(sp.mexicoPriceMxnKg)} MXN/kg (${sp.plazasCount} plazas, corte ${sp.observedAt || 'vigente'})`,
       `- Ración (${sp.feedFormula}): $${fmtMoney(sp.balancedFeedMxnKg)} MXN/kg · Costo alimento: $${fmtMoney(sp.feedCostPerKgMeatMxn)} MXN/kg carne`,
-      `- Base física/flete: +$${basisUsd} USD/t · TIIE ref.: ${tiiePct.toFixed(1)}% (${sp.cycleMonths}m) · Costo financiero: $${fmtMoney(sp.financingCostPerKgMeatMxn)} MXN/kg`,
+      `- Base física/flete: +$${basisUsd} USD/t · TIIE ref.: ${effectiveTiie.toFixed(2)}% (${sp.cycleMonths}m) · Costo financiero: $${fmtMoney(sp.financingCostPerKgMeatMxn)} MXN/kg`,
       `- Margen neto estimado: $${fmtMoney(sp.netMarginAfterFinancingMxnKg)} MXN/kg (${sp.netMarginAfterFinancingPct}%) para un volumen de ${volumeTons} t/mes`,
       sp.attribution ? `- Atribución 30d: ${sp.attribution.summary}` : null,
       sp.backtest ? `- Backtest ${sp.backtest.weeksEvaluated}s: spot $${fmtMoney(sp.backtest.spotAvgMxnKg)} vs guiado $${fmtMoney(sp.backtest.guidedAvgMxnKg)} MXN/kg (${fmtSigned(sp.backtest.savingsMxnKg)}/kg)` : null,
@@ -183,7 +216,7 @@ export default function MarginIntelligenceSuite() {
   const handleCopySummary = async () => {
     const lines = [
       `VALLNews · Resumen Ejecutivo de Márgenes Netos (${new Date().toISOString().slice(0, 10)})`,
-      `Insumos: Maíz $${fmtMoney(inputs.cornUsdTon)} USD/t · Pasta Soya $${fmtMoney(inputs.soyUsdTon)} USD/t · Base +$${basisUsd} USD/t · USD/MXN ${fmtMoney(inputs.usdMxn, 4)} · TIIE ${tiiePct.toFixed(1)}% · Volumen ${volumeTons} t/mes`,
+      `Insumos: Maíz $${fmtMoney(inputs.cornUsdTon)} USD/t · Pasta Soya $${fmtMoney(inputs.soyUsdTon)} USD/t · Base +$${basisUsd} USD/t · USD/MXN ${fmtMoney(inputs.usdMxn, 4)} · TIIE ${effectiveTiie.toFixed(2)}% · Volumen ${volumeTons} t/mes`,
       '',
       ...speciesList.map((s) => (
         `• ${s.label}: MX $${fmtMoney(s.mexicoPriceMxnKg)}/kg | Neto $${fmtMoney(s.netMarginAfterFinancingMxnKg)}/kg (${s.netMarginAfterFinancingPct}%) | P${s.range52w?.percentile52w ?? '—'} 52s | ${s.playbook?.label || 'Seguimiento'}`
@@ -262,19 +295,29 @@ export default function MarginIntelligenceSuite() {
         </div>
         <div className="mis-ctrl">
           <label htmlFor="mis-tiie-slider">
-            <span>Costo financiero anual (TIIE ref.)</span>
-            <strong>{tiiePct.toFixed(1)}%</strong>
+            <span>Costo financiero anual ({tiiePct != null ? 'manual' : 'TIIE Banxico'})</span>
+            <strong>{effectiveTiie.toFixed(2)}%</strong>
           </label>
           <input
             id="mis-tiie-slider"
             type="range"
             min="0"
             max="20"
-            step="0.5"
-            value={tiiePct}
+            step="0.25"
+            value={effectiveTiie}
             onChange={(e) => setTiiePct(Number(e.target.value))}
           />
-          <small>Prorrateado al ciclo biológico de engorda/producción</small>
+          <small>
+            {inputs.annualFinancingRateSource || 'Banxico SIE'}
+            {(tiiePct != null || basisUsd !== 38 || volumeTons !== 50) && (
+              <>
+                {' · '}
+                <button type="button" className="mis-reset-link" onClick={resetToBanxicoDefaults}>
+                  Restablecer Banxico
+                </button>
+              </>
+            )}
+          </small>
         </div>
       </div>
 

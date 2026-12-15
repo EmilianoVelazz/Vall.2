@@ -189,6 +189,39 @@ async function buildHealthPayload({ deep = false } = {}) {
     const translationCache = require('../services/report-translation').reportTranslator?.snapshot?.() || null;
     const caches = (pdfCache || translationCache) ? { pdf: pdfCache, translation: translationCache } : null;
 
+    let apiTelemetry = null;
+    try {
+        const snap = require('./api-telemetry').apiTelemetry?.snapshot?.();
+        if (snap && Number.isFinite(snap.totalRequests)) {
+            apiTelemetry = {
+                totalRequests: snap.totalRequests,
+                totalErrors4xx: snap.totalErrors4xx,
+                totalErrors5xx: snap.totalErrors5xx,
+                topRoutes: Array.isArray(snap.topRoutes) ? snap.topRoutes.slice(0, 6) : [],
+            };
+        }
+    } catch { /* telemetry optional in isolated vm tests */ }
+
+    let observatory = null;
+    if (deep) {
+        try {
+            const obs = require('../services/data-observatory-service').buildDataObservatory?.();
+            if (obs && obs.totals) {
+                observatory = {
+                    available: Boolean(obs.available),
+                    totalSeries: obs.totals.totalSeries ?? null,
+                    totalObservations: obs.totals.totalObservations ?? null,
+                    activeModels: obs.totals.activeModels ?? null,
+                    avgConformal80CoveragePct: obs.quality?.avgConformal80CoveragePct ?? null,
+                    workerHeartbeat: obs.worker ? {
+                        status: obs.worker.status || null,
+                        ageMinutes: obs.worker.ageMinutes ?? null,
+                    } : null,
+                };
+            }
+        } catch { /* observatory optional in isolated vm tests */ }
+    }
+
     const payload = {
         ok: status === 'ok',
         status,
@@ -200,6 +233,8 @@ async function buildHealthPayload({ deep = false } = {}) {
             config,
             ...(caches ? { caches } : {}),
             ...(marketDataGateway ? { marketDataGateway } : {}),
+            ...(apiTelemetry ? { apiTelemetry } : {}),
+            ...(observatory ? { observatory } : {}),
             ...(connectivity ? { connectivity } : {}),
             ...(mail ? { mail } : {}),
         },

@@ -422,3 +422,114 @@
   cursor: pointer;
 }
 .mis-reset-link:hover { color: #bae6fd; }
+
+.mis-action-btn.is-alert {
+  border-color: rgba(248, 113, 113, .55);
+  background: rgba(127, 29, 29, .38);
+  color: #fecaca;
+}
+.mis-alerts-banner {
+  margin-bottom: 1rem;
+  padding: .85rem 1rem;
+  border-radius: 12px;
+  background: rgba(127, 29, 29, .24);
+  border: 1px solid rgba(248, 113, 113, .42);
+}
+.mis-alerts-banner-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
+  margin-bottom: .55rem;
+  font-size: .78rem;
+  font-weight: 700;
+  color: #fecaca;
+}
+.mis-alerts-banner-head small {
+  font-weight: 500;
+  color: rgba(254, 202, 202, .78);
+}
+.mis-alerts-banner-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: .55rem;
+}
+.mis-alert-pill {
+  padding: .55rem .72rem;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, .65);
+  border: 1px solid rgba(251, 191, 36, .35);
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+}
+.mis-alert-pill.sev-crit {
+  border-color: rgba(248, 113, 113, .55);
+}
+.mis-alert-pill strong {
+  font-size: .75rem;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.mis-alert-pill span {
+  font-size: .68rem;
+  color: rgba(226, 232, 240, .82);
+  line-height: 1.35;
+}
+.mis-thresholds-panel {
+  margin-bottom: 1.05rem;
+  padding: .9rem 1rem;
+  border-radius: 12px;
+  background: rgba(15, 34, 54, .72);
+  border: 1px solid rgba(125, 211, 252, .24);
+}
+.mis-thresholds-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .6rem;
+  margin-bottom: .75rem;
+}
+.mis-thresholds-head strong {
+  display: block;
+  font-size: .82rem;
+  color: #f8fbff;
+}
+.mis-thresholds-head small {
+  display: block;
+  font-size: .69rem;
+  color: rgba(190, 210, 232, .74);
+  margin-top: .15rem;
+}
+.mis-thresholds-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: .65rem;
+}
+.mis-th-field {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+}
+.mis-th-field span {
+  font-size: .67rem;
+  font-weight: 600;
+  color: rgba(214, 228, 245, .86);
+}
+.mis-th-field input {
+  padding: .42rem .58rem;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 196, 234, .26);
+  background: rgba(9, 20, 34, .85);
+  color: #f8fbff;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: .78rem;
+  font-variant-numeric: tabular-nums;
+}
+.mis-th-field input:focus {
+  outline: none;
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, .22);
+}

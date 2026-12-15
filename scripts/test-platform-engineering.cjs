@@ -14,7 +14,7 @@ function mockRes() {
     };
 }
 
-function run() {
+async function run() {
     // 1. Zod validateRequest middleware
     const mw = validateRequest({
         query: z.object({
@@ -100,9 +100,24 @@ function run() {
     assert.equal(overrideMargin.inputs.annualFinancingRatePct, 14);
     assert.equal(overrideMargin.inputs.annualFinancingRateSource, 'Parámetro interactivo del usuario');
 
+    // 4. Health payload includes apiTelemetry & deep observatory
+    const { buildHealthPayload } = require('../backend/lib/health-check');
+    const health = await buildHealthPayload({ deep: true });
+    assert.ok(health && health.checks && health.checks.apiTelemetry, 'Health check should expose apiTelemetry');
+    assert.equal(typeof health.checks.apiTelemetry.totalRequests, 'number');
+    assert.ok(health.checks.observatory && typeof health.checks.observatory.totalSeries === 'number', 'Deep health should expose observatory summary');
+
+    // 5. Custom margin threshold alert evaluation (ESM helper)
+    const { evaluateMarginThresholds, countActiveThresholds } = await import('../frontend/src/lib/marginThresholdAlerts.js');
+    const rules = { speciesMinMargin: { cerdo: 999, res: null, pollo: null, huevo: null }, maxCornUsdTon: 10, maxSoyUsdTon: null };
+    assert.equal(countActiveThresholds(rules), 2);
+    const triggered = evaluateMarginThresholds(liveMargin, rules);
+    assert.ok(triggered.some(a => a.id === 'custom-margin-cerdo'), 'Should trigger custom species floor alert');
+    assert.ok(triggered.some(a => a.id === 'custom-input-corn'), 'Should trigger custom corn ceiling alert');
+
     console.log(
-        `Platform Engineering: OK · Zod middleware + API p95 telemetry + Banxico TIIE 28d en vivo (${liveMargin.inputs.annualFinancingRatePct}% al ${liveMargin.inputs.annualFinancingRateDate})`,
+        `Platform Engineering: OK · Zod + API p95 + Banxico TIIE (${liveMargin.inputs.annualFinancingRatePct}%) + Deep Health (${health.checks.observatory.totalSeries} series) + Threshold Alerts (${triggered.length} triggered)`,
     );
 }
 
-run();
+run().catch(err => { console.error(err); process.exitCode = 1; });

@@ -103,15 +103,17 @@ router.get('/sniim/primer-mercado', async (req, res) => {
     }
 });
 
-router.get('/sniim/historico', async (req, res) => {
-    const species = String(req.query.species || 'all').toLowerCase();
-    const stateCode = String(req.query.state || '').toUpperCase();
-    const days = Number(req.query.days || 90);
+const sniimHistoricoQuerySchema = z.object({
+    species: z.string().trim().transform(v => v.toLowerCase()).pipe(z.enum(['pollo', 'huevo', 'all'])).optional(),
+    state: z.string().trim().transform(v => v.toUpperCase()).refine(v => !v || /^[A-Z0-9_-]{1,10}$/.test(v), 'Estado inválido').optional(),
+    days: z.coerce.number().int().refine(v => v === 30 || v === 90, 'days debe ser 30 o 90').optional(),
+});
+
+router.get('/sniim/historico', validateRequest({ query: sniimHistoricoQuerySchema }), async (req, res) => {
+    const species = req.validated.query.species || 'all';
+    const stateCode = req.validated.query.state || '';
+    const days = req.validated.query.days || 90;
     const productsBySpecies = { pollo: ['poultry'], huevo: ['eggs'], all: ['poultry', 'eggs'] };
-    if (!productsBySpecies[species] || ![30, 90].includes(days)
-        || stateCode && !/^[A-Z0-9_-]{1,10}$/.test(stateCode)) {
-        return res.status(400).json({ error: 'Parámetros de histórico inválidos.' });
-    }
     if (!stateCode) return res.json({ available: false, reason: 'select_state', days, series: [] });
     try {
         let stored;
@@ -332,9 +334,16 @@ async function serveMarranasNlpEvents(req, res) {
         res.status(503).json({ available: false, error: 'Radar NLP no disponible temporalmente.' });
     }
 }
-router.get('/marranas/eventos', serveMarranasNlpEvents);
-router.get('/proteinas/eventos-nlp', serveMarranasNlpEvents);
-router.get('/vall-proteinas/eventos', serveMarranasNlpEvents);
+const nlpEventsQuerySchema = z.object({
+    refresh: z.enum(['0', '1']).optional(),
+    species: z.string().trim().max(32).regex(/^[A-Za-z_-]+$/, 'species inválido').optional(),
+    region: z.string().trim().max(24).regex(/^[A-Za-z_-]+$/, 'region inválido').optional(),
+});
+const validateNlpEventsQuery = validateRequest({ query: nlpEventsQuerySchema });
+
+router.get('/marranas/eventos', validateNlpEventsQuery, serveMarranasNlpEvents);
+router.get('/proteinas/eventos-nlp', validateNlpEventsQuery, serveMarranasNlpEvents);
+router.get('/vall-proteinas/eventos', validateNlpEventsQuery, serveMarranasNlpEvents);
 
 // Auditoría real Closed-Loop: desempeño verificado contra precios reales en Dokploy DB
 async function serveMarranasAudit(req, res) {
@@ -403,8 +412,12 @@ const PROTEIN_EVIDENCE_PROVIDERS = Object.freeze({
     'usda-ams': usdaAmsProteinSnapshot,
     'fao-fpma': faoFpmaMexicoFeedSnapshot,
 });
-router.get('/proteinas/evidencia/:source', async (req, res) => {
-    const source = String(req.params.source || '').toLowerCase();
+const proteinEvidenceParamsSchema = z.object({
+    source: z.string().trim().max(32).regex(/^[a-z0-9-]+$/i, 'Fuente inválida').transform(v => v.toLowerCase()),
+});
+
+router.get('/proteinas/evidencia/:source', validateRequest({ params: proteinEvidenceParamsSchema }), async (req, res) => {
+    const { source } = req.validated.params;
     const provider = Object.hasOwn(PROTEIN_EVIDENCE_PROVIDERS, source) ? PROTEIN_EVIDENCE_PROVIDERS[source] : null;
     if (!provider) return res.status(404).json({ error: 'Fuente de evidencia no disponible.' });
     const hit = _proteinEvidenceCache.get(source);
@@ -424,9 +437,12 @@ router.get('/proteinas/evidencia/:source', async (req, res) => {
 
 // Pronósticos numéricos publicados únicamente cuando el entrenamiento temporal
 // supera al baseline ingenuo. Esta ruta nunca entrena bajo demanda.
-router.get('/prediction/:symbol', async (req, res) => {
-    const symbol = String(req.params.symbol || '').trim().toUpperCase();
-    if (!/^[A-Z0-9.^=-]{1,20}$/i.test(symbol)) return res.status(400).json({ error: 'Símbolo inválido.' });
+const predictionParamsSchema = z.object({
+    symbol: z.string().trim().min(1).max(20).regex(/^[A-Za-z0-9.^=-]+$/, 'Símbolo inválido.').transform(v => v.toUpperCase()),
+});
+
+router.get('/prediction/:symbol', validateRequest({ params: predictionParamsSchema }), async (req, res) => {
+    const { symbol } = req.validated.params;
     try {
         const { getLatestAcceptedForecast } = require('../ml/forecasting-service');
         const forecast = await getLatestAcceptedForecast(symbol);

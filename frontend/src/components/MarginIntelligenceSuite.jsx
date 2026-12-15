@@ -3,6 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { writeOrionReportHandoff } from '../lib/orionHandoff.js';
 import { fetchJsonSWR, peekCachedJson } from '../lib/clientSWR.js';
+import {
+  DEFAULT_MARGIN_THRESHOLDS,
+  countActiveThresholds,
+  evaluateMarginThresholds,
+  readMarginThresholds,
+  writeMarginThresholds,
+} from '../lib/marginThresholdAlerts.js';
 import './MarginIntelligenceSuite.css';
 
 const fmtMoney = (v, d = 2) => (
@@ -85,7 +92,13 @@ export default function MarginIntelligenceSuite() {
   const [basisUsd, setBasisUsd] = useState(() => (Number.isFinite(initialProfile?.basisUsd) ? initialProfile.basisUsd : 38));
   const [tiiePct, setTiiePct] = useState(() => (Number.isFinite(initialProfile?.tiiePct) ? initialProfile.tiiePct : null));
   const [selectedBtSpecies, setSelectedBtSpecies] = useState(() => initialProfile?.selectedBtSpecies || 'res');
+  const [thresholds, setThresholds] = useState(() => readMarginThresholds(accountEmail));
+  const [showAlertsPanel, setShowAlertsPanel] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setThresholds(readMarginThresholds(accountEmail));
+  }, [accountEmail]);
 
   useEffect(() => {
     try {
@@ -122,6 +135,31 @@ export default function MarginIntelligenceSuite() {
   }, [queryUrl]);
 
   const speciesList = useMemo(() => (Array.isArray(report?.species) ? report.species : []), [report]);
+  const activeThresholdCount = useMemo(() => countActiveThresholds(thresholds), [thresholds]);
+  const triggeredAlerts = useMemo(() => evaluateMarginThresholds(report, thresholds), [report, thresholds]);
+
+  const updateSpeciesThreshold = (speciesKey, rawVal) => {
+    const next = writeMarginThresholds(accountEmail, {
+      ...thresholds,
+      speciesMinMargin: {
+        ...thresholds.speciesMinMargin,
+        [speciesKey]: rawVal === '' ? null : Number(rawVal),
+      },
+    });
+    setThresholds(next);
+  };
+
+  const updateGrainThreshold = (field, rawVal) => {
+    const next = writeMarginThresholds(accountEmail, {
+      ...thresholds,
+      [field]: rawVal === '' ? null : Number(rawVal),
+    });
+    setThresholds(next);
+  };
+
+  const clearThresholds = () => {
+    setThresholds(writeMarginThresholds(accountEmail, DEFAULT_MARGIN_THRESHOLDS));
+  };
 
   const activeBtEntry = useMemo(() => (
     speciesList.find((s) => s.species === selectedBtSpecies && s.backtest)
@@ -250,6 +288,19 @@ export default function MarginIntelligenceSuite() {
             {inputs.usdMxn && <span className="mis-pill">USD/MXN: <b>{fmtMoney(inputs.usdMxn, 4)}</b></span>}
           </div>
           <div className="mis-export-row">
+            <button
+              type="button"
+              className={`mis-action-btn${triggeredAlerts.length ? ' is-alert' : ''}`}
+              onClick={() => setShowAlertsPanel((v) => !v)}
+              aria-expanded={showAlertsPanel}
+            >
+              <i className="fas fa-bell" aria-hidden="true" />
+              {triggeredAlerts.length
+                ? `Alertas (${triggeredAlerts.length} activas)`
+                : activeThresholdCount
+                  ? `Umbrales (${activeThresholdCount})`
+                  : 'Alertas de umbral'}
+            </button>
             <button type="button" className="mis-action-btn" onClick={handleExportCsv}>
               <i className="fas fa-file-csv" aria-hidden="true" /> Exportar CSV
             </button>
@@ -320,6 +371,79 @@ export default function MarginIntelligenceSuite() {
           </small>
         </div>
       </div>
+
+      {triggeredAlerts.length > 0 && (
+        <div className="mis-alerts-banner" role="status" aria-label="Alertas personalizadas disparadas">
+          <div className="mis-alerts-banner-head">
+            <span><i className="fas fa-triangle-exclamation" aria-hidden="true" /> {triggeredAlerts.length} {triggeredAlerts.length === 1 ? 'umbral de planta superado' : 'umbrales de planta superados'}</span>
+            <small>También visibles en tu briefing de Inicio</small>
+          </div>
+          <div className="mis-alerts-banner-list">
+            {triggeredAlerts.map((al) => (
+              <div key={al.id} className={`mis-alert-pill sev-${al.severity === 'CRÍTICA' ? 'crit' : 'high'}`}>
+                <strong>{al.title}</strong>
+                <span>{al.detail}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {showAlertsPanel && (
+        <div className="mis-thresholds-panel" aria-label="Configurar umbrales personalizados de planta">
+          <div className="mis-thresholds-head">
+            <div>
+              <strong>Alertas de umbral personalizadas por cuenta</strong>
+              <small>Define pisos mínimos de margen neto (MXN/kg) o techos de granos CBOT (USD/t). Se guardan en tu navegador y se reflejan en Inicio.</small>
+            </div>
+            {activeThresholdCount > 0 && (
+              <button type="button" className="mis-reset-link" onClick={clearThresholds}>
+                Limpiar umbrales
+              </button>
+            )}
+          </div>
+          <div className="mis-thresholds-grid">
+            {speciesList.map((sp) => (
+              <label key={sp.species} className="mis-th-field">
+                <span>Piso margen {sp.label.split(' ')[0]} (MXN/kg)</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="500"
+                  step="0.5"
+                  placeholder={`Actual: ${fmtMoney(sp.netMarginAfterFinancingMxnKg)}`}
+                  value={thresholds.speciesMinMargin[sp.species] ?? ''}
+                  onChange={(e) => updateSpeciesThreshold(sp.species, e.target.value)}
+                />
+              </label>
+            ))}
+            <label className="mis-th-field">
+              <span>Techo Maíz CBOT (USD/t)</span>
+              <input
+                type="number"
+                min="0"
+                max="1500"
+                step="5"
+                placeholder={`Actual: ${fmtMoney(inputs.cornUsdTon)}`}
+                value={thresholds.maxCornUsdTon ?? ''}
+                onChange={(e) => updateGrainThreshold('maxCornUsdTon', e.target.value)}
+              />
+            </label>
+            <label className="mis-th-field">
+              <span>Techo Pasta Soya CBOT (USD/t)</span>
+              <input
+                type="number"
+                min="0"
+                max="2000"
+                step="5"
+                placeholder={`Actual: ${fmtMoney(inputs.soyUsdTon)}`}
+                value={thresholds.maxSoyUsdTon ?? ''}
+                onChange={(e) => updateGrainThreshold('maxSoyUsdTon', e.target.value)}
+              />
+            </label>
+          </div>
+        </div>
+      )}
 
       <div className="mis-grid">
         {speciesList.map((sp) => {

@@ -2,6 +2,11 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { writeOrionReportHandoff } from '../lib/orionHandoff.js';
+import {
+  countActiveThresholds,
+  evaluateMarginThresholds,
+  readMarginThresholds,
+} from '../lib/marginThresholdAlerts.js';
 
 function splitMetric(raw = '') {
   const text = String(raw || '').trim();
@@ -50,8 +55,10 @@ function riskSeverity(score) {
 export default function ExecutivePulseBrief() {
   const navigate = useNavigate();
   const { user } = useAuth() || {};
+  const accountEmail = typeof user === 'string' ? user : (user?.email || '');
   const [pulse, setPulse] = useState(null);
   const [signals, setSignals] = useState([]);
+  const [customAlerts, setCustomAlerts] = useState([]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -67,8 +74,22 @@ export default function ExecutivePulseBrief() {
         if (!ctrl.signal.aborted && Array.isArray(json?.signals)) setSignals(json.signals);
       })
       .catch(() => {});
+
+    const userThresholds = readMarginThresholds(accountEmail);
+    if (countActiveThresholds(userThresholds) > 0) {
+      fetch('/api/livestock-margins', { credentials: 'include', signal: ctrl.signal })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json) => {
+          if (!ctrl.signal.aborted && json?.available) {
+            setCustomAlerts(evaluateMarginThresholds(json, userThresholds));
+          }
+        })
+        .catch(() => {});
+    } else {
+      setCustomAlerts([]);
+    }
     return () => ctrl.abort();
-  }, []);
+  }, [accountEmail]);
 
   if (!pulse?.available) return null;
 
@@ -90,6 +111,7 @@ export default function ExecutivePulseBrief() {
   const riskScorePct = risk ? Math.min(100, Math.max(8, Number(risk.riskScore) || 0)) : 0;
   const riskTone = risk ? riskSeverity(risk.riskScore) : 'moderate';
   const catalystAssets = Array.isArray(nextCatalyst?.assets) ? nextCatalyst.assets.slice(0, 3) : [];
+  const combinedSignals = [...customAlerts, ...signals].slice(0, 4);
 
   return (
     <section className="ih-pulse-section" data-ih-reveal aria-labelledby="ih-pulse-title">
@@ -262,21 +284,21 @@ export default function ExecutivePulseBrief() {
         </div>
       )}
 
-      {signals.length > 0 && (
+      {combinedSignals.length > 0 && (
         <div className="ih-proactive-strip" aria-label="Señales proactivas disparadas hoy">
           <div className="ih-proactive-head">
-            <span><i className="fa-solid fa-radar" aria-hidden="true" /> Señales proactivas activas ({signals.length})</span>
+            <span><i className="fa-solid fa-radar" aria-hidden="true" /> Señales proactivas activas ({combinedSignals.length})</span>
             <Link to="/mercados">Ver Suite de Márgenes →</Link>
           </div>
           <div className="ih-proactive-grid">
-            {signals.map((sig) => (
+            {combinedSignals.map((sig) => (
               <button
                 key={sig.id}
                 type="button"
                 className={`ih-proactive-card sev-${sig.severity === 'CRÍTICA' ? 'crit' : sig.severity === 'ALTA' ? 'high' : 'watch'}`}
                 onClick={() => openSignalInOrion(sig)}
               >
-                <span className="ih-proactive-sev">{sig.severity}</span>
+                <span className="ih-proactive-sev">{sig.custom ? `MI UMBRAL · ${sig.severity}` : sig.severity}</span>
                 <strong>{sig.title}</strong>
                 <small>{sig.detail}</small>
                 <span className="ih-proactive-cta">Analizar en ORION <i className="fa-solid fa-arrow-right" aria-hidden="true" /></span>

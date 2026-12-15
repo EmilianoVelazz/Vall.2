@@ -17,6 +17,7 @@ const CACHE_DIR = path.resolve(__dirname, '../cache');
 const ORION_FORECAST_DIR = path.resolve(__dirname, '../data/orion-forecast');
 const PROTEIN_ML_FILE = path.join(CACHE_DIR, 'protein-ml-forecasts.json');
 const PROTEIN_CORPUS_FILE = path.join(CACHE_DIR, 'protein-ml-training-corpus.json');
+const MEXICO_REPORTS_FILE = path.join(CACHE_DIR, 'mexico-executive-reports.json');
 const SHOWCASE_FILE = path.join(CACHE_DIR, 'ml-predictions-showcase.json');
 const COMMODITY_CACHE_FILE = path.join(CACHE_DIR, 'commodity-cache.json');
 
@@ -104,7 +105,36 @@ function readJsonSafe(filePath) {
     }
 }
 
-function resolveGrainAndFxInputs(proteinArtifact, { grainBasisUsdTon = DEFAULT_GRAIN_BASIS_USD_TON, annualFinancingRatePct = DEFAULT_TIIE_ANNUAL_PCT } = {}) {
+function resolveLiveBanxicoTiie28() {
+    const mxDoc = readJsonSafe(MEXICO_REPORTS_FILE);
+    if (!mxDoc) return null;
+    const reports = Array.isArray(mxDoc.reports) ? [mxDoc, ...mxDoc.reports] : [mxDoc];
+    for (const r of reports) {
+        const candidates = [
+            r?.sourceInputs?.macro?.coyuntura,
+            r?.sourceInputs?.macro?.coyuntura?.items,
+            r?.macro?.coyuntura,
+            r?.macro?.coyuntura?.items,
+            r?.coyuntura?.items,
+            r?.snapshot?.coyuntura?.items,
+        ];
+        for (const items of candidates) {
+            if (!Array.isArray(items)) continue;
+            const hit = items.find(it => it?.id === 'mx_tiie_28' || it?.seriesId === 'SF43783');
+            const val = Number(hit?.value);
+            if (Number.isFinite(val) && val > 0 && val < 40) {
+                return {
+                    value: round(val, 2),
+                    date: hit.period || null,
+                    source: 'Banxico SIE · TIIE 28d (SF43783)',
+                };
+            }
+        }
+    }
+    return null;
+}
+
+function resolveGrainAndFxInputs(proteinArtifact, { grainBasisUsdTon = DEFAULT_GRAIN_BASIS_USD_TON, annualFinancingRatePct = null } = {}) {
     const showcase = readJsonSafe(SHOWCASE_FILE);
     const commodities = readJsonSafe(COMMODITY_CACHE_FILE);
     const corpus = readJsonSafe(PROTEIN_CORPUS_FILE);
@@ -152,9 +182,15 @@ function resolveGrainAndFxInputs(proteinArtifact, { grainBasisUsdTon = DEFAULT_G
     const safeBasis = Number.isFinite(Number(grainBasisUsdTon)) && Number(grainBasisUsdTon) >= 0
         ? round(Number(grainBasisUsdTon), 2)
         : DEFAULT_GRAIN_BASIS_USD_TON;
-    const safeTiie = Number.isFinite(Number(annualFinancingRatePct)) && Number(annualFinancingRatePct) >= 0
+    const liveTiie = resolveLiveBanxicoTiie28();
+    const explicitTiie = annualFinancingRatePct != null && Number.isFinite(Number(annualFinancingRatePct)) && Number(annualFinancingRatePct) >= 0
         ? round(Number(annualFinancingRatePct), 2)
-        : DEFAULT_TIIE_ANNUAL_PCT;
+        : null;
+    const safeTiie = explicitTiie != null ? explicitTiie : (liveTiie?.value ?? DEFAULT_TIIE_ANNUAL_PCT);
+    const annualFinancingRateSource = explicitTiie != null
+        ? 'Parámetro interactivo del usuario'
+        : (liveTiie?.source || 'Referencia estándar');
+    const annualFinancingRateDate = explicitTiie != null ? null : (liveTiie?.date || null);
 
     return {
         cornUsdTon: Number.isFinite(cornUsdTon) ? round(cornUsdTon, 2) : null,
@@ -165,6 +201,8 @@ function resolveGrainAndFxInputs(proteinArtifact, { grainBasisUsdTon = DEFAULT_G
         soymealDate,
         grainBasisUsdTon: safeBasis,
         annualFinancingRatePct: safeTiie,
+        annualFinancingRateSource,
+        annualFinancingRateDate,
         usdMxn: Number.isFinite(usdMxn) ? round(usdMxn, 4) : null,
         usdMxnDate: proteinArtifact?.importParity?.fxRates?.usdMxnDate || (Array.isArray(fxSeries) ? fxSeries.at(-1)?.date || null : null),
     };
@@ -491,7 +529,7 @@ function buildLivestockMarginReport({
     proteinArtifact = null,
     nowMs = Date.now(),
     grainBasisUsdTon = DEFAULT_GRAIN_BASIS_USD_TON,
-    annualFinancingRatePct = DEFAULT_TIIE_ANNUAL_PCT,
+    annualFinancingRatePct = null,
 } = {}) {
     const artifact = proteinArtifact || readJsonSafe(PROTEIN_ML_FILE);
     const corpus = readJsonSafe(PROTEIN_CORPUS_FILE);

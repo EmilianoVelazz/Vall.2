@@ -338,13 +338,26 @@ router.get('/proteinas/ml-pronosticos', serveProteinMLForecasts);
 router.get('/ml/proteins', serveProteinMLForecasts);
 router.get('/marranas', serveProteinMLForecasts);
 router.get('/vall-proteinas', serveProteinMLForecasts);
-router.get('/livestock-margins', (req, res) => {
+const { z, validateRequest } = require('../lib/validate-request');
+const { apiTelemetry } = require('../lib/api-telemetry');
+
+const livestockMarginsQuerySchema = z.object({
+    basis: z.coerce.number().min(0).max(250).optional(),
+    tiie: z.coerce.number().min(0).max(40).optional(),
+});
+
+const marketCatalystsQuerySchema = z.object({
+    days: z.coerce.number().int().min(7).max(120).optional(),
+    limit: z.coerce.number().int().min(1).max(24).optional(),
+    category: z.string().trim().max(40).optional(),
+});
+
+router.get('/livestock-margins', validateRequest({ query: livestockMarginsQuerySchema }), (req, res) => {
     const { buildLivestockMarginReport } = require('../services/livestock-margin-engine');
-    const rawBasis = req.query.basis !== undefined ? Number(req.query.basis) : undefined;
-    const rawTiie = req.query.tiie !== undefined ? Number(req.query.tiie) : undefined;
+    const q = req.validated.query || {};
     const opts = {};
-    if (Number.isFinite(rawBasis) && rawBasis >= 0 && rawBasis <= 250) opts.grainBasisUsdTon = rawBasis;
-    if (Number.isFinite(rawTiie) && rawTiie >= 0 && rawTiie <= 40) opts.annualFinancingRatePct = rawTiie;
+    if (q.basis !== undefined) opts.grainBasisUsdTon = q.basis;
+    if (q.tiie !== undefined) opts.annualFinancingRatePct = q.tiie;
     const report = buildLivestockMarginReport(opts);
     res.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=900');
     res.status(report.available ? 200 : 503).json(report);
@@ -353,13 +366,17 @@ router.get('/data-observatory', (req, res) => {
     const { buildDataObservatory } = require('../services/data-observatory-service');
     const report = buildDataObservatory();
     res.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=900');
-    res.status(report.available ? 200 : 503).json(report);
+    res.status(report.available ? 200 : 503).json({
+        ...report,
+        apiTelemetry: apiTelemetry.snapshot({ limit: 12 }),
+    });
 });
-router.get('/market-catalysts', (req, res) => {
+router.get('/market-catalysts', validateRequest({ query: marketCatalystsQuerySchema }), (req, res) => {
     const { getUpcomingMarketCatalysts } = require('../services/market-catalysts');
-    const daysAhead = Math.min(Math.max(Number(req.query.days) || 45, 7), 120);
-    const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 24);
-    const category = String(req.query.category || 'all').trim().toLowerCase();
+    const q = req.validated.query || {};
+    const daysAhead = q.days ?? 45;
+    const limit = q.limit ?? 10;
+    const category = String(q.category || 'all').toLowerCase();
     const report = getUpcomingMarketCatalysts({ daysAhead, category, limit });
     res.set('Cache-Control', 'public, s-maxage=1800, stale-while-revalidate=3600');
     res.json(report);

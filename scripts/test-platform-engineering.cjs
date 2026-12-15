@@ -115,8 +115,35 @@ async function run() {
     assert.ok(triggered.some(a => a.id === 'custom-margin-cerdo'), 'Should trigger custom species floor alert');
     assert.ok(triggered.some(a => a.id === 'custom-input-corn'), 'Should trigger custom corn ceiling alert');
 
+    // 6. Import Parity Simulator deterministic math
+    const { simulateImportParityRow } = await import('../frontend/src/lib/importParitySimulator.js');
+    const simBase = simulateImportParityRow({
+        origin: { symbol: 'US-AMS-PORK-CUTOUT', label: 'USDA AMS Cutout', originCountry: 'Estados Unidos', originType: 'US', rawPrice: 70.29, rawUnit: 'USD/100 lb', observedAt: '2026-12-14', fobMxnKg: 30.74 },
+        mexicoPriceMxnKg: 66,
+        baseUsdMxn: 19.839,
+        baseFreightUsdKg: 0.18,
+        usdMxn: 19.839,
+        tariffPct: 0,
+        freightDeltaUsdKg: 0,
+        lotTons: 20,
+    });
+    assert.equal(simBase.verdict, 'IMPORTAR');
+    assert.ok(simBase.landedMxnKg > 34 && simBase.landedMxnKg < 35);
+    assert.ok(simBase.lotImpactMxn > 600000);
+    const simTariff = simulateImportParityRow({
+        origin: { symbol: 'US-AMS-PORK-CUTOUT', label: 'USDA AMS Cutout', originCountry: 'Estados Unidos', originType: 'US', rawPrice: 70.29, rawUnit: 'USD/100 lb', observedAt: '2026-12-14', fobMxnKg: 30.74 },
+        mexicoPriceMxnKg: 66,
+        baseUsdMxn: 19.839,
+        baseFreightUsdKg: 0.18,
+        usdMxn: 24,
+        tariffPct: 25,
+        freightDeltaUsdKg: 0.4,
+        lotTons: 20,
+    });
+    assert.ok(simTariff.landedMxnKg > simBase.landedMxnKg + 20, 'Higher FX, tariff and freight must increase landed cost');
+
     console.log(
-        `Platform Engineering: OK · Zod + API p95 + Banxico TIIE (${liveMargin.inputs.annualFinancingRatePct}%) + Deep Health (${health.checks.observatory.totalSeries} series) + Threshold Alerts (${triggered.length} triggered)`,
+        `Platform Engineering: OK · Zod + API p95 + Banxico TIIE (${liveMargin.inputs.annualFinancingRatePct}%) + Deep Health (${health.checks.observatory.totalSeries} series) + Threshold Alerts (${triggered.length}) + Parity Sim ($${simBase.landedMxnKg}→$${simTariff.landedMxnKg})`,
     );
 }
 

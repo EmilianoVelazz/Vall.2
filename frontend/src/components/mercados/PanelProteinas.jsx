@@ -21,6 +21,7 @@ import PanelOpenInterest from './PanelOpenInterest.jsx';
 import { SimuladorOpcion } from './SimuladorOpcion.jsx';
 const ProteinMLRadar = lazy(() => import('../ProteinMLRadar.jsx'));
 const MarginIntelligenceSuite = lazy(() => import('../MarginIntelligenceSuite.jsx'));
+const ImportParitySimulator = lazy(() => import('../ImportParitySimulator.jsx'));
 const DataObservatoryPanel = lazy(() => import('../DataObservatoryPanel.jsx'));
 
 export default function PanelProteinas({
@@ -340,6 +341,7 @@ export default function PanelProteinas({
       <SimuladorOpcion tipo="call" s={simCallProt} />
       <Suspense fallback={null}>
         <MarginIntelligenceSuite />
+        <ImportParitySimulator />
         <ProteinMLRadar />
         <DataObservatoryPanel />
       </Suspense>

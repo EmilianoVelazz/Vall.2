@@ -14,7 +14,8 @@ const DEFINITIONS = Object.freeze({
     forecast_analysis: ['Evaluar un pronóstico temporal y registrar su estimación original para seguimiento.', false],
     commercial_margin: ['Calcular margen con los datos comerciales explícitos de esta consulta.', true],
     report_reader: ['Leer los informes ejecutivos publicados y sus cortes verificados.', true],
-    marranas_proteins_ml: ['Consultar VALL-Proteínas: pronósticos ML especializados de proteínas animales, su validación temporal, factores asociados, paridad de importación y contexto sanitario/comercial. No sustituye una predicción local cuando no hay cobertura validada.', true],
+    marranas_proteins_ml: ['Consultar VALL-Proteínas: pronósticos ML especializados de proteínas animales, su validación temporal, factores asociados, paridad de importación, atribución de márgenes 30d, backtesting causal de compras 64s y contexto sanitario/comercial. No sustituye una predicción local cuando no hay cobertura validada.', true],
+    data_observatory: ['Consultar el Observatorio de Datos de VALLNews: frescura y vigencia real de proveedores oficiales (SNIIM, USDA AMS, DG AGRI, CEPEA, Cañuelas, ODEPA, MIDAGRI, FRED, CME), cobertura regional y métricas de calidad ML.', true],
 });
 
 function failure(code) {

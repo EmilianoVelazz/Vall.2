@@ -424,6 +424,7 @@ function toolLabelsForSlot(slot, plan) {
         return labels.length ? labels : ['Mercado en vivo'];
     }
     if (slot === 'marranas_proteins_ml') return ['ORION ML Proteínas'];
+    if (slot === 'data_observatory') return ['Observatorio de Datos'];
     return [];
 }
 
@@ -544,26 +545,39 @@ class AIOrchestrator {
         if (plan.needsExecutiveReport && this.reportReader) {
             handlers.report_reader = ({ signal }) => this.reportReader.forQuery({ message: retrievalQuery, signal });
         }
-        if (plan.needsVallProteinasML || plan.needsMarranasML || plan.asksExecutiveBrief) {
+        if (plan.needsVallProteinasML || plan.needsMarranasML || plan.asksExecutiveBrief || /\b(?:margen|atribucion|backtest|cobertura de compra|observatorio|frescura de fuentes|calidad de datos)\b/i.test(retrievalQuery.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))) {
             handlers.marranas_proteins_ml = async () => {
                 const engine = require('../ml/protein-ml-engine');
                 const { buildLivestockMarginReport } = require('../services/livestock-margin-engine');
+                const { buildDataObservatory } = require('../services/data-observatory-service');
                 const snapshot = engine.loadCachedProteinML?.() || null;
                 const margins = buildLivestockMarginReport({ proteinArtifact: snapshot });
+                const obs = buildDataObservatory({ proteinArtifact: snapshot });
                 const lines = [];
                 if (margins?.inputs) {
                     const inp = margins.inputs;
-                    lines.push(`[MÁRGENES PECUARIOS, RACIÓN Y PARIDAD DE IMPORTACIÓN · VALLNEWS]`);
-                    lines.push(`Insumos de referencia vigentes: USD/MXN ${inp.usdMxn ?? '—'} · Maíz $${inp.cornUsdTon ?? '—'} USD/t · Soya grano (CBOT ZS=F) $${inp.soyUsdTon ?? '—'} USD/t.`);
+                    const soyLabel = inp.soymealUsdTon ? 'Pasta de soya (CBOT ZM=F)' : 'Soya grano (CBOT ZS=F)';
+                    lines.push('[MÁRGENES PECUARIOS NETOS, ATRIBUCIÓN 30D, BACKTESTING 64S Y PARIDAD · VALLNEWS]');
+                    lines.push(`Insumos de referencia vigentes: USD/MXN ${inp.usdMxn ?? '—'} · Maíz $${inp.cornUsdTon ?? '—'} USD/t · ${soyLabel} $${inp.soyUsdTon ?? '—'} USD/t · Base física/flete +$${inp.grainBasisUsdTon ?? 38} USD/t · TIIE ref. ${inp.annualFinancingRatePct ?? 10}% anual.`);
                     for (const sp of Object.values(margins.bySpecies || {})) {
                         const arb = sp.arbitrage
                             ? ` | Paridad ${sp.arbitrage.originCountry} puesta $${sp.arbitrage.landedMxnKg} MXN/kg (${sp.arbitrage.spreadPct > 0 ? '+' : ''}${sp.arbitrage.spreadPct}%, ${sp.arbitrage.signal})`
                             : '';
                         const feedMeta = sp.feedCostPerKgMeatMxn != null
-                            ? ` · costo ración est. $${sp.feedCostPerKgMeatMxn} MXN/kg carne${sp.balancedFeedMxnKg != null ? ` (alimento $${sp.balancedFeedMxnKg} MXN/kg)` : ''}`
+                            ? ` · alimento $${sp.feedCostPerKgMeatMxn} MXN/kg · financ. TIIE $${sp.financingCostPerKgMeatMxn ?? '—'} MXN/kg · margen neto $${sp.netMarginAfterFinancingMxnKg ?? '—'} MXN/kg (${sp.netMarginAfterFinancingPct ?? '—'}%)`
                             : '';
-                        lines.push(`- ${sp.label}: SNIIM MX $${sp.mexicoPriceMxnKg ?? '—'} MXN/kg${feedMeta}${arb}${sp.playbook?.label ? ` · Postura: ${sp.playbook.label}` : ''}.`);
+                        const attrMeta = sp.attribution
+                            ? ` | Atribución 30d: ${sp.attribution.summary} (Precio MX ${sp.attribution.mxPriceEffectMxnKg >= 0 ? '+' : ''}${sp.attribution.mxPriceEffectMxnKg}, Granos ${sp.attribution.grainEffectMxnKg >= 0 ? '+' : ''}${sp.attribution.grainEffectMxnKg}, FX ${sp.attribution.fxEffectMxnKg >= 0 ? '+' : ''}${sp.attribution.fxEffectMxnKg} MXN/kg)`
+                            : '';
+                        const btMeta = sp.backtest
+                            ? ` | Backtest ${sp.backtest.weeksEvaluated}s: spot $${sp.backtest.spotAvgMxnKg} vs guiado $${sp.backtest.guidedAvgMxnKg} MXN/kg (${sp.backtest.savingsMxnKg >= 0 ? '+' : ''}$${sp.backtest.savingsMxnKg} MXN/kg, ${sp.backtest.savingsPct >= 0 ? '+' : ''}${sp.backtest.savingsPct}%)`
+                            : '';
+                        lines.push(`- ${sp.label}: SNIIM MX $${sp.mexicoPriceMxnKg ?? '—'} MXN/kg${feedMeta}${arb}${attrMeta}${btMeta}${sp.playbook?.label ? ` · Postura: ${sp.playbook.label}` : ''}.`);
                     }
+                }
+                if (obs?.available) {
+                    const freshProviders = (obs.providers || []).filter(p => p.status === 'fresh').map(p => `${p.name} (${p.latestDate})`).slice(0, 6);
+                    lines.push(`[OBSERVATORIO DE DATOS VALLNEWS] ${obs.totals.totalSeries} series (${obs.totals.totalObservations} obs) · ${obs.totals.exogenousDriverCount} drivers exógenos (${obs.totals.exogenousObservations} obs) · ${obs.totals.countriesCovered} países · ${obs.totals.mexicoStatesCovered} estados MX · Conformal P80 ${obs.quality.avgConformal80CoveragePct ?? '—'}%. Fuentes al día: ${freshProviders.join(', ')}.`);
                 }
                 if (snapshot?.stats) {
                     lines.push(`Modelo ML proteínas (${snapshot.version || 'orion-protein-ml'}): ${snapshot.stats.activeModels || 0} modelos activos de ${snapshot.stats.totalSeriesEvaluated || 0} series · WF promedio ${snapshot.stats.avgWalkForwardDirectionalAccuracyPct ?? '—'}% · mejora MAE ${snapshot.stats.avgMaeImprovementPct ?? '—'}%.`);

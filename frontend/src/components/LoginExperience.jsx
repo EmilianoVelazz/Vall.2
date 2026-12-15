@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { animate, createScope, stagger, svg } from 'animejs';
 import ConstelacionOrion from './ConstelacionOrion.jsx';
 import { useAnimatedContent, useShowcasePointer } from '../lib/useShowcaseInteraction.js';
 
@@ -13,28 +12,34 @@ function useExperienceMotion(root, moving) {
   useEffect(() => {
     if (!moving) return undefined;
     const element = root.current;
+    let cancelled = false;
     let observer;
     let visibility;
-    const scope = createScope({ root }).add(() => {
-      animate('.lx-sphere', { opacity: [0, 1], scale: [.9, 1], duration: 1600, ease: 'out(4)' });
-      animate(svg.createDrawable('.lx-market-line', 0, 1), { draw: ['0 0', '0 1'], duration: 2200, ease: 'inOut(3)' });
-      const loops = [
-        animate('.lx-satellite', { rotate: [0, 360], duration: 46000, loop: true, ease: 'linear' }),
-        animate('.lx-node', { opacity: [.35, 1], duration: 2100, delay: stagger(160), alternate: true, loop: true, ease: 'inOutSine' }),
-      ];
-      let visible = true;
-      const sync = () => loops.forEach(loop => { if (visible && !document.hidden) loop.resume(); else loop.pause(); });
-      observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); });
-      observer.observe(element);
-      visibility = sync;
-      document.addEventListener('visibilitychange', visibility);
-      sync();
-    });
+    let scope;
+    import('animejs').then(({ animate, createScope, stagger, svg }) => {
+      if (cancelled || !element) return;
+      scope = createScope({ root }).add(() => {
+        animate('.lx-sphere', { scale: [.97, 1], duration: 700, ease: 'out(4)' });
+        animate(svg.createDrawable('.lx-market-line', 0, 1), { draw: ['0 0', '0 1'], duration: 1800, ease: 'inOut(3)' });
+        const loops = [
+          animate('.lx-satellite', { rotate: [0, 360], duration: 46000, loop: true, ease: 'linear' }),
+          animate('.lx-node', { opacity: [.35, 1], duration: 2100, delay: stagger(160), alternate: true, loop: true, ease: 'inOutSine' }),
+        ];
+        let visible = true;
+        const sync = () => loops.forEach(loop => { if (visible && !document.hidden) loop.resume(); else loop.pause(); });
+        observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); });
+        observer.observe(element);
+        visibility = sync;
+        document.addEventListener('visibilitychange', visibility);
+        sync();
+      });
+    }).catch(() => {});
     return () => {
+      cancelled = true;
       observer?.disconnect();
-      document.removeEventListener('visibilitychange', visibility);
-      scope.revert();
-      element.querySelectorAll('.lx-market-line').forEach(path => ['draw', 'pathLength', 'stroke-dasharray', 'stroke-dashoffset'].forEach(attribute => path.removeAttribute(attribute)));
+      if (visibility) document.removeEventListener('visibilitychange', visibility);
+      scope?.revert();
+      element?.querySelectorAll('.lx-market-line').forEach(path => ['draw', 'pathLength', 'stroke-dasharray', 'stroke-dashoffset'].forEach(attribute => path.removeAttribute(attribute)));
     };
   }, [root, moving]);
 }

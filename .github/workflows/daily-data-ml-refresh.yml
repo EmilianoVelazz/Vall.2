@@ -1,0 +1,65 @@
+name: Daily Data & ML Refresh Audit
+
+on:
+  schedule:
+    # Lunes a viernes 12:30 UTC (06:30 America/Mexico_City), después del corte matutino
+    - cron: '30 12 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-data-ml-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-and-audit-ml:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      PROTEIN_ML_LOCAL_ONLY: 'true'
+      VALL_ML_LOCAL_ONLY: 'true'
+      VALL_REPORT_STORAGE_LOCAL_ONLY: 'true'
+      RUN_BACKGROUND_JOBS: 'false'
+      VALL_REPORT_EMAIL_AUTOMATION_ENABLED: 'false'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Refresh multi-region protein corpus and train candidate
+        run: npm run ml:local:improve
+
+      - name: Refresh general predictive showcase candidate
+        run: npm run ml:local:refresh
+
+      - name: Run ML readiness audit, laboratory review and margin intelligence check
+        run: |
+          npm run audit:ml:local
+          npm run ml:lab
+          node scripts/test-margin-intelligence-suite.cjs
+
+      - name: Upload daily ML and data observatory artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-ml-audit-${{ github.run_number }}
+          retention-days: 14
+          if-no-files-found: ignore
+          path: |
+            output/ml-improvements-*/comparison.json
+            output/ml-improvements-*/result.json
+            output/ml-improvements-*/general-comparison.json
+            output/ml-audit-*/audit.json
+            output/ml-laboratory-*/operations.json

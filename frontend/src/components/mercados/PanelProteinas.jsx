@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Suspense, lazy, useMemo, useState } from 'react';
 import MapaGranos from '../MapaGranos.jsx';
 import ConsumoPersona from '../ConsumoPersona.jsx';
 import CortesAnimal from '../CortesAnimal.jsx';
@@ -19,9 +19,9 @@ import {
 } from './MatricesProteinas.jsx';
 import PanelOpenInterest from './PanelOpenInterest.jsx';
 import { SimuladorOpcion } from './SimuladorOpcion.jsx';
-import ProteinMLRadar from '../ProteinMLRadar.jsx';
-import MarginIntelligenceSuite from '../MarginIntelligenceSuite.jsx';
-import DataObservatoryPanel from '../DataObservatoryPanel.jsx';
+const ProteinMLRadar = lazy(() => import('../ProteinMLRadar.jsx'));
+const MarginIntelligenceSuite = lazy(() => import('../MarginIntelligenceSuite.jsx'));
+const DataObservatoryPanel = lazy(() => import('../DataObservatoryPanel.jsx'));
 
 export default function PanelProteinas({
   hora, proteinas, balanceMx, openInterest, simPutProt, simCallProt,
@@ -338,9 +338,11 @@ export default function PanelProteinas({
 
       <SimuladorOpcion tipo="put" s={simPutProt} />
       <SimuladorOpcion tipo="call" s={simCallProt} />
-      <MarginIntelligenceSuite />
-      <ProteinMLRadar />
-      <DataObservatoryPanel />
+      <Suspense fallback={null}>
+        <MarginIntelligenceSuite />
+        <ProteinMLRadar />
+        <DataObservatoryPanel />
+      </Suspense>
     </div>
   );
 }

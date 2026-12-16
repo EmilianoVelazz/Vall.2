@@ -60,13 +60,21 @@ function parseCurrencyFactor(currency, unit) {
  * Carga tipos de cambio fechados desde el caché del reporte ejecutivo de Finanzas
  * como respaldo ante indisponibilidad del proveedor en vivo.
  */
+let _cachedFinanceFx = { sig: null, data: null };
+
 function loadCachedFinanceFxRates() {
     try {
         if (!fs.existsSync(FINANCE_REPORT_CACHE)) return null;
+        const st = fs.statSync(FINANCE_REPORT_CACHE);
+        const sig = `${st.mtimeMs}:${st.size}`;
+        if (_cachedFinanceFx.sig === sig) return _cachedFinanceFx.data;
         const payload = JSON.parse(fs.readFileSync(FINANCE_REPORT_CACHE, 'utf8'));
         const fxReport = payload?.reports?.find(r => r.key === 'fx');
         const rows = Array.isArray(fxReport?.sourceSnapshot?.fx) ? fxReport.sourceSnapshot.fx : [];
-        if (!rows.length) return null;
+        if (!rows.length) {
+            _cachedFinanceFx = { sig, data: null };
+            return null;
+        }
         const rates = { USD: 1 };
         let latestDate = null;
         for (const row of rows) {
@@ -77,13 +85,18 @@ function loadCachedFinanceFxRates() {
                 if (row.updatedAt && (!latestDate || row.updatedAt > latestDate)) latestDate = row.updatedAt;
             }
         }
-        if (!rates.MXN) return null;
-        return {
+        if (!rates.MXN) {
+            _cachedFinanceFx = { sig, data: null };
+            return null;
+        }
+        const result = {
             base: 'USD',
             rates,
             updatedAt: latestDate || String(fxReport.generatedAt || '').slice(0, 10) || null,
             source: 'BCE / Yahoo (caché verificado)',
         };
+        _cachedFinanceFx = { sig, data: result };
+        return result;
     } catch {
         return null;
     }

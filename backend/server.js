@@ -95,6 +95,7 @@ const apiLimiter = rateLimit({
     legacyHeaders: false,
     message: { success: false, error: 'Demasiadas peticiones. Intenta en un momento.' },
 });
+app.use('/api', require('./lib/request-logger').createRequestLogger());
 app.use('/api', require('./lib/api-telemetry').apiTelemetry.middleware);
 app.use('/api', apiLimiter);
 

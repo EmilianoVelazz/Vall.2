@@ -36,6 +36,7 @@ const CACHE_TTL          =  6 * 60 * 60 * 1000; //  6 h
 const FALLBACK_CACHE_TTL = 12 * 60 * 60 * 1000; // 12 h tras agotar la cuota
 const ERROR_CACHE_TTL    = 60 * 1000; // pausa breve ante fallos transitorios o JSON inválido
 const finanzasFlight = createSingleFlight(1);
+let _groundedHintsCache = { sig: null, hints: '' };
 
 function sanitizeParam(str, maxLen = 60) {
     if (typeof str !== 'string') return '';
@@ -54,25 +55,32 @@ async function generarDatosFinanzas() {
     });
     const horaStr = ahora.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
 
-    // Cargar cifras reales del último corte ejecutivo en caché para no usar rangos sintéticos de 2024.
+    // Cargar cifras reales del último corte ejecutivo en caché (cacheado por mtime para evitar parseo síncrono repetido de >10 MB).
     let groundedHints = '';
     try {
         const fs = require('node:fs');
         const path = require('node:path');
         const finCachePath = path.resolve(__dirname, '../cache/finance_executive_reports.json');
         if (fs.existsSync(finCachePath)) {
-            const snap = JSON.parse(fs.readFileSync(finCachePath, 'utf8'));
-            const reps = Array.isArray(snap.reports) ? snap.reports : [];
-            const fxMxn = (reps.find(r => r.key === 'fx')?.metrics || []).find(m => /usd\/mxn/i.test(m.label || ''));
-            const nasdaqM = (reps.find(r => r.key === 'equities')?.metrics || []).find(m => /nasdaq/i.test(m.label || ''));
-            const tiieM = (reps.find(r => r.key === 'bonds')?.metrics || []).find(m => /tiie.*28/i.test(m.label || ''));
-            const cetesM = (reps.find(r => r.key === 'bonds')?.metrics || []).find(m => /cetes.*28/i.test(m.label || ''));
-            groundedHints = [
-                fxMxn && `USD/MXN verificado: ${fxMxn.value} (${fxMxn.change || ''})`,
-                nasdaqM && `Nasdaq verificado: ${nasdaqM.value} (${nasdaqM.change || ''})`,
-                tiieM && `TIIE 28d verificada: ${tiieM.value}`,
-                cetesM && `CETES 28d verificado: ${cetesM.value}`,
-            ].filter(Boolean).join(' · ');
+            const st = fs.statSync(finCachePath);
+            const sig = `${st.mtimeMs}:${st.size}`;
+            if (_groundedHintsCache.sig === sig) {
+                groundedHints = _groundedHintsCache.hints;
+            } else {
+                const snap = JSON.parse(fs.readFileSync(finCachePath, 'utf8'));
+                const reps = Array.isArray(snap.reports) ? snap.reports : [];
+                const fxMxn = (reps.find(r => r.key === 'fx')?.metrics || []).find(m => /usd\/mxn/i.test(m.label || ''));
+                const nasdaqM = (reps.find(r => r.key === 'equities')?.metrics || []).find(m => /nasdaq/i.test(m.label || ''));
+                const tiieM = (reps.find(r => r.key === 'bonds')?.metrics || []).find(m => /tiie.*28/i.test(m.label || ''));
+                const cetesM = (reps.find(r => r.key === 'bonds')?.metrics || []).find(m => /cetes.*28/i.test(m.label || ''));
+                groundedHints = [
+                    fxMxn && `USD/MXN verificado: ${fxMxn.value} (${fxMxn.change || ''})`,
+                    nasdaqM && `Nasdaq verificado: ${nasdaqM.value} (${nasdaqM.change || ''})`,
+                    tiieM && `TIIE 28d verificada: ${tiieM.value}`,
+                    cetesM && `CETES 28d verificado: ${cetesM.value}`,
+                ].filter(Boolean).join(' · ');
+                _groundedHintsCache = { sig, hints: groundedHints };
+            }
         }
     } catch { /* sin caché local */ }
 

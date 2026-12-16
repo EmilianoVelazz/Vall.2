@@ -8,7 +8,7 @@ const INDICATORS = [
     {id:'gdp_per_capita',code:'NY.GDP.PCAP.CD',label:'PIB por habitante',unit:'USD'},
     {id:'population',code:'SP.POP.TOTL',label:'Población',unit:'personas'},
 ];
-const BANXICO_COYUNTURA_IDS = ['SF61745','SF43783','SF331451','SF43936','SP30578','SP74625','SR17692','SE27803'];
+const BANXICO_COYUNTURA_IDS = ['SF61745','SF43783','SF331451','SF43936','SP30578','SP74625','SP56337','SP56386','SP66540','SR17692','SE27803'];
 const BANXICO_SIE_URL = 'https://www.banxico.org.mx/SieInternet/';
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 
@@ -97,6 +97,27 @@ function parseBanxicoCoyuntura(payload, cutoffDate) {
         id: 'mx_core_cpi_yoy', seriesId: 'SP74625', label: 'Inflación anual subyacente', unit: '%', cadence: 'monthly',
         source: 'INEGI vía Banxico SIE (SP74625 · var. anual)', url: 'https://www.banxico.org.mx/SieInternet/consultarDirectorioInternetAction.do?sector=8&accion=consultarCuadro&idCuadro=CP151&locale=es',
         points: subyacenteYoy, maxPoints: 24,
+    }));
+
+    const agroYoy = yoyMonthlySeries(parseBanxicoRows(byId.get('SP56337')?.datos, cutoffDate, { monthly: true, positiveOnly: true }));
+    if (agroYoy.length) items.push(buildCoyunturaItem({
+        id: 'mx_agro_cpi_yoy', seriesId: 'SP56337', label: 'Inflación anual agropecuaria (INPC)', unit: '%', cadence: 'monthly',
+        source: 'INEGI vía Banxico SIE (SP56337 · var. anual)', url: 'https://www.banxico.org.mx/SieInternet/consultarDirectorioInternetAction.do?sector=8&accion=consultarCuadro&idCuadro=CP151&locale=es',
+        points: agroYoy, maxPoints: 24,
+    }));
+
+    const pecuarioYoy = yoyMonthlySeries(parseBanxicoRows(byId.get('SP56386')?.datos, cutoffDate, { monthly: true, positiveOnly: true }));
+    if (pecuarioYoy.length) items.push(buildCoyunturaItem({
+        id: 'mx_livestock_cpi_yoy', seriesId: 'SP56386', label: 'Inflación anual pecuaria (INPC)', unit: '%', cadence: 'monthly',
+        source: 'INEGI vía Banxico SIE (SP56386 · var. anual)', url: 'https://www.banxico.org.mx/SieInternet/consultarDirectorioInternetAction.do?sector=8&accion=consultarCuadro&idCuadro=CP151&locale=es',
+        points: pecuarioYoy, maxPoints: 24,
+    }));
+
+    const alimentosYoy = yoyMonthlySeries(parseBanxicoRows(byId.get('SP66540')?.datos, cutoffDate, { monthly: true, positiveOnly: true }));
+    if (alimentosYoy.length) items.push(buildCoyunturaItem({
+        id: 'mx_food_cpi_yoy', seriesId: 'SP66540', label: 'Inflación anual alimentos y bebidas (INPC)', unit: '%', cadence: 'monthly',
+        source: 'INEGI vía Banxico SIE (SP66540 · var. anual)', url: 'https://www.banxico.org.mx/SieInternet/consultarDirectorioInternetAction.do?sector=8&accion=consultarCuadro&idCuadro=CP151&locale=es',
+        points: alimentosYoy, maxPoints: 24,
     }));
 
     const policyRate = parseBanxicoRows(byId.get('SF61745')?.datos, cutoffDate);

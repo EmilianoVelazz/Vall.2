@@ -498,7 +498,7 @@ router.get('/profile', verifyToken, async (req, res) => {
     }
 });
 
-const ALLOWED_PREFERENCE_KEYS = new Set(['executiveReports', 'businessProfile', 'reportLearning', 'orionModel', 'language', 'personal', 'theme']);
+const ALLOWED_PREFERENCE_KEYS = new Set(['executiveReports', 'businessProfile', 'reportLearning', 'orionModel', 'language', 'personal', 'theme', 'watchlist']);
 const PERSONAL_FIELDS = ['phone', 'organization', 'position', 'country'];
 
 function sanitizeProfilePreferences(rawIncoming, currentPersonal = {}) {
@@ -529,6 +529,15 @@ function sanitizeProfilePreferences(rawIncoming, currentPersonal = {}) {
             if (typeof value === 'string') clean.orionModel = value.trim().slice(0, 64);
         } else if (key === 'theme') {
             if (typeof value === 'string') clean.theme = value.trim().slice(0, 32);
+        } else if (key === 'watchlist') {
+            if (Array.isArray(value)) {
+                clean.watchlist = [...new Set(
+                    value
+                        .filter(item => typeof item === 'string')
+                        .map(item => item.trim())
+                        .filter(item => /^[A-Z0-9^.=_-]{1,16}$/i.test(item))
+                )].slice(0, 8);
+            }
         }
     }
     return clean;

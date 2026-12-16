@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
+import { fetchJsonSWR, invalidateCachedJson } from '../lib/clientSWR.js';
 import { ACTIVOS_INICIO, precio, porcentaje, fechaCotizacion } from '../lib/inicioMercados.js';
 import { writeOrionReportHandoff } from '../lib/orionHandoff.js';
 import './InicioWatchlist.css';
@@ -35,6 +36,20 @@ export default function InicioWatchlist({ quotes = {}, onSelect }) {
 
   useEffect(() => {
     setTickers(readSavedTickers(user));
+    if (!user) return undefined;
+    const ctrl = new AbortController();
+    fetchJsonSWR('/api/profile', { ttlMs: 60_000, credentials: 'include', signal: ctrl.signal })
+      .then((json) => {
+        if (ctrl.signal.aborted) return;
+        const remote = json?.profile?.preferences?.watchlist;
+        if (!Array.isArray(remote)) return;
+        const clean = [...new Set(remote.filter((t) => VALID_TICKERS.has(t)))].slice(0, MAX_WATCHLIST);
+        if (!clean.length) return;
+        setTickers(clean);
+        try { window.localStorage.setItem(storageKey(user), JSON.stringify(clean)); } catch { /* noop */ }
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
   }, [user]);
 
   const persist = (next) => {
@@ -42,6 +57,16 @@ export default function InicioWatchlist({ quotes = {}, onSelect }) {
     try {
       window.localStorage.setItem(storageKey(user), JSON.stringify(next));
     } catch { /* almacenamiento bloqueado */ }
+    if (user) {
+      fetch('/api/profile', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preferences: { watchlist: next } }),
+      })
+        .then((res) => { if (res.ok) invalidateCachedJson('/api/profile'); })
+        .catch(() => {});
+    }
   };
 
   const toggleTicker = (ticker) => {

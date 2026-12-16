@@ -16,6 +16,10 @@ export function peekCachedJson(key) {
   return entry ? entry.data : null;
 }
 
+export function invalidateCachedJson(key) {
+  store.delete(String(key));
+}
+
 export function isCacheFresh(key, ttlMs = 90_000) {
   const entry = store.get(key);
   if (!entry) return false;

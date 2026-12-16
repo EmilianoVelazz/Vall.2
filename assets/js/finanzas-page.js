@@ -388,11 +388,13 @@ var IMGS = ['/assets/img/fallback/finanzas.webp', '/assets/img/fallback/ganaderi
 
 var _fhImgPool    = [];
 var _assetDataCache = new Map();
-function fetchAssetData(ticker) {
-    if (_assetDataCache.has(ticker)) return _assetDataCache.get(ticker);
+var _assetBatchPending = new Map();
+var _assetBatchTimer = null;
+
+function fetchSingleAssetData(ticker) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
-    const promise = fetch(`/api/stock-history?ticker=${encodeURIComponent(ticker)}&interval=1d&range=5d`, { signal:controller.signal })
+    return fetch(`/api/stock-history?ticker=${encodeURIComponent(ticker)}&interval=1d&range=5d`, { credentials: 'include', signal: controller.signal })
         .then(r => {
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
             return r.json();
@@ -400,8 +402,64 @@ function fetchAssetData(ticker) {
         .then(data => data?.meta ? data : null)
         .catch(() => null)
         .finally(() => clearTimeout(timeout));
-    _assetDataCache.set(ticker, promise);
-    promise.then(data => { if (!data) _assetDataCache.delete(ticker); });
+}
+
+function flushAssetBatch() {
+    _assetBatchTimer = null;
+    if (!_assetBatchPending.size) return;
+    const entries = [..._assetBatchPending.entries()];
+    _assetBatchPending.clear();
+    const tickers = entries.map(([t]) => t);
+    if (tickers.length === 1) {
+        const [ticker, resolvers] = entries[0];
+        fetchSingleAssetData(ticker).then(data => {
+            if (!data) _assetDataCache.delete(ticker);
+            resolvers.forEach(fn => fn(data));
+        });
+        return;
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 16000);
+    fetch(`/api/stock-history/batch?tickers=${encodeURIComponent(tickers.join(','))}&interval=1d&range=5d`, { credentials: 'include', signal: controller.signal })
+        .then(r => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return r.json();
+        })
+        .then(payload => {
+            const results = payload?.results && typeof payload.results === 'object' ? payload.results : {};
+            entries.forEach(([ticker, resolvers]) => {
+                const raw = results[ticker] || results[ticker.toUpperCase()];
+                const data = raw?.meta ? raw : null;
+                if (!data) _assetDataCache.delete(ticker);
+                resolvers.forEach(fn => fn(data));
+            });
+        })
+        .catch(() => {
+            entries.forEach(([ticker, resolvers]) => {
+                fetchSingleAssetData(ticker).then(data => {
+                    if (!data) _assetDataCache.delete(ticker);
+                    resolvers.forEach(fn => fn(data));
+                });
+            });
+        })
+        .finally(() => clearTimeout(timeout));
+}
+
+function fetchAssetData(ticker) {
+    const key = String(ticker || '').trim();
+    if (!key) return Promise.resolve(null);
+    if (_assetDataCache.has(key)) return _assetDataCache.get(key);
+    const promise = new Promise(resolve => {
+        if (!_assetBatchPending.has(key)) _assetBatchPending.set(key, []);
+        _assetBatchPending.get(key).push(resolve);
+        if (_assetBatchPending.size >= 30) {
+            clearTimeout(_assetBatchTimer);
+            flushAssetBatch();
+        } else if (!_assetBatchTimer) {
+            _assetBatchTimer = setTimeout(flushAssetBatch, 25);
+        }
+    });
+    _assetDataCache.set(key, promise);
     return promise;
 }
 function isCacheValid(stored) {

@@ -792,20 +792,18 @@ const stockHistoryQuerySchema = z.object({
     range: z.string().trim().pipe(z.enum([...YAHOO_RANGES])).optional(),
 }).strict();
 
-router.get('/stock-history', verifyToken, validateRequest({ query: stockHistoryQuerySchema }), async (req, res) => {
-    const ticker   = req.validated.query.ticker;
-    const interval = req.validated.query.interval || '1d';
-    const range    = req.validated.query.range    || '1y';
+const STOCK_TICKER_RE = /^[A-Za-z0-9\-^.=]{1,20}$/;
+const stockHistoryBatchQuerySchema = z.object({
+    tickers: z.string().trim().min(1).max(900),
+    interval: z.string().trim().pipe(z.enum([...YAHOO_INTERVALS])).optional(),
+    range: z.string().trim().pipe(z.enum([...YAHOO_RANGES])).optional(),
+}).strict();
 
-    res.set('Cache-Control', 'public, s-maxage=900, stale-while-revalidate=1800');
-
+async function fetchStockHistoryPayload({ ticker, interval = '1d', range = '1y' }) {
     const key = `${ticker}_${interval}_${range}`;
     const hit = _stockCache.get(key);
-    if (hit && Date.now() - hit.ts < STOCK_TTL) return res.json(hit.data);
+    if (hit && Date.now() - hit.ts < STOCK_TTL) return { data: hit.data, preserved: false };
 
-    // Algunos horizontes extensos no son rangos nativos estables de Yahoo.
-    // Se construyen con fechas explícitas para que 20 años signifique 20 años,
-    // en lugar de degradar silenciosamente a "max" o a una ventana menor.
     let url;
     if (range === '3y' || range === '4y' || range === '20y') {
         const years   = Number.parseInt(range, 10);
@@ -839,10 +837,6 @@ router.get('/stock-history', verifyToken, validateRequest({ query: stockHistoryQ
                 const o = quote.open?.[i], h = quote.high?.[i],
                       l = quote.low?.[i],  c = quote.close?.[i];
                 if (o == null || h == null || l == null || c == null) return null;
-                // Yahoo entrega el volumen junto al resto de la vela y hasta ahora se
-                // descartaba, de modo que el cliente no tenía forma de mostrarlo.
-                // Puede venir nulo (es habitual en algunos índices): se deja como null
-                // para que la vista lo marque como no disponible en vez de inventarlo.
                 const v = quote.volume?.[i] ?? null;
                 if (isIntraday) return { time: t, open: o, high: h, low: l, close: c, volume: v };
                 const d  = new Date(t * 1000);
@@ -851,7 +845,7 @@ router.get('/stock-history', verifyToken, validateRequest({ query: stockHistoryQ
             }).filter(Boolean);
 
             const meta    = result.meta || {};
-            const payload = {
+            const built = {
                 candles,
                 stale:false,
                 source:'Yahoo Finance',
@@ -880,17 +874,60 @@ router.get('/stock-history', verifyToken, validateRequest({ query: stockHistoryQ
                 },
             };
 
-            _stockCache.set(key, { ts: Date.now(), data: payload });
-            return payload;
+            _stockCache.set(key, { ts: Date.now(), data: built });
+            return built;
         });
-        res.json(payload);
+        return { data: payload, preserved: false };
+    } catch (err) {
+        if (hit && Date.now() - hit.ts <= STOCK_MAX_STALE) {
+            return { data: { ...hit.data, stale: true }, preserved: true };
+        }
+        throw err;
+    }
+}
+
+router.get('/stock-history/batch', verifyToken, validateRequest({ query: stockHistoryBatchQuerySchema }), async (req, res) => {
+    const interval = req.validated.query.interval || '1d';
+    const range    = req.validated.query.range    || '5d';
+    const rawList  = req.validated.query.tickers.split(',').map(t => t.trim().toUpperCase()).filter(Boolean);
+    const tickers  = [...new Set(rawList.filter(t => STOCK_TICKER_RE.test(t)))].slice(0, 40);
+    if (!tickers.length) {
+        return res.status(400).json({ success: false, error: 'Se requiere al menos un ticker válido.' });
+    }
+
+    const results = {};
+    let idx = 0;
+    const worker = async () => {
+        while (idx < tickers.length) {
+            const sym = tickers[idx++];
+            try {
+                const { data } = await fetchStockHistoryPayload({ ticker: sym, interval, range });
+                results[sym] = data;
+            } catch {
+                results[sym] = null;
+            }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, tickers.length) }, worker));
+    res.set('Cache-Control', 'private, max-age=120');
+    res.json({ success: true, interval, range, count: tickers.length, results });
+});
+
+router.get('/stock-history', verifyToken, validateRequest({ query: stockHistoryQuerySchema }), async (req, res) => {
+    const ticker   = req.validated.query.ticker;
+    const interval = req.validated.query.interval || '1d';
+    const range    = req.validated.query.range    || '1y';
+
+    res.set('Cache-Control', 'public, s-maxage=900, stale-while-revalidate=1800');
+    try {
+        const { data, preserved } = await fetchStockHistoryPayload({ ticker, interval, range });
+        if (preserved) {
+            res.set('Cache-Control', 'no-store');
+            res.set('X-VALL-Data-Status', 'preserved');
+        }
+        res.json(data);
     } catch (err) {
         console.error('/api/stock-history error:', err.message);
-        if (hit && Date.now()-hit.ts<=STOCK_MAX_STALE) {
-            res.set('Cache-Control','no-store');
-            res.set('X-VALL-Data-Status','preserved');
-            return res.json({...hit.data,stale:true});
-        }
         if (err.code === 'UPSTREAM_BUSY') res.set('Retry-After', '5');
         res.status(err.code === 'UPSTREAM_BUSY' ? 503 : 502).json({ error: 'Cotización temporalmente no disponible.' });
     }

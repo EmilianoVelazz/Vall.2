@@ -1,0 +1,205 @@
+.ih-watchlist {
+  max-width: 1280px;
+  margin: 0 auto 2.25rem;
+  padding: 1.2rem 1.35rem;
+  border-radius: 18px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(10px);
+}
+
+.ih-watchlist-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.ih-watchlist-head h2 {
+  margin: 0.2rem 0 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.ih-watchlist-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.ih-wl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.48rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(30, 41, 59, 0.65);
+  color: #e2e8f0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.ih-wl-btn:hover {
+  border-color: rgba(148, 163, 184, 0.55);
+  background: rgba(51, 65, 85, 0.78);
+}
+
+.ih-wl-btn-orion {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(14, 116, 144, 0.28);
+  color: #bae6fd;
+}
+
+.ih-wl-btn-orion:hover {
+  border-color: rgba(56, 189, 248, 0.8);
+  background: rgba(14, 116, 144, 0.45);
+}
+
+.ih-watchlist-picker {
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  border: 1px dashed rgba(148, 163, 184, 0.28);
+  background: rgba(2, 6, 23, 0.35);
+}
+
+.ih-wl-picker-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.65rem;
+  font-size: 0.8rem;
+  color: #94a3b8;
+}
+
+.ih-wl-reset {
+  border: 0;
+  background: transparent;
+  color: #7dd3fc;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.ih-wl-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.ih-wl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.6);
+  color: #cbd5e1;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ih-wl-chip.active {
+  border-color: rgba(93, 204, 173, 0.65);
+  background: rgba(16, 185, 129, 0.16);
+  color: #ecfdf5;
+}
+
+.ih-wl-chip:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.ih-watchlist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 0.75rem;
+}
+
+.ih-wl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-top: 2px solid var(--wl-accent, #5dccad);
+  background: rgba(15, 23, 42, 0.65);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.ih-wl-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(148, 163, 184, 0.38);
+  background: rgba(30, 41, 59, 0.75);
+}
+
+.ih-wl-card-top,
+.ih-wl-card-val,
+.ih-wl-card-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ih-wl-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.88rem;
+}
+
+.ih-wl-name i {
+  color: var(--wl-accent, #5dccad);
+}
+
+.ih-wl-ticker {
+  font-size: 0.72rem;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.ih-wl-card-val {
+  font-variant-numeric: tabular-nums;
+}
+
+.ih-wl-card-val strong {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.ih-wl-card-val small {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.ih-wl-card-foot {
+  font-size: 0.74rem;
+  color: #94a3b8;
+}
+
+@media (max-width: 640px) {
+  .ih-watchlist {
+    padding: 1rem;
+    border-radius: 14px;
+  }
+
+  .ih-watchlist-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

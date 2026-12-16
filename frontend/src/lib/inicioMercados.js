@@ -32,7 +32,7 @@ export function normalizarCotizacion(payload) {
 }
 
 export async function cargarCotizacion(ticker, range, signal) {
-  const response = await fetch(`/api/stock-history?ticker=${encodeURIComponent(ticker)}&interval=1d&range=${range}`, { signal });
+  const response = await fetch(`/api/stock-history?ticker=${encodeURIComponent(ticker)}&interval=1d&range=${range}`, { credentials: 'include', signal });
   if (!response.ok) throw new Error('Fuente no disponible');
   return normalizarCotizacion(await response.json());
 }

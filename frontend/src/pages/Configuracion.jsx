@@ -362,8 +362,19 @@ export default function Configuracion() {
           throw new Error('Archivo JSON inválido para respaldo de planta.');
         }
         const key = email || 'default';
-        if (parsed.plantProfile && typeof parsed.plantProfile === 'object') {
-          window.localStorage.setItem(`vallnews:plant-profile:${key}`, JSON.stringify(parsed.plantProfile));
+        if (parsed.plantProfile && typeof parsed.plantProfile === 'object' && !Array.isArray(parsed.plantProfile)) {
+          const vol = Number(parsed.plantProfile.volumeTons);
+          const basis = Number(parsed.plantProfile.basisUsd);
+          const rawTiie = parsed.plantProfile.tiiePct;
+          const tiie = rawTiie == null || rawTiie === '' ? null : Number(rawTiie);
+          const validSpecies = new Set(['cerdo', 'res', 'pollo', 'huevo']);
+          const safeProfile = {
+            volumeTons: Number.isFinite(vol) ? Math.min(50000, Math.max(1, Math.round(vol))) : 50,
+            basisUsd: Number.isFinite(basis) ? Math.min(250, Math.max(0, Math.round(basis))) : 38,
+            tiiePct: tiie != null && Number.isFinite(tiie) ? Math.min(40, Math.max(0, Number(tiie.toFixed(2)))) : null,
+            selectedBtSpecies: validSpecies.has(parsed.plantProfile.selectedBtSpecies) ? parsed.plantProfile.selectedBtSpecies : 'res',
+          };
+          window.localStorage.setItem(`vallnews:plant-profile:${key}`, JSON.stringify(safeProfile));
         }
         if (parsed.thresholds && typeof parsed.thresholds === 'object') {
           writeMarginThresholds(key, parsed.thresholds);

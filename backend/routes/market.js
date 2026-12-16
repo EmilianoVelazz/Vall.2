@@ -109,6 +109,21 @@ const sniimHistoricoQuerySchema = z.object({
     days: z.coerce.number().int().refine(v => v === 30 || v === 90, 'days debe ser 30 o 90').optional(),
 });
 
+let _sniimCorpusCache = { sig: null, catalog: [] };
+
+function readLocalSniimCorpusCatalog() {
+    const { CACHE_DIR } = require('../lib/config');
+    const corpusPath = path.join(CACHE_DIR, 'protein-ml-training-corpus.json');
+    if (!fs.existsSync(corpusPath)) return [];
+    const st = fs.statSync(corpusPath);
+    const sig = `${st.mtimeMs}:${st.size}`;
+    if (_sniimCorpusCache.sig === sig) return _sniimCorpusCache.catalog;
+    const corpus = JSON.parse(fs.readFileSync(corpusPath, 'utf8'));
+    const catalog = Array.isArray(corpus?.seriesCatalog) ? corpus.seriesCatalog : [];
+    _sniimCorpusCache = { sig, catalog };
+    return catalog;
+}
+
 router.get('/sniim/historico', validateRequest({ query: sniimHistoricoQuerySchema }), async (req, res) => {
     const species = req.validated.query.species || 'all';
     const stateCode = req.validated.query.state || '';
@@ -118,11 +133,8 @@ router.get('/sniim/historico', validateRequest({ query: sniimHistoricoQuerySchem
     try {
         let stored;
         if (process.env.PROTEIN_ML_LOCAL_ONLY === 'true' && process.env.VALL_REPORT_STORAGE_LOCAL_ONLY === 'true') {
-            const { CACHE_DIR } = require('../lib/config');
-            const corpusPath = path.join(CACHE_DIR, 'protein-ml-training-corpus.json');
-            const corpus = fs.existsSync(corpusPath) ? JSON.parse(fs.readFileSync(corpusPath, 'utf8')) : { seriesCatalog: [] };
             const productBySpecies = { pollo: 'poultry', huevo: 'eggs' };
-            stored = (Array.isArray(corpus.seriesCatalog) ? corpus.seriesCatalog : [])
+            stored = readLocalSniimCorpusCatalog()
                 .filter(row => row.countryCode === 'MX' && row.stateCode === stateCode
                     && productsBySpecies[species].includes(productBySpecies[row.species])
                     && row.priceType !== 'reported_range' && /^SNIIM\b/i.test(String(row.source || '')))
@@ -780,7 +792,7 @@ const stockHistoryQuerySchema = z.object({
     range: z.string().trim().pipe(z.enum([...YAHOO_RANGES])).optional(),
 }).strict();
 
-router.get('/stock-history', validateRequest({ query: stockHistoryQuerySchema }), async (req, res) => {
+router.get('/stock-history', verifyToken, validateRequest({ query: stockHistoryQuerySchema }), async (req, res) => {
     const ticker   = req.validated.query.ticker;
     const interval = req.validated.query.interval || '1d';
     const range    = req.validated.query.range    || '1y';
@@ -1065,7 +1077,7 @@ async function marketRawNewsSnapshot() {
     return {articles:selected,source:sourceList(selected.map(item=>item.source)).join(' · ')};
 }
 
-async function marketNewsSnapshot(){const cutoff=new Date().toISOString(),data=await require('../lib/report-market-news').loadMarketNews({cutoff,other:reportDeadline(marketRawNewsSnapshot,5000).then(result=>result.articles).catch(()=>[])});return {articles:data.stories,source:[...new Set(data.stories.map(item=>item.source))].join(' · ')};}
+async function marketNewsSnapshot(){const cutoff=new Date().toISOString(),data=await require('../lib/report-market-news').loadMarketNews({cutoff,other:marketRawNewsSnapshot().then(result=>result.articles).catch(()=>[])});return {articles:data.stories,source:[...new Set(data.stories.map(item=>item.source))].join(' · ')};}
 
 function marketExecutiveDocument(report) {
     const metrics = (report.metrics || []).map(metric => `- **${metric.label}:** ${metric.value}${metric.change ? ` (${metric.change})` : ''}`).join('\n');

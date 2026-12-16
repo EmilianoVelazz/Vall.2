@@ -184,7 +184,7 @@ const usdaCropQuerySchema = z.object({
     commodity: z.string().trim().transform(v => v.toUpperCase()).pipe(z.enum([...ALLOWED_USDA_COMMODITIES])).optional(),
 });
 
-router.get('/usda/crop-progress', validateRequest({ query: usdaCropQuerySchema }), async (req, res) => {
+router.get('/usda/crop-progress', verifyToken, validateRequest({ query: usdaCropQuerySchema }), async (req, res) => {
     const commodity = req.validated.query.commodity || 'CORN';
     const cacheKey = `usda_cp_${commodity}`;
     const hit = _usdaCache.get(cacheKey);
@@ -424,7 +424,7 @@ router.get('/worldbank/commodity-prices', async (req, res) => {
 const _blsCache = new Map();
 const BLS_TTL = 24 * 60 * 60 * 1000;
 
-router.get('/bls/meat-prices', async (req, res) => {
+router.get('/bls/meat-prices', verifyToken, async (req, res) => {
     const cacheKey = 'bls_meat';
     const hit = _blsCache.get(cacheKey);
     if (hit && Date.now() - hit.ts < BLS_TTL) return res.json(hit.data);
@@ -657,7 +657,7 @@ const gdeltQuerySchema = z.object({
     maxrecords: z.coerce.number().int().min(1).max(75).optional(),
 });
 
-router.get('/gdelt', validateRequest({ query: gdeltQuerySchema }), async (req, res) => {
+router.get('/gdelt', verifyToken, validateRequest({ query: gdeltQuerySchema }), async (req, res) => {
     const query = req.validated.query.query;
     const mode = req.validated.query.mode || 'ArtList';
     const maxrecords = req.validated.query.maxrecords ?? 10;

@@ -15,10 +15,16 @@ const { getUpcomingMarketCatalysts } = require('./market-catalysts');
 const { loadCachedClosedLoopAudit } = require('../ml/protein-ml-closed-loop');
 
 const PROTEIN_ML_FILE = path.resolve(__dirname, '../cache/protein-ml-forecasts.json');
+let _proteinArtifactCache = { sig: null, data: null };
 
 function readProteinArtifact() {
     try {
-        return JSON.parse(fs.readFileSync(PROTEIN_ML_FILE, 'utf8'));
+        const st = fs.statSync(PROTEIN_ML_FILE);
+        const sig = `${st.mtimeMs}:${st.size}`;
+        if (_proteinArtifactCache.sig === sig) return _proteinArtifactCache.data;
+        const data = JSON.parse(fs.readFileSync(PROTEIN_ML_FILE, 'utf8'));
+        _proteinArtifactCache = { sig, data };
+        return data;
     } catch {
         return null;
     }

@@ -83,31 +83,54 @@ function readPlantProfile(email) {
   }
 }
 
+const VALID_BT_SPECIES = new Set(['cerdo', 'res', 'pollo', 'huevo']);
+
+function sanitizePlantProfile(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const vol = Number(parsed.volumeTons);
+  const basis = Number(parsed.basisUsd);
+  const tiie = parsed.tiiePct == null || parsed.tiiePct === '' ? null : Number(parsed.tiiePct);
+  return {
+    volumeTons: Number.isFinite(vol) ? Math.min(50000, Math.max(1, Math.round(vol))) : 50,
+    basisUsd: Number.isFinite(basis) ? Math.min(250, Math.max(0, Math.round(basis))) : 38,
+    tiiePct: tiie != null && Number.isFinite(tiie) ? Math.min(40, Math.max(0, Number(tiie.toFixed(2)))) : null,
+    selectedBtSpecies: VALID_BT_SPECIES.has(parsed.selectedBtSpecies) ? parsed.selectedBtSpecies : 'res',
+  };
+}
+
 export default function MarginIntelligenceSuite() {
   const navigate = useNavigate();
   const { user } = useAuth() || {};
   const accountEmail = typeof user === 'string' ? user : (user?.email || '');
-  const initialProfile = useMemo(() => readPlantProfile(accountEmail), [accountEmail]);
-  const [volumeTons, setVolumeTons] = useState(() => (Number.isFinite(initialProfile?.volumeTons) ? initialProfile.volumeTons : 50));
-  const [basisUsd, setBasisUsd] = useState(() => (Number.isFinite(initialProfile?.basisUsd) ? initialProfile.basisUsd : 38));
-  const [tiiePct, setTiiePct] = useState(() => (Number.isFinite(initialProfile?.tiiePct) ? initialProfile.tiiePct : null));
+  const initialProfile = useMemo(() => sanitizePlantProfile(readPlantProfile(accountEmail)), [accountEmail]);
+  const [volumeTons, setVolumeTons] = useState(() => initialProfile?.volumeTons ?? 50);
+  const [basisUsd, setBasisUsd] = useState(() => initialProfile?.basisUsd ?? 38);
+  const [tiiePct, setTiiePct] = useState(() => initialProfile?.tiiePct ?? null);
   const [selectedBtSpecies, setSelectedBtSpecies] = useState(() => initialProfile?.selectedBtSpecies || 'res');
+  const [hydratedAccount, setHydratedAccount] = useState(accountEmail);
   const [thresholds, setThresholds] = useState(() => readMarginThresholds(accountEmail));
   const [showAlertsPanel, setShowAlertsPanel] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    const nextProfile = sanitizePlantProfile(readPlantProfile(accountEmail));
+    setVolumeTons(nextProfile?.volumeTons ?? 50);
+    setBasisUsd(nextProfile?.basisUsd ?? 38);
+    setTiiePct(nextProfile?.tiiePct ?? null);
+    setSelectedBtSpecies(nextProfile?.selectedBtSpecies || 'res');
     setThresholds(readMarginThresholds(accountEmail));
+    setHydratedAccount(accountEmail);
   }, [accountEmail]);
 
   useEffect(() => {
+    if (hydratedAccount !== accountEmail) return;
     try {
       window.localStorage.setItem(
         `${PLANT_PROFILE_PREFIX}${accountEmail || 'default'}`,
         JSON.stringify({ volumeTons, basisUsd, tiiePct, selectedBtSpecies }),
       );
     } catch { /* ignore quota errors */ }
-  }, [accountEmail, volumeTons, basisUsd, tiiePct, selectedBtSpecies]);
+  }, [hydratedAccount, accountEmail, volumeTons, basisUsd, tiiePct, selectedBtSpecies]);
 
   const queryUrl = tiiePct != null
     ? `/api/livestock-margins?basis=${basisUsd}&tiie=${tiiePct}`

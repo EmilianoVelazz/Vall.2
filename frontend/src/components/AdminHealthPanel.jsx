@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './AdminHealthPanel.css';
 
 function fmtUptime(sec) {
@@ -13,24 +13,31 @@ export default function AdminHealthPanel() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const abortRef = useRef(null);
 
   const loadHealth = useCallback(async () => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/health?deep=1', { credentials: 'include' });
+      const res = await fetch('/api/health?deep=1', { credentials: 'include', signal: ctrl.signal });
       const json = await res.json();
+      if (ctrl.signal.aborted) return;
       if (!res.ok && !json?.status) throw new Error(json?.error || `HTTP ${res.status}`);
       setData(json);
     } catch (err) {
+      if (err?.name === 'AbortError' || ctrl.signal.aborted) return;
       setError(err.message || 'No se pudo consultar el diagnóstico operativo.');
     } finally {
-      setLoading(false);
+      if (!ctrl.signal.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     loadHealth();
+    return () => abortRef.current?.abort();
   }, [loadHealth]);
 
   const checks = data?.checks || {};
@@ -125,7 +132,7 @@ export default function AdminHealthPanel() {
                   {telemetry.topRoutes.map((r) => (
                     <div key={r.route} className="ahp-row">
                       <span className="ahp-mono">{r.route}</span>
-                      <strong className="ahp-mono">p50 {r.p50Ms}ms · p95 {r.p95Ms}ms ({r.count})</strong>
+                      <strong className="ahp-mono">p50 {r.p50Ms}ms · p95 {r.p95Ms}ms ({r.requests ?? r.count ?? 0})</strong>
                     </div>
                   ))}
                 </div>

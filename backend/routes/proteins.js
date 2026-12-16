@@ -6,6 +6,7 @@
 // ============================================================================
 
 const express = require('express');
+const { verifyToken } = require('./auth');
 const { z, validateRequest } = require('../lib/validate-request');
 const { apiTelemetry } = require('../lib/api-telemetry');
 
@@ -104,13 +105,18 @@ router.get('/livestock-margins', validateRequest({ query: livestockMarginsQueryS
     res.status(report.available ? 200 : 503).json(report);
 });
 
-router.get('/data-observatory', (req, res) => {
+router.get('/data-observatory', verifyToken, (req, res) => {
     const { buildDataObservatory } = require('../services/data-observatory-service');
     const report = buildDataObservatory();
-    res.set('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=900');
+    const isAdmin = req.user?.role === 'admin';
+    const workerSummary = isAdmin
+        ? report.worker
+        : (report.worker ? { status: report.worker.status || 'local_embedded' } : null);
+    res.set('Cache-Control', 'private, no-store');
     res.status(report.available ? 200 : 503).json({
         ...report,
-        apiTelemetry: apiTelemetry.snapshot({ limit: 12 }),
+        worker: workerSummary,
+        ...(isAdmin ? { apiTelemetry: apiTelemetry.snapshot({ limit: 12 }) } : {}),
     });
 });
 

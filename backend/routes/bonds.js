@@ -1,8 +1,30 @@
 'use strict';
 const express = require('express');
+const fs = require('node:fs');
+const path = require('node:path');
 const JSZip = require('jszip');
+const { verifyToken } = require('./auth');
 const { externalGet, yahooFetch, YF_UA } = require('../lib/http');
 const { z, validateRequest } = require('../lib/validate-request');
+
+const FIN_REPORTS_PATH = path.resolve(__dirname, '../cache/finance_executive_reports.json');
+let _finBondsSnapCache = { sig: null, list: [], generatedAt: null };
+
+function readFinanceBondsSnapshot() {
+    try {
+        if (!fs.existsSync(FIN_REPORTS_PATH)) return { list: [], generatedAt: null };
+        const st = fs.statSync(FIN_REPORTS_PATH);
+        const sig = `${st.mtimeMs}:${st.size}`;
+        if (_finBondsSnapCache.sig === sig) return _finBondsSnapCache;
+        const fin = JSON.parse(fs.readFileSync(FIN_REPORTS_PATH, 'utf8'));
+        const bondsRep = (fin.reports || []).find(r => r.key === 'bonds');
+        const list = Array.isArray(bondsRep?.sourceSnapshot?.bonds) ? bondsRep.sourceSnapshot.bonds : [];
+        _finBondsSnapCache = { sig, list, generatedAt: fin.generatedAt || null };
+        return _finBondsSnapCache;
+    } catch {
+        return { list: [], generatedAt: null };
+    }
+}
 
 const router = express.Router();
 const BANXICO_TOKEN = process.env.BANXICO_TOKEN || '';
@@ -223,7 +245,7 @@ const chinaBondQuerySchema = z.object({
     years: z.coerce.number().int().min(1).max(10).optional(),
 });
 
-router.get('/chinabond/history', validateRequest({ query: chinaBondQuerySchema }), async (req, res) => {
+router.get('/chinabond/history', verifyToken, validateRequest({ query: chinaBondQuerySchema }), async (req, res) => {
     const years = req.validated.query.years ?? 5;
     const hit = _chinaBondCache.get(years);
     if (hit && Date.now() - hit.ts < CHINA_BOND_TTL) return res.json(hit.data);
@@ -348,13 +370,8 @@ router.get('/bond-yields', async (req, res) => {
         // para Japón, Reino Unido, China, Brasil y Canadá en lugar de tasas fijas.
         const snapshotBond = (() => {
             try {
-                const fs = require('node:fs');
-                const path = require('node:path');
-                const finPath = path.resolve(__dirname, '../cache/finance_executive_reports.json');
-                if (!fs.existsSync(finPath)) return () => null;
-                const fin = JSON.parse(fs.readFileSync(finPath, 'utf8'));
-                const bondsRep = (fin.reports || []).find(r => r.key === 'bonds');
-                const list = Array.isArray(bondsRep?.sourceSnapshot?.bonds) ? bondsRep.sourceSnapshot.bonds : [];
+                const { list } = readFinanceBondsSnapshot();
+                if (!list.length) return () => null;
                 return (re) => {
                     const hit = list.find(b => re.test(String(b?.label || '')) && Number.isFinite(Number(b?.value)) && b?.unit !== 'pb');
                     if (!hit) return null;
@@ -513,13 +530,8 @@ router.get('/bond-spreads', async (req, res) => {
         // Respaldo verificado desde el corte de Informes Ejecutivos de Finanzas si el BCE no respondió completo.
         if (countries.length < 5) {
             try {
-                const fs = require('node:fs');
-                const path = require('node:path');
-                const finPath = path.resolve(__dirname, '../cache/finance_executive_reports.json');
-                if (fs.existsSync(finPath)) {
-                    const fin = JSON.parse(fs.readFileSync(finPath, 'utf8'));
-                    const bondsRep = (fin.reports || []).find(r => r.key === 'bonds');
-                    const snapBonds = Array.isArray(bondsRep?.sourceSnapshot?.bonds) ? bondsRep.sourceSnapshot.bonds : [];
+                const { list: snapBonds, generatedAt: snapGeneratedAt } = readFinanceBondsSnapshot();
+                if (snapBonds.length) {
                     const fallbackMap = [
                         ['DE', 'Alemania', '🇩🇪', /alemania|germany/i],
                         ['FR', 'Francia', '🇫🇷', /francia|france/i],
@@ -539,7 +551,7 @@ router.get('/bond-spreads', async (req, res) => {
                             const prev = Number.isFinite(Number(match.delta)) ? Number((val - Number(match.delta) / 100).toFixed(4)) : null;
                             countries.push({
                                 code, name, flag, yield: val, prev,
-                                period: match.date || String(fin.generatedAt || '').slice(0, 10),
+                                period: match.date || String(snapGeneratedAt || '').slice(0, 10),
                                 source: `${match.source || 'Corte verificado'} (caché ejecutivo)`,
                             });
                             existing.add(code);

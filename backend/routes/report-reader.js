@@ -5,6 +5,16 @@ const rateLimit = require('express-rate-limit');
 const { verifyToken } = require('./auth');
 const { ReportReaderAgent } = require('../ai/report-reader-agent');
 const { accountKey, createWorkGate, boundedJson } = require('../lib/resource-limits');
+const { z, validateRequest } = require('../lib/validate-request');
+
+const reportReaderBodySchema = z.object({
+    collection: z.string().max(40).nullish(),
+    key: z.string().max(80).nullish(),
+    historyId: z.string().max(120).nullish(),
+    userReportId: z.string().max(120).nullish(),
+    analysisPeriod: z.string().max(40).nullish(),
+    question: z.string().max(1000).nullish(),
+}).passthrough();
 
 function createReportReaderRouter({ agent = new ReportReaderAgent(), authenticate = verifyToken } = {}) {
     const router = express.Router();
@@ -33,16 +43,13 @@ function createReportReaderRouter({ agent = new ReportReaderAgent(), authenticat
         }
     });
 
-    router.post('/report-reader/read', readLimiter, boundedJson({ limit: '32kb' }), readWork(async (req, res) => {
+    router.post('/report-reader/read', readLimiter, boundedJson({ limit: '32kb' }), validateRequest({ body: reportReaderBodySchema, bodyError: 'La pregunta debe ser texto de hasta 1000 caracteres.' }), readWork(async (req, res) => {
         const controller = new AbortController();
         const abort = () => { if (!res.writableFinished) controller.abort(); };
         req.on('aborted', abort);
         res.on('close', abort);
         try {
-            const { collection, key, historyId, userReportId, analysisPeriod, question } = req.body || {};
-            if (question != null && (typeof question !== 'string' || question.length > 1000)) {
-                return res.status(400).json({ success: false, error: 'La pregunta debe ser texto de hasta 1000 caracteres.' });
-            }
+            const { collection, key, historyId, userReportId, analysisPeriod, question } = req.validated.body;
             const result = await agent.read({
                 collection,
                 key,

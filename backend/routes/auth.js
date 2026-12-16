@@ -498,7 +498,7 @@ router.get('/profile', verifyToken, async (req, res) => {
     }
 });
 
-const ALLOWED_PREFERENCE_KEYS = new Set(['executiveReports', 'businessProfile', 'reportLearning', 'orionModel', 'language', 'personal', 'theme', 'watchlist']);
+const ALLOWED_PREFERENCE_KEYS = new Set(['executiveReports', 'businessProfile', 'reportLearning', 'orionModel', 'language', 'personal', 'theme', 'watchlist', 'marginThresholds']);
 const PERSONAL_FIELDS = ['phone', 'organization', 'position', 'country'];
 
 function sanitizeProfilePreferences(rawIncoming, currentPersonal = {}) {
@@ -537,6 +537,25 @@ function sanitizeProfilePreferences(rawIncoming, currentPersonal = {}) {
                         .map(item => item.trim())
                         .filter(item => /^[A-Z0-9^.=_-]{1,16}$/i.test(item))
                 )].slice(0, 8);
+            }
+        } else if (key === 'marginThresholds') {
+            if (value && typeof value === 'object' && !Array.isArray(value)) {
+                const parseFloor = (raw) => {
+                    if (raw === '' || raw === null || raw === undefined) return null;
+                    const n = Number(raw);
+                    return Number.isFinite(n) && n >= 0 && n <= 10000 ? Number(n.toFixed(2)) : null;
+                };
+                const sp = value.speciesMinMargin && typeof value.speciesMinMargin === 'object' ? value.speciesMinMargin : {};
+                clean.marginThresholds = {
+                    speciesMinMargin: {
+                        res: parseFloor(sp.res),
+                        cerdo: parseFloor(sp.cerdo),
+                        pollo: parseFloor(sp.pollo),
+                        huevo: parseFloor(sp.huevo),
+                    },
+                    maxCornUsdTon: parseFloor(value.maxCornUsdTon),
+                    maxSoyUsdTon: parseFloor(value.maxSoyUsdTon),
+                };
             }
         }
     }

@@ -255,6 +255,34 @@ app.use('/api',require('./routes/report-library'));
 app.use('/api',require('./routes/morning-brief').router);
 app.use('/api', require('./routes/alerts'));
 
+const { z: zServer, validateRequest: validateServerRequest } = require('./lib/validate-request');
+const clientErrorLimiter = rateLimit({
+    keyGenerator: anonymousKey,
+    windowMs: 5 * 60 * 1000,
+    max: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, error: 'Límite de reportes alcanzado.' },
+});
+const clientErrorBodySchema = zServer.object({
+    message: zServer.string().trim().min(1).max(300),
+    path: zServer.string().trim().max(200).optional(),
+    moduleLoad: zServer.boolean().optional(),
+    stack: zServer.string().max(800).optional(),
+});
+app.post('/api/client-errors', clientErrorLimiter, validateServerRequest({ body: clientErrorBodySchema }), (req, res) => {
+    const payload = req.validated.body;
+    console.warn(JSON.stringify({
+        event: 'client_error',
+        ts: new Date().toISOString(),
+        requestId: req.requestId || null,
+        path: payload.path || null,
+        moduleLoad: Boolean(payload.moduleLoad),
+        message: payload.message,
+    }));
+    res.status(204).end();
+});
+
 // Vercel invoca esta ruta dos veces al día. CRON_SECRET viaja automáticamente
 // como Bearer token. Finanzas y México conservan cortes a las 06:00 y 14:00;
 // Mercados sólo renueva su edición cuando vence el corte del viernes a las 14:00.

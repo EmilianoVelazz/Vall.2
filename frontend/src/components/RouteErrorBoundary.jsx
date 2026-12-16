@@ -11,7 +11,24 @@ export default class RouteErrorBoundary extends Component {
   static getDerivedStateFromError(error) { return { failed: true, moduleLoad: isModuleLoadError(error) }; }
   componentDidCatch(error) {
     console.error('No se pudo cargar la sección:', error);
-    if (!isModuleLoadError(error) || window.navigator.onLine === false) return;
+    const moduleLoad = isModuleLoadError(error);
+    try {
+      if (window.navigator.onLine !== false) {
+        fetch('/api/client-errors', {
+          method: 'POST',
+          credentials: 'include',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: String(error?.message || 'Error de renderizado').slice(0, 300),
+            path: String(window.location?.pathname || '/').slice(0, 200),
+            moduleLoad,
+            stack: String(error?.stack || '').slice(0, 800),
+          }),
+        }).catch(() => {});
+      }
+    } catch { /* sin reporte en entornos aislados */ }
+    if (!moduleLoad || window.navigator.onLine === false) return;
     // React.lazy conserva el rechazo del módulo. Una recarga recupera el HTML
     // actual; el marcador limita los reintentos incluso si el archivo sigue caído.
     try {

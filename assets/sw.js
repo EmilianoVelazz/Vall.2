@@ -1,6 +1,6 @@
-// Service Worker ligero de VALLNews (PWA instalable)
+// Service Worker ligero de VALLNews (PWA instalable con respaldo offline del app shell)
 // Seguridad: nunca cachea /api/*, respuestas privadas ni peticiones no-GET.
-const CACHE_NAME = 'vallnews-shell-v1';
+const CACHE_NAME = 'vallnews-shell-v2';
 const STATIC_ASSETS = [
   '/assets/manifest.webmanifest',
   '/assets/img/brand/logo.png',
@@ -29,9 +29,36 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
-  if (!STATIC_ASSETS.includes(url.pathname)) return;
 
-  event.respondWith(
-    caches.match(request).then((cached) => cached || fetch(request)),
-  );
+  // Chunks con hash inmutable de Vite (/vn-app/*) y assets base: cache-first.
+  if (STATIC_ASSETS.includes(url.pathname) || url.pathname.startsWith('/vn-app/')) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+          }
+          return response;
+        });
+      }),
+    );
+    return;
+  }
+
+  // Navegación SPA: network-first con respaldo del último app shell guardado.
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy)).catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => caches.match('/index.html')),
+    );
+  }
 });

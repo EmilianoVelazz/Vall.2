@@ -4,6 +4,8 @@
 // /api/livestock-margins para mostrarse tanto en /mercados como en /inicio.
 // ============================================================================
 
+import { invalidateCachedJson } from './clientSWR.js';
+
 const STORAGE_PREFIX = 'vallnews:margin-thresholds:';
 
 export const DEFAULT_MARGIN_THRESHOLDS = Object.freeze({
@@ -56,6 +58,19 @@ export function writeMarginThresholds(accountEmail, thresholds) {
     }
   } catch { /* ignore storage quota errors */ }
   return normalized;
+}
+
+export function syncMarginThresholdsToProfile(thresholds) {
+  if (typeof fetch !== 'function') return;
+  const normalized = normalizeThresholds(thresholds);
+  fetch('/api/profile', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ preferences: { marginThresholds: normalized } }),
+  })
+    .then((res) => { if (res.ok) invalidateCachedJson('/api/profile'); })
+    .catch(() => {});
 }
 
 export function countActiveThresholds(thresholds) {

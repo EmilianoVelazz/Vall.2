@@ -9,6 +9,7 @@ import {
   evaluateMarginThresholds,
   readMarginThresholds,
   writeMarginThresholds,
+  syncMarginThresholdsToProfile,
 } from '../lib/marginThresholdAlerts.js';
 import './MarginIntelligenceSuite.css';
 
@@ -120,6 +121,18 @@ export default function MarginIntelligenceSuite() {
     setSelectedBtSpecies(nextProfile?.selectedBtSpecies || 'res');
     setThresholds(readMarginThresholds(accountEmail));
     setHydratedAccount(accountEmail);
+    if (!accountEmail) return undefined;
+    const ctrl = new AbortController();
+    fetchJsonSWR('/api/profile', { ttlMs: 60_000, credentials: 'include', signal: ctrl.signal })
+      .then((json) => {
+        if (ctrl.signal.aborted) return;
+        const remote = json?.profile?.preferences?.marginThresholds;
+        if (!remote || typeof remote !== 'object') return;
+        const merged = writeMarginThresholds(accountEmail, remote);
+        setThresholds(merged);
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
   }, [accountEmail]);
 
   useEffect(() => {
@@ -170,6 +183,7 @@ export default function MarginIntelligenceSuite() {
       },
     });
     setThresholds(next);
+    if (accountEmail) syncMarginThresholdsToProfile(next);
   };
 
   const updateGrainThreshold = (field, rawVal) => {
@@ -178,10 +192,13 @@ export default function MarginIntelligenceSuite() {
       [field]: rawVal === '' ? null : Number(rawVal),
     });
     setThresholds(next);
+    if (accountEmail) syncMarginThresholdsToProfile(next);
   };
 
   const clearThresholds = () => {
-    setThresholds(writeMarginThresholds(accountEmail, DEFAULT_MARGIN_THRESHOLDS));
+    const next = writeMarginThresholds(accountEmail, DEFAULT_MARGIN_THRESHOLDS);
+    setThresholds(next);
+    if (accountEmail) syncMarginThresholdsToProfile(next);
   };
 
   const activeBtEntry = useMemo(() => (

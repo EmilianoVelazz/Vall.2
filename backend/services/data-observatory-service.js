@@ -79,6 +79,9 @@ function round(v, d = 2) {
 function classifyProvider(series) {
     const sym = String(series?.symbol || '').toUpperCase();
     const src = String(series?.source || '');
+    if (sym.startsWith('MERCO-')) {
+        return { id: 'mercolleida_ref', name: 'Referencias históricas Mercolleida', region: series?.region || 'LATAM', cadence: 'reference', isReference: true };
+    }
     if (sym.startsWith('MX-SNIIM-') || /SNIIM/i.test(src)) {
         return { id: 'sniim', name: 'SNIIM · Secretaría de Economía', region: 'MX', cadence: 'daily' };
     }
@@ -184,6 +187,7 @@ function buildDataObservatory({ nowMs = Date.now(), corpus = null, proteinArtifa
                 name: provMeta.name,
                 region: provMeta.region,
                 cadence: provMeta.cadence,
+                isReference: Boolean(provMeta.isReference),
                 seriesCount: 0,
                 observations: 0,
                 freshSeries: 0,
@@ -226,7 +230,7 @@ function buildDataObservatory({ nowMs = Date.now(), corpus = null, proteinArtifa
     }).sort((a, b) => b.observations - a.observations);
 
     const freshnessAlerts = providers
-        .filter(p => p.status !== 'fresh' || p.slaBreached)
+        .filter(p => !p.isReference && (p.status !== 'fresh' || p.slaBreached))
         .map(p => ({
             providerId: p.id,
             providerName: p.name,
@@ -246,8 +250,10 @@ function buildDataObservatory({ nowMs = Date.now(), corpus = null, proteinArtifa
         }))
         .sort((a, b) => (a.severity === b.severity ? (b.ageDays ?? 0) - (a.ageDays ?? 0) : a.severity === 'critical' ? -1 : 1));
 
-    const totalFreshSeries = providers.reduce((sum, p) => sum + p.freshSeries, 0);
-    const freshnessScorePct = catalog.length ? round((totalFreshSeries / catalog.length) * 100, 1) : null;
+    const liveProviders = providers.filter(p => !p.isReference);
+    const totalLiveSeries = liveProviders.reduce((sum, p) => sum + p.seriesCount, 0);
+    const totalFreshSeries = liveProviders.reduce((sum, p) => sum + p.freshSeries, 0);
+    const freshnessScorePct = totalLiveSeries ? round((totalFreshSeries / totalLiveSeries) * 100, 1) : null;
 
     const activeForecasts = forecasts.filter(f => f.available);
     const allHorizons = activeForecasts.flatMap(f => Array.isArray(f.horizons) ? f.horizons : []);

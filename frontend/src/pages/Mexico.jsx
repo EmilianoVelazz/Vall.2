@@ -364,7 +364,8 @@ function MexicoLivestockTable({ firstSale }) {
     const quoteTs = /^\d{4}-\d{2}-\d{2}$/.test(quote.date || '') ? Date.parse(`${quote.date}T12:00:00Z`) : NaN;
     const isStale = Number.isFinite(quoteTs) && (Date.now() - quoteTs) / 86_400_000 > 30;
     const url=quote.sourceUrl || meta?.sourceUrl || quote.sourceUrls?.[0];
-    return <span className={`mxh-table-price ${quote.cadence === 'monthly' ? 'is-monthly' : ''} ${isAi ? 'is-ai' : ''} ${isStale ? 'is-stale' : ''}`} title={`${quote.source || meta?.source || 'Fuente conectada'} · ${period}`}><strong>${fmtNumber(quote.price)}</strong><small>{quote.unit || meta?.unit || 'MXN/kg'}</small><em>{period}{isStale ? ' · Rezago >30d' : ''}</em><small>{quote.level || meta?.level}</small>{/^https:\/\//.test(url || '')&&<a href={url} target="_blank" rel="noreferrer">{quote.source || meta?.source || 'Ver fuente'}</a>}{isAi && <i>Respaldo Gemini</i>}</span>;
+    const outlierTip = quote.outlier ? ` · ${quote.outlierReason || 'Precio fuera de banda estatal'}` : '';
+    return <span className={`mxh-table-price ${quote.cadence === 'monthly' ? 'is-monthly' : ''} ${isAi ? 'is-ai' : ''} ${isStale ? 'is-stale' : ''} ${quote.outlier ? 'is-outlier' : ''}`} title={`${quote.source || meta?.source || 'Fuente conectada'} · ${period}${outlierTip}`}><strong>${fmtNumber(quote.price)}</strong><small>{quote.unit || meta?.unit || 'MXN/kg'}</small><em>{period}{isStale ? ' · Rezago >30d' : ''}</em><small>{quote.level || meta?.level}</small>{/^https:\/\//.test(url || '')&&<a href={url} target="_blank" rel="noreferrer">{quote.source || meta?.source || 'Ver fuente'}</a>}{isAi && <i>Respaldo Gemini</i>}{quote.outlier && <i title={quote.outlierReason || 'Precio fuera de banda estatal'}>Atípico</i>}</span>;
   };
 
   return <section className="mxh-livestock-board" aria-labelledby="mxh-livestock-title">

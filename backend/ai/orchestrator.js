@@ -499,6 +499,7 @@ class AIOrchestrator {
         this.liveDataGrounder = liveDataGrounder;
         this.forecastBuilder = forecastBuilder;
         this.priceArchive = priceArchive;
+        this.evidenceCache = new Map();
     }
     isConfigured() { return this.provider.isConfigured(); }
 
@@ -876,6 +877,21 @@ class AIOrchestrator {
     }
 
     async prepareEvidenceContext({ message, history, context, plan, retrievalQuery, userKeyHash, directConversion, signal, onToolComplete = null }) {
+        const canCacheEvidence = process.env.NODE_ENV !== 'test'
+            && (!Array.isArray(history) || history.length === 0)
+            && !String(context || '').trim()
+            && !directConversion
+            && !signal?.aborted;
+        const cacheKey = canCacheEvidence
+            ? `${userKeyHash || 'public'}|${String(retrievalQuery || message || '').trim().toLowerCase().slice(0, 240)}|${plan?.mode || ''}|${plan?.intent || ''}`
+            : null;
+        if (cacheKey && this.evidenceCache.has(cacheKey)) {
+            const cached = this.evidenceCache.get(cacheKey);
+            if (Date.now() - cached.ts < 5 * 60 * 1000) {
+                return { ...cached.value, execution: { ...(cached.value.execution || {}), cacheHit: true } };
+            }
+            this.evidenceCache.delete(cacheKey);
+        }
         const fewShotPromise = getDynamicFewShotContext({ message: retrievalQuery || message, plan }).catch(() => '');
         const { values: [baseEvidence, conversion, liveData, statisticalModel, forecastAnalysis, reportEvidence, proteinMl], execution } = await this.collectEvidence({
             plan, retrievalQuery, userKeyHash, directConversion, signal,
@@ -908,7 +924,15 @@ class AIOrchestrator {
                 fewShotContext,
             ],
         });
-        return { evidence, conversion, liveData, statisticalModel, forecastAnalysis, reportEvidence, proteinMl, execution, enrichedContext };
+        const assembled = { evidence, conversion, liveData, statisticalModel, forecastAnalysis, reportEvidence, proteinMl, execution, enrichedContext };
+        if (cacheKey && !signal?.aborted && (evidence?.chunks?.length || liveData?.context || forecastAnalysis?.context || proteinMl?.context)) {
+            if (this.evidenceCache.size >= 32) {
+                const oldest = this.evidenceCache.keys().next().value;
+                if (oldest !== undefined) this.evidenceCache.delete(oldest);
+            }
+            this.evidenceCache.set(cacheKey, { ts: Date.now(), value: assembled });
+        }
+        return assembled;
     }
 
     async streamInternal({ message, history, context, mode = 'auto', tier = 'auto', modelProfile = null, onText, onStatus, attachments = [], userKeyHash = null, signal = null }) {
@@ -946,11 +970,6 @@ class AIOrchestrator {
             return { response, text, tier: 'flash', mode: 'quick', model: 'vall-fx-reference', evidenceCount: 1, citations: [], retrievalStrategy: 'live_fx_reference' };
         }
         const completedLabels = new Set();
-        // No construimos una regresión ni consultamos cotizaciones en vivo si
-        // la pregunta no lo requiere. Antes ambas tareas se ejecutaban en cada
-        // turno y el primer fragmento esperaba varias llamadas de red ajenas a
-        // una pregunta sencilla. El límite permite iniciar la respuesta con la
-        // evidencia disponible sin inventar datos ni bloquear la conversación.
         let { evidence, liveData, statisticalModel, forecastAnalysis, execution, enrichedContext } = await this.prepareEvidenceContext({
             message, history, context, plan, retrievalQuery, userKeyHash, directConversion, signal,
             onToolComplete(slot) {

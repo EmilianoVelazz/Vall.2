@@ -21,6 +21,6 @@ else mount();
 
 if ('serviceWorker' in navigator && window.isSecureContext) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/assets/sw.js').catch(() => {});
+    navigator.serviceWorker.register('/assets/sw.js', { scope: '/' }).catch(() => {});
   }, { once: true });
 }

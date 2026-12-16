@@ -213,9 +213,16 @@ async function buildHealthPayload({ deep = false } = {}) {
                     totalObservations: obs.totals.totalObservations ?? null,
                     activeModels: obs.totals.activeModels ?? null,
                     avgConformal80CoveragePct: obs.quality?.avgConformal80CoveragePct ?? null,
+                    freshnessScorePct: obs.quality?.freshnessScorePct ?? null,
+                    staleAlertCount: obs.quality?.staleAlertCount ?? 0,
+                    criticalAlertCount: obs.quality?.criticalAlertCount ?? 0,
+                    freshnessAlerts: Array.isArray(obs.freshnessAlerts) ? obs.freshnessAlerts.slice(0, 6) : [],
                     workerHeartbeat: obs.worker ? {
                         status: obs.worker.status || null,
-                        ageMinutes: obs.worker.ageMinutes ?? null,
+                        ageMinutes: obs.worker.ageSec != null
+                            ? Number((obs.worker.ageSec / 60).toFixed(1))
+                            : (obs.worker.ageMinutes ?? null),
+                        sharedVolume: Boolean(obs.worker.sharedVolume),
                     } : null,
                 };
             }

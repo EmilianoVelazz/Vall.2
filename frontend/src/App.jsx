@@ -148,23 +148,6 @@ export default function App() {
             target.focus({ preventScroll: false });
           }
         }}
-        style={{
-          position: 'fixed',
-          top: '-64px',
-          left: '16px',
-          zIndex: 10000,
-          padding: '10px 16px',
-          borderRadius: '8px',
-          background: '#0b1826',
-          color: '#f8fbff',
-          border: '2px solid #38bdf8',
-          fontWeight: 700,
-          fontSize: '13px',
-          textDecoration: 'none',
-          transition: 'top 0.15s ease',
-        }}
-        onFocus={(e) => { e.currentTarget.style.top = '12px'; }}
-        onBlur={(e) => { e.currentTarget.style.top = '-64px'; }}
       >
         Saltar al contenido principal
       </a>

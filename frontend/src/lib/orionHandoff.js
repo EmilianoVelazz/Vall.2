@@ -296,15 +296,37 @@ export function buildMarranasOrionHandoff({
 
 export const buildProteinOrionHandoff = buildMarranasOrionHandoff;
 
+function normalizeCreatedAt(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const asNumber = Number(value);
+    if (Number.isFinite(asNumber)) return asNumber;
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return Date.now();
+}
+
 /**
  * Writes the serialized report handoff to sessionStorage for consumption by `/orion`.
  */
 export function writeOrionReportHandoff(handoff, storage = safeSessionStorage()) {
-  if (!storage || !handoff || handoff.version !== 1 || !handoff.markdown || !handoff.prompt) return false;
+  if (!storage || !handoff || typeof handoff !== 'object') return false;
+  const version = handoff.version ?? 1;
+  const prompt = typeof handoff.prompt === 'string' ? handoff.prompt.trim() : '';
+  const rawMarkdown = typeof handoff.markdown === 'string' ? handoff.markdown.trim() : '';
+  const title = cleanInline(handoff.title || '', 180);
+  const markdown = rawMarkdown || (title && prompt ? `# ${title}\n\n${prompt}` : prompt);
+  if (version !== 1 || !markdown || !prompt) return false;
   try {
     storage.setItem(ORION_REPORT_HANDOFF_KEY, JSON.stringify({
       ...handoff,
-      createdAt: Number(handoff.createdAt || Date.now()),
+      version: 1,
+      title: title || handoff.title || 'Análisis enviado a ORION',
+      markdown: markdown.slice(0, 12_000),
+      prompt,
+      accountEmail: cleanInline(handoff.accountEmail || '', 240).toLowerCase(),
+      createdAt: normalizeCreatedAt(handoff.createdAt),
     }));
     return true;
   } catch {
@@ -330,7 +352,10 @@ export function consumeOrionReportHandoff(storage = safeSessionStorage(), { owne
     if (!parsed || parsed.version !== 1) return null;
     if (typeof parsed.markdown !== 'string' || !parsed.markdown.trim()) return null;
     if (typeof parsed.prompt !== 'string' || !parsed.prompt.trim()) return null;
-    const age = Date.now() - Number(parsed.createdAt || 0);
+    const createdAt = typeof parsed.createdAt === 'string' && !Number.isFinite(Number(parsed.createdAt))
+      ? Date.parse(parsed.createdAt)
+      : Number(parsed.createdAt || 0);
+    const age = Date.now() - createdAt;
     if (!Number.isFinite(age) || age < -60_000 || age > maxAgeMs) return null;
     const expectedOwner = cleanInline(owner, 240).toLowerCase();
     const handoffOwner = cleanInline(parsed.accountEmail, 240).toLowerCase();

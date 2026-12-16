@@ -144,6 +144,55 @@ function mean(values) {
     return usable.length ? usable.reduce((sum, value) => sum + value, 0) / usable.length : null;
 }
 
+function median(values) {
+    const sorted = values.filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
+    if (!sorted.length) return null;
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Detecta precios estatales atípicos (p. ej. rastros SNIIM que mezclan canal o
+ * corte dentro de una serie de ganado en pie) usando mediana + MAD y bandas
+ * relativas razonables. Marca cada registro atípico de forma transparente sin
+ * eliminar evidencia y entrega los registros limpios para promedios nacionales.
+ */
+function annotateStateOutliers(states, { minRatio = 0.55, maxRatio = 1.65, madMultiplier = 3.5 } = {}) {
+    const list = Array.isArray(states) ? states : [];
+    const prices = list.map((s) => s?.price).filter((p) => Number.isFinite(p) && p > 0);
+    if (prices.length < 5) {
+        return { states: list, cleanStates: list, outlierCount: 0, medianPrice: median(prices) };
+    }
+    const med = median(prices);
+    const deviations = prices.map((p) => Math.abs(p - med));
+    const mad = median(deviations) || 0;
+    const madSpread = mad > 0 ? mad * 1.4826 * madMultiplier : med * 0.45;
+    const lowBound = Math.max(med * minRatio, med - madSpread);
+    const highBound = Math.min(med * maxRatio, med + madSpread);
+
+    let outlierCount = 0;
+    const annotated = list.map((item) => {
+        const price = item?.price;
+        if (!Number.isFinite(price) || price <= 0) return item;
+        if (price < lowBound || price > highBound) {
+            outlierCount += 1;
+            return {
+                ...item,
+                outlier: true,
+                outlierReason: `Fuera de banda estatal (${lowBound.toFixed(1)}–${highBound.toFixed(1)} MXN/kg vs mediana ${med.toFixed(1)})`,
+            };
+        }
+        return item;
+    });
+    const cleanStates = annotated.filter((item) => !item?.outlier);
+    return {
+        states: annotated,
+        cleanStates: cleanStates.length ? cleanStates : annotated,
+        outlierCount,
+        medianPrice: med,
+    };
+}
+
 function stateFromText(value) {
     const clean = String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
     const prefix = clean.match(/^\s*([A-Z.]{2,15})\s*:/)?.[1]?.replace(/\./g, '');
@@ -451,8 +500,14 @@ async function fetchFirstSalePricesFresh() {
         requestAnnual('AVEPOLENT', year - 1).then((html) => parseAnnualMonthly(html, year - 1)).catch(() => ({ states: [] })),
     ]);
 
-    const completedPork = mergeStateCoverage(porkResult, sniimPorkDaily);
-    const porkPrice = completedPork.price ?? sniimPorkDaily.price ?? mean((completedPork.states || []).map((s) => s.price));
+    const rawCompletedPork = mergeStateCoverage(porkResult, sniimPorkDaily);
+    const porkOutliers = annotateStateOutliers(rawCompletedPork.states);
+    const completedPork = {
+        ...rawCompletedPork,
+        states: porkOutliers.states,
+        ...(porkOutliers.outlierCount ? { outlierCount: porkOutliers.outlierCount, medianStatePrice: porkOutliers.medianPrice } : {}),
+    };
+    const porkPrice = porkResult.price ?? mean(porkOutliers.cleanStates.map((s) => s.price)) ?? sniimPorkDaily.price;
     const hasPorkData = (completedPork.states || []).length > 0 || porkPrice != null;
     const porkLevel = hasPorkData && (!completedPork.level || completedPork.level === PORK_UNAVAILABLE.level)
         ? 'Ganado en pie · LAB rastro / referencia estatal'
@@ -466,7 +521,16 @@ async function fetchFirstSalePricesFresh() {
     const supplementalFor = (product) => ({
         states: (weeklySupplement.prices?.[product] || []).filter(state=>Object.hasOwn(MEXICO_STATES,state.stateCode) && Number.isFinite(state.price) && state.price>0 && /^\d{4}-\d{2}-\d{2}$/.test(state.date) && state.date<=new Date().toISOString().slice(0,10)),
     });
-    const completedBeef = mergeStateCoverage(beef, supplementalFor('beef'));
+    const rawCompletedBeef = mergeStateCoverage(beef, supplementalFor('beef'));
+    const beefOutliers = annotateStateOutliers(rawCompletedBeef.states);
+    const completedBeef = {
+        ...rawCompletedBeef,
+        price: beefOutliers.outlierCount
+            ? (mean(beefOutliers.cleanStates.map((s) => s.price)) ?? rawCompletedBeef.price)
+            : rawCompletedBeef.price,
+        states: beefOutliers.states,
+        ...(beefOutliers.outlierCount ? { outlierCount: beefOutliers.outlierCount, medianStatePrice: beefOutliers.medianPrice } : {}),
+    };
     const completedChicken = mergeStateCoverage(chicken, supplementalFor('chicken'));
 
     const data = {
@@ -518,4 +582,4 @@ async function getFirstSalePrices({force=false}={}) {
     return pendingFetch;
 }
 
-module.exports = { getFirstSalePrices };
+module.exports = { getFirstSalePrices, annotateStateOutliers };

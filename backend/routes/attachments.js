@@ -7,6 +7,13 @@ const { verifyToken } = require('./auth');
 const { accountKey, boundedJson } = require('../lib/resource-limits');
 const { createChatAttachmentStore } = require('../services/chat-attachment-store');
 const { xlsxToCsv } = require('../lib/xlsx-reader');
+const { z } = require('../lib/validate-request');
+
+const jsonAttachmentBodySchema = z.object({
+    name: z.string().max(260).optional(),
+    type: z.string().min(1).max(120),
+    dataUrl: z.string().min(1),
+});
 
 const router = express.Router();
 const attachments = createChatAttachmentStore();
@@ -88,9 +95,13 @@ router.post('/chat-attachments', verifyToken, uploadLimiter, parseAttachmentBody
         rawBuffer = req.body;
         base64 = rawBuffer.toString('base64');
     } else {
-        name = safeName(req.body?.name);
-        type = String(req.body?.type || '').toLowerCase().split(';')[0];
-        const dataUrl = String(req.body?.dataUrl || '');
+        const parsed = jsonAttachmentBodySchema.safeParse(req.body ?? {});
+        if (!parsed.success) {
+            return res.status(400).json({ success: false, error: 'Tipo de archivo no permitido.' });
+        }
+        name = safeName(parsed.data.name);
+        type = parsed.data.type.toLowerCase().split(';')[0];
+        const dataUrl = parsed.data.dataUrl;
         const match = dataUrl.match(/^data:([^;,]+);base64,([A-Za-z0-9+/=\r\n]+)$/);
         if (!ALLOWED_TYPES.has(type) || !match || match[1].toLowerCase() !== type) {
             return res.status(400).json({ success: false, error: 'Tipo de archivo no permitido.' });

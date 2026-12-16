@@ -5,10 +5,17 @@ const {createBillingStore}=require('../services/billing-store');
 const {createBillingProvider}=require('../services/billing-provider');
 const catalog=require('../../shared/billing-plans.json');
 const {mutationOriginGuard,originPolicy}=require('../lib/request-security');
+const {z,validateRequest}=require('../lib/validate-request');
 const ID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const DEMO_CARDS={visa:{brand:'visa',last4:'4242',scenario:'approved',label:'Visa · crédito · aprobada'},mastercard:{brand:'mastercard',last4:'4444',scenario:'approved',label:'Mastercard · débito · aprobada'},declined:{brand:'visa',last4:'0002',scenario:'declined',label:'Visa · pago rechazado'},authentication:{brand:'visa',last4:'3155',scenario:'requires_action',label:'Visa · requiere autenticación'}};
+const DEMO_CARD_IDS=Object.keys(DEMO_CARDS);
+const PLAN_IDS=catalog.plans.map(p=>p.id);
+const demoMethodBodySchema=z.strictObject({card:z.enum(DEMO_CARD_IDS),consent:z.literal(true)});
+const simulateBodySchema=z.strictObject({planId:z.enum(PLAN_IDS),methodId:z.string().regex(ID),idempotencyKey:z.string().regex(ID)});
+const removeMethodBodySchema=z.strictObject({id:z.string().regex(ID)});
+const stripeSetupBodySchema=z.strictObject({consent:z.literal(true)});
+const stripeCompleteBodySchema=z.strictObject({sessionId:z.string().regex(/^cs_test_[A-Za-z0-9]+$/)});
 function fail(message,status=400){return Object.assign(Error(message),{status});}
-function only(body,allowed){if(!body||Array.isArray(body)||typeof body!=='object'||Object.keys(body).some(k=>!allowed.includes(k)))throw fail('La solicitud contiene campos no permitidos. No envíes números de tarjeta ni códigos de seguridad.');}
 const safeMethod=r=>({id:r.id,provider:r.provider,brand:r.brand,last4:r.last4,expMonth:r.exp_month,expYear:r.exp_year,createdAt:r.created_at,scenario:r.scenario});
 const safeSimulation=r=>({id:r.id,planId:r.plan_id,amount:r.amount,currency:r.currency,status:r.status,brand:r.brand,last4:r.last4,createdAt:r.created_at,simulated:true});
 function createBillingRouter({authenticate=verifyToken,store=createBillingStore(),provider=createBillingProvider()}={}){
@@ -24,10 +31,10 @@ function createBillingRouter({authenticate=verifyToken,store=createBillingStore(
   const [methods,history]=await Promise.all([store.list('billing_payment_methods',req.billingOwner),store.list('billing_simulations',req.billingOwner)]);
   res.json({success:true,accountEmail:req.user.email,mode:'simulation',storage:store.mode==='database'?'dokploy':'local',currency:catalog.currency,interval:catalog.interval,plans:catalog.plans,demoCards:Object.entries(DEMO_CARDS).map(([id,c])=>({id,...c})),stripeTestReady:provider.ready(),methods:methods.map(safeMethod),history:history.slice(0,50).map(safeSimulation)});
  }));
- router.post('/demo-methods',handle(async(req,res)=>{only(req.body,['card','consent']);const card=typeof req.body.card==='string'&&Object.hasOwn(DEMO_CARDS,req.body.card)?DEMO_CARDS[req.body.card]:null;if(!card||req.body.consent!==true)throw fail('Selecciona una tarjeta ficticia y confirma el guardado de prueba.');const saved=await saveMethod(req.billingOwner,{provider:'demo',provider_ref:'demo_'+req.body.card,brand:card.brand,last4:card.last4,scenario:card.scenario,exp_month:12,exp_year:Math.max(2035,new Date().getUTCFullYear()+2)});res.status(201).json({success:true,method:safeMethod(saved)});}));
- router.post('/simulate',handle(async(req,res)=>{
-  only(req.body,['planId','methodId','idempotencyKey']);const {planId,methodId,idempotencyKey}=req.body,plan=catalog.plans.find(p=>p.id===planId);
-  if(!plan||typeof methodId!=='string'||!ID.test(methodId)||typeof idempotencyKey!=='string'||!ID.test(idempotencyKey))throw fail('Selecciona un plan y método de prueba válidos.');
+ router.post('/demo-methods',validateRequest({body:demoMethodBodySchema,bodyError:'Selecciona una tarjeta ficticia, confirma el guardado de prueba y no envíes números de tarjeta ni códigos de seguridad.'}),handle(async(req,res)=>{const {card:cardKey}=req.validated.body;const card=DEMO_CARDS[cardKey];const saved=await saveMethod(req.billingOwner,{provider:'demo',provider_ref:'demo_'+cardKey,brand:card.brand,last4:card.last4,scenario:card.scenario,exp_month:12,exp_year:Math.max(2035,new Date().getUTCFullYear()+2)});res.status(201).json({success:true,method:safeMethod(saved)});}));
+ router.post('/simulate',validateRequest({body:simulateBodySchema,bodyError:'Selecciona un plan y método de prueba válidos sin campos adicionales.'}),handle(async(req,res)=>{
+  const {planId,methodId,idempotencyKey}=req.validated.body,plan=catalog.plans.find(p=>p.id===planId);
+  if(!plan)throw fail('Selecciona un plan y método de prueba válidos.');
   const digest=crypto.createHash('sha256').update(planId+'|'+methodId).digest('hex'),prior=(await store.list('billing_simulations',req.billingOwner,{idempotency_key:idempotencyKey}))[0];
   if(prior){if(prior.request_digest!==digest)throw fail('Este intento ya se utilizó para otra simulación.',409);return res.json({success:true,simulation:safeSimulation(prior)});}
   const method=(await store.list('billing_payment_methods',req.billingOwner,{id:methodId}))[0];if(!method)throw fail('El método no está disponible para tu cuenta.',404);
@@ -35,9 +42,9 @@ function createBillingRouter({authenticate=verifyToken,store=createBillingStore(
   let saved;try{saved=await store.insert('billing_simulations',req.billingOwner,value);}catch(error){if(error.code!=='BILLING_CONFLICT')throw error;saved=(await store.list('billing_simulations',req.billingOwner,{idempotency_key:idempotencyKey}))[0];if(!saved||saved.request_digest!==digest)throw fail('El intento cambió durante la simulación.',409);}
   res.json({success:true,simulation:safeSimulation(saved)});
  }));
- router.post('/remove-method',handle(async(req,res)=>{only(req.body,['id']);if(typeof req.body.id!=='string'||!ID.test(req.body.id))throw fail('El método no es válido.');const row=(await store.list('billing_payment_methods',req.billingOwner,{id:req.body.id}))[0];if(!row)throw fail('El método no está disponible para tu cuenta.',404);if(row.provider==='stripe_test'){const account=(await store.list('billing_accounts',req.billingOwner))[0];if(!account)throw fail('No se pudo verificar el método.',503);await provider.detach(account.stripe_customer_id,row.provider_ref);}await store.remove(req.billingOwner,row.id);res.json({success:true});}));
- router.post('/stripe/setup',handle(async(req,res)=>{only(req.body,['consent']);if(req.body.consent!==true)throw fail('Confirma que deseas guardar el método de prueba en Stripe.');res.json({success:true,url:await provider.setup(req.billingOwner,await customer(req.billingOwner))});}));
- router.post('/stripe/complete',handle(async(req,res)=>{only(req.body,['sessionId']);if(typeof req.body.sessionId!=='string'||!/^cs_test_[A-Za-z0-9]+$/.test(req.body.sessionId))throw fail('La sesión de pruebas no es válida.');const account=(await store.list('billing_accounts',req.billingOwner))[0];if(!account)throw fail('No existe una sesión de pruebas para tu cuenta.',404);const card=await provider.complete(req.billingOwner,account.stripe_customer_id,req.body.sessionId);const saved=await saveMethod(req.billingOwner,{provider:'stripe_test',...card});res.json({success:true,method:safeMethod(saved)});}));
+ router.post('/remove-method',validateRequest({body:removeMethodBodySchema,bodyError:'El método no es válido.'}),handle(async(req,res)=>{const {id}=req.validated.body;const row=(await store.list('billing_payment_methods',req.billingOwner,{id}))[0];if(!row)throw fail('El método no está disponible para tu cuenta.',404);if(row.provider==='stripe_test'){const account=(await store.list('billing_accounts',req.billingOwner))[0];if(!account)throw fail('No se pudo verificar el método.',503);await provider.detach(account.stripe_customer_id,row.provider_ref);}await store.remove(req.billingOwner,row.id);res.json({success:true});}));
+ router.post('/stripe/setup',validateRequest({body:stripeSetupBodySchema,bodyError:'Confirma que deseas guardar el método de prueba en Stripe.'}),handle(async(req,res)=>{res.json({success:true,url:await provider.setup(req.billingOwner,await customer(req.billingOwner))});}));
+ router.post('/stripe/complete',validateRequest({body:stripeCompleteBodySchema,bodyError:'La sesión de pruebas no es válida.'}),handle(async(req,res)=>{const {sessionId}=req.validated.body;const account=(await store.list('billing_accounts',req.billingOwner))[0];if(!account)throw fail('No existe una sesión de pruebas para tu cuenta.',404);const card=await provider.complete(req.billingOwner,account.stripe_customer_id,sessionId);const saved=await saveMethod(req.billingOwner,{provider:'stripe_test',...card});res.json({success:true,method:safeMethod(saved)});}));
  return router;
 }
 module.exports={createBillingRouter};

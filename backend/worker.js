@@ -30,21 +30,31 @@ const jobs = startBackgroundJobs({
     isServerless: false,
 });
 
-// Heartbeat estructurado para healthchecks de Docker/Dokploy sin abrir puerto HTTP.
-const HEARTBEAT_FILE = path.join(os.tmpdir(), 'vallnews-worker.heartbeat');
+// Heartbeat estructurado en volumen compartido (backend/cache) para que tanto
+// el healthcheck de Dokploy como vallnews-web puedan leer el estado real del worker.
+const SHARED_HEARTBEAT_FILE = path.join(__dirname, 'cache', 'worker.heartbeat');
+const FALLBACK_HEARTBEAT_FILE = path.join(os.tmpdir(), 'vallnews-worker.heartbeat');
+let activeHeartbeatFile = SHARED_HEARTBEAT_FILE;
 const startedAt = Date.now();
 let shuttingDown = false;
 const touchHeartbeat = () => {
+    const payload = JSON.stringify({
+        status: shuttingDown ? 'stopping' : 'ok',
+        ts: Date.now(),
+        pid: process.pid,
+        uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+        rssMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+    });
     try {
-        const payload = JSON.stringify({
-            status: shuttingDown ? 'stopping' : 'ok',
-            ts: Date.now(),
-            pid: process.pid,
-            uptimeSec: Math.round((Date.now() - startedAt) / 1000),
-            rssMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
-        });
-        fs.writeFileSync(HEARTBEAT_FILE, payload);
-    } catch { /* ignorar */ }
+        fs.mkdirSync(path.dirname(SHARED_HEARTBEAT_FILE), { recursive: true });
+        fs.writeFileSync(SHARED_HEARTBEAT_FILE, payload);
+        activeHeartbeatFile = SHARED_HEARTBEAT_FILE;
+    } catch {
+        try {
+            fs.writeFileSync(FALLBACK_HEARTBEAT_FILE, payload);
+            activeHeartbeatFile = FALLBACK_HEARTBEAT_FILE;
+        } catch { /* ignorar */ }
+    }
 };
 touchHeartbeat();
 const keepAlive = setInterval(touchHeartbeat, 30 * 1000);
@@ -55,7 +65,7 @@ function shutdown(signal) {
     console.log(`\n  [worker-shutdown] Recibida señal ${signal}; deteniendo trabajos en segundo plano...`);
     clearInterval(keepAlive);
     jobs.stop();
-    try { fs.unlinkSync(HEARTBEAT_FILE); } catch { /* ignorar */ }
+    try { fs.unlinkSync(activeHeartbeatFile); } catch { /* ignorar */ }
     require('./lib/database-connection').closeDatabasePool().finally(() => {
         console.log('  [worker-shutdown] Worker y pool BD detenidos limpiamente.');
         process.exit(0);

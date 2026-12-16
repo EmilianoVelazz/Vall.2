@@ -10,6 +10,54 @@ const profileStore = require('../services/user-profile-store');
 const {sessionIdentity,sessionRevocations}=require('../services/session-revocations');
 const { accountKey, anonymousKey } = require('../lib/resource-limits');
 const { hasBearerSecret, safeSecretEqual } = require('../lib/request-security');
+const { z, validateRequest } = require('../lib/validate-request');
+
+const UUID_RE = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const ADMIN_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const bcryptPasswordSchema = z.string()
+    .min(8, 'La contraseña debe tener al menos 8 caracteres y hasta 72 bytes.')
+    .refine(v => Buffer.byteLength(v, 'utf8') <= 72, 'La contraseña admite hasta 72 bytes.');
+
+const loginBodySchema = z.object({
+    email: z.string()
+        .refine(v => v.trim().length > 0, 'Credenciales requeridas.')
+        .refine(v => v.length <= 254, 'Credenciales demasiado largas.'),
+    password: z.string()
+        .min(1, 'Credenciales requeridas.')
+        .refine(v => Buffer.byteLength(v, 'utf8') <= 72, 'Credenciales demasiado largas.'),
+});
+
+const profileIdParamsSchema = z.object({
+    id: z.string().regex(UUID_RE, 'Perfil inválido.'),
+});
+
+const adminCreateProfileBodySchema = z.object({
+    email: z.string().trim().toLowerCase().min(1).max(120).regex(ADMIN_EMAIL_RE, 'Escribe un correo electrónico válido.'),
+    displayName: z.string().optional(),
+    password: bcryptPasswordSchema,
+});
+
+const adminProfileStatusBodySchema = z.object({
+    active: z.boolean(),
+});
+
+const adminProfilePasswordBodySchema = z.object({
+    newPassword: bcryptPasswordSchema,
+});
+
+const profileUpdateBodySchema = z.object({
+    displayName: z.string().max(160).nullish(),
+    preferences: z.record(z.string(), z.unknown()).nullish(),
+    trainingOptIn: z.boolean().nullish(),
+}).passthrough();
+
+const changePasswordBodySchema = z.object({
+    currentPassword: z.string().min(1, 'Faltan campos requeridos.').refine(v => Buffer.byteLength(v, 'utf8') <= 72, 'La contraseña admite hasta 72 bytes.'),
+    newPassword: z.string()
+        .min(1, 'Faltan campos requeridos.')
+        .refine(v => v.trim().length >= 8, 'La contraseña debe tener al menos 8 caracteres.')
+        .refine(v => Buffer.byteLength(v, 'utf8') <= 72, 'La contraseña admite hasta 72 bytes.'),
+});
 
 const router = express.Router();
 
@@ -265,13 +313,9 @@ const passwordLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 8,
 
 // ── Rutas ─────────────────────────────────────────────────────────────────────
 
-router.post('/login', loginLimiter, async (req, res) => {
+router.post('/login', loginLimiter, validateRequest({ body: loginBodySchema, bodyError: 'Credenciales requeridas.' }), async (req, res) => {
     try {
-        const { email, password } = req.body || {};
-        if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password)
-            return res.status(400).json({ success: false, error: 'Credenciales requeridas.' });
-        if (email.length > 254 || Buffer.byteLength(password, 'utf8') > 72)
-            return res.status(400).json({ success: false, error: 'Credenciales demasiado largas.' });
+        const { email, password } = req.validated.body;
 
         const normalizedEmail = String(email).trim().toLowerCase();
         const credentials = configuredCredentials();
@@ -379,19 +423,11 @@ router.get('/admin/profiles',verifyToken,requireProfileAdmin,async(req,res)=>{
     catch {res.status(503).json({success:false,error:'No se pudieron cargar los perfiles.'});}
 });
 
-const ADMIN_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-
-router.post('/admin/profiles', verifyToken, requireProfileAdmin, passwordLimiter, express.json({ limit: '8kb' }), async (req, res) => {
+router.post('/admin/profiles', verifyToken, requireProfileAdmin, passwordLimiter, express.json({ limit: '8kb' }), validateRequest({ body: adminCreateProfileBodySchema }), async (req, res) => {
     try {
-        const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-        const displayName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 80) : '';
-        const password = req.body?.password;
-        if (!rawEmail || rawEmail.length > 120 || !ADMIN_EMAIL_RE.test(rawEmail)) {
-            return res.status(400).json({ success: false, error: 'Escribe un correo electrónico válido.' });
-        }
-        if (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) {
-            return res.status(400).json({ success: false, error: 'La contraseña debe tener al menos 8 caracteres y hasta 72 bytes.' });
-        }
+        const rawEmail = req.validated.body.email;
+        const displayName = typeof req.validated.body.displayName === 'string' ? req.validated.body.displayName.trim().slice(0, 80) : '';
+        const password = req.validated.body.password;
         const existing = await profileStore.findByEmail(rawEmail);
         if (existing) {
             return res.status(409).json({ success: false, error: 'Ya existe un perfil registrado con ese correo.' });
@@ -420,20 +456,14 @@ router.post('/admin/profiles', verifyToken, requireProfileAdmin, passwordLimiter
     }
 });
 
-router.post('/admin/profiles/:id/status', verifyToken, requireProfileAdmin, express.json({ limit: '4kb' }), async (req, res) => {
+router.post('/admin/profiles/:id/status', verifyToken, requireProfileAdmin, express.json({ limit: '4kb' }), validateRequest({ params: profileIdParamsSchema, body: adminProfileStatusBodySchema }), async (req, res) => {
     try {
-        if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(req.params.id)) {
-            return res.status(400).json({ success: false, error: 'Perfil inválido.' });
-        }
-        if (typeof req.body?.active !== 'boolean') {
-            return res.status(400).json({ success: false, error: 'Indica si la cuenta debe quedar activa o inactiva.' });
-        }
-        const target = await profileStore.findById(req.params.id);
+        const target = await profileStore.findById(req.validated.params.id);
         if (!target) return res.status(404).json({ success: false, error: 'Perfil no encontrado.' });
         if (target.role === 'admin') {
             return res.status(409).json({ success: false, error: 'No se puede desactivar la cuenta de administrador principal.' });
         }
-        const updated = await profileStore.setProfileActive(target.id, req.body.active);
+        const updated = await profileStore.setProfileActive(target.id, req.validated.body.active);
         invalidateProfileCache(target.id);
         res.json({
             success: true,
@@ -444,12 +474,10 @@ router.post('/admin/profiles/:id/status', verifyToken, requireProfileAdmin, expr
     }
 });
 
-router.post('/admin/profiles/:id/password',verifyToken,requireProfileAdmin,passwordLimiter,async(req,res)=>{
+router.post('/admin/profiles/:id/password',verifyToken,requireProfileAdmin,passwordLimiter,validateRequest({params:profileIdParamsSchema,body:adminProfilePasswordBodySchema}),async(req,res)=>{
     try {
-        if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(req.params.id)) return res.status(400).json({success:false,error:'Perfil inválido.'});
-        const password=req.body?.newPassword;
-        if(typeof password!=='string'||password.length<8||Buffer.byteLength(password,'utf8')>72) return res.status(400).json({success:false,error:'Usa al menos 8 caracteres y hasta 72 bytes.'});
-        const target=await profileStore.findById(req.params.id);
+        const password=req.validated.body.newPassword;
+        const target=await profileStore.findById(req.validated.params.id);
         if(!target) return res.status(404).json({success:false,error:'Perfil no encontrado.'});
         if(target.role==='admin') return res.status(409).json({success:false,error:'La contraseña del administrador se gestiona desde la configuración segura del despliegue.'});
         await profileStore.updatePassword(target.id,await bcrypt.hash(password,12));invalidateProfileCache(target.id);
@@ -506,17 +534,18 @@ function sanitizeProfilePreferences(rawIncoming, currentPersonal = {}) {
     return clean;
 }
 
-router.post('/profile', verifyToken, express.json({ limit: '16kb' }), async (req, res) => {
+router.post('/profile', verifyToken, express.json({ limit: '16kb' }), validateRequest({ body: profileUpdateBodySchema }), async (req, res) => {
     try {
         const current = await sessionProfile(req.user);
         if (!current || !current.active) return res.status(404).json({ success: false, error: 'Perfil no encontrado.' });
-        const patch = sanitizeProfilePreferences(req.body?.preferences, current.preferences?.personal);
+        const body = req.validated.body;
+        const patch = sanitizeProfilePreferences(body.preferences, current.preferences?.personal);
         const preferences = { ...(current.preferences || {}), ...patch };
         const updated = await profileStore.updateProfile(current.id, {
-            displayName: typeof req.body?.displayName === 'string' ? req.body.displayName : current.displayName,
+            displayName: typeof body.displayName === 'string' ? body.displayName : current.displayName,
             preferences,
             preferencePatch: patch,
-            trainingOptIn: typeof req.body?.trainingOptIn === 'boolean' ? req.body.trainingOptIn : current.trainingOptIn,
+            trainingOptIn: typeof body.trainingOptIn === 'boolean' ? body.trainingOptIn : current.trainingOptIn,
         });
         invalidateProfileCache(current.id);
         res.json({ success: true, profile: { email: updated.email, role: updated.role, displayName: updated.displayName, preferences: updated.preferences, trainingOptIn: updated.trainingOptIn } });
@@ -527,15 +556,9 @@ router.post('/profile', verifyToken, express.json({ limit: '16kb' }), async (req
     }
 });
 
-router.post('/change-password', verifyToken, passwordLimiter, async (req, res) => {
+router.post('/change-password', verifyToken, passwordLimiter, validateRequest({ body: changePasswordBodySchema }), async (req, res) => {
     try {
-        const { currentPassword, newPassword } = req.body || {};
-        if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword)
-            return res.status(400).json({ success: false, error: 'Faltan campos requeridos.' });
-        if (newPassword.trim().length < 8)
-            return res.status(400).json({ success: false, error: 'La contraseña debe tener al menos 8 caracteres.' });
-        if (Buffer.byteLength(currentPassword, 'utf8') > 72 || Buffer.byteLength(newPassword, 'utf8') > 72)
-            return res.status(400).json({ success: false, error: 'La contraseña admite hasta 72 bytes.' });
+        const { currentPassword, newPassword } = req.validated.body;
 
         const credentials = configuredCredentials();
         const isAdmin = req.user.role === 'admin' && safeCompare(String(req.user.email).toLowerCase(), credentials.email.toLowerCase());

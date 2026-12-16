@@ -16,7 +16,14 @@ function formatIssues(error) {
     }));
 }
 
-function validateRequest({ query = null, body = null, params = null } = {}) {
+function validateRequest({
+    query = null,
+    body = null,
+    params = null,
+    queryError = 'Parámetros de consulta inválidos.',
+    bodyError = 'Cuerpo de solicitud inválido.',
+    paramsError = 'Parámetros de ruta inválidos.',
+} = {}) {
     return (req, res, next) => {
         const validated = { query: req.query, body: req.body, params: req.params };
 
@@ -24,7 +31,8 @@ function validateRequest({ query = null, body = null, params = null } = {}) {
             const parsed = params.safeParse(req.params || {});
             if (!parsed.success) {
                 return res.status(400).json({
-                    error: 'Parámetros de ruta inválidos.',
+                    success: false,
+                    error: paramsError,
                     code: 'INVALID_PARAMS',
                     details: formatIssues(parsed.error),
                 });
@@ -36,7 +44,8 @@ function validateRequest({ query = null, body = null, params = null } = {}) {
             const parsed = query.safeParse(req.query || {});
             if (!parsed.success) {
                 return res.status(400).json({
-                    error: 'Parámetros de consulta inválidos.',
+                    success: false,
+                    error: queryError,
                     code: 'INVALID_QUERY',
                     details: formatIssues(parsed.error),
                 });
@@ -48,7 +57,8 @@ function validateRequest({ query = null, body = null, params = null } = {}) {
             const parsed = body.safeParse(req.body ?? {});
             if (!parsed.success) {
                 return res.status(400).json({
-                    error: 'Cuerpo de solicitud inválido.',
+                    success: false,
+                    error: bodyError,
                     code: 'INVALID_BODY',
                     details: formatIssues(parsed.error),
                 });

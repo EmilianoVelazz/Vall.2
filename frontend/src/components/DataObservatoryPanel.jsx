@@ -36,7 +36,7 @@ export default function DataObservatoryPanel() {
 
   if (!obs?.available) return null;
 
-  const { totals = {}, quality = {}, byRegion = [], providers = [], abstentionTopReasons = [], worker = null, apiTelemetry = null } = obs;
+  const { totals = {}, quality = {}, byRegion = [], providers = [], freshnessAlerts = [], abstentionTopReasons = [], worker = null, apiTelemetry = null } = obs;
   const maxRegObs = Math.max(1, ...byRegion.map((r) => r.observations || 0));
 
   return (
@@ -121,7 +121,10 @@ export default function DataObservatoryPanel() {
         <div className="dop-box">
           <h3>
             <span>Semáforo de fuentes oficiales</span>
-            <small>{providers.length} proveedores auditados</small>
+            <small>
+              {providers.length} proveedores auditados
+              {quality.freshnessScorePct != null ? ` · ${quality.freshnessScorePct}% al día` : ''}
+            </small>
           </h3>
           <div className="dop-table-wrap">
             <table className="dop-table">
@@ -174,6 +177,22 @@ export default function DataObservatoryPanel() {
               ))}
             </>
           )}
+        </div>
+      )}
+
+      {freshnessAlerts.length > 0 && (
+        <div className="dop-abstention" aria-label="Alertas de frescura de fuentes">
+          <span>Alertas de frescura ({freshnessAlerts.length}):</span>
+          {freshnessAlerts.slice(0, 6).map((alert) => (
+            <span
+              className={`dop-status ${alert.severity === 'critical' ? 'stale' : 'partial'}`}
+              key={alert.providerId}
+              title={alert.message}
+            >
+              {alert.providerName}: {alert.staleSeries}/{alert.totalSeries} vencidas
+              {alert.ageDays != null ? ` · ${alert.ageDays}d` : ''}
+            </span>
+          ))}
         </div>
       )}
 

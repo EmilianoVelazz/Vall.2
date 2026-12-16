@@ -175,6 +175,10 @@ app.use((req, res, next) => {
 // evita publicar por accidente el código del servidor, documentación y cachés.
 app.use('/assets', express.static(path.join(__dirname, '..', 'assets'), {
     setHeaders: (res, pathPath) => {
+        if (path.basename(pathPath) === 'sw.js') {
+            res.setHeader('Service-Worker-Allowed', '/');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        }
         if (!EN_DESARROLLO && pathPath.endsWith('.css')) res.setHeader('Cache-Control','public, max-age=0, must-revalidate');
         if (pathPath.endsWith('.html')) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -194,7 +198,10 @@ if (SIRVE_SPA) {
     app.use(express.static(DIST_DIR, {
         setHeaders: (res, filePath) => {
             const relativo = path.relative(DIST_DIR, filePath).split(path.sep).join('/');
-            if (relativo.startsWith('vn-app/')) {
+            if (relativo.endsWith('/sw.js') || relativo === 'sw.js') {
+                res.setHeader('Service-Worker-Allowed', '/');
+                res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            } else if (relativo.startsWith('vn-app/')) {
                 res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
             } else if (/\.(?:html|css|js)$/i.test(relativo)) {
                 res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');

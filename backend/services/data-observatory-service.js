@@ -13,7 +13,8 @@ const path = require('node:path');
 const { seriesFreshness } = require('../ml/protein-forecast-policy');
 
 const CACHE_DIR = path.resolve(__dirname, '../cache');
-const HEARTBEAT_FILE = path.join(os.tmpdir(), 'vallnews-worker.heartbeat');
+const SHARED_HEARTBEAT_FILE = path.join(CACHE_DIR, 'worker.heartbeat');
+const FALLBACK_HEARTBEAT_FILE = path.join(os.tmpdir(), 'vallnews-worker.heartbeat');
 const CORPUS_FILE = path.join(CACHE_DIR, 'protein-ml-training-corpus.json');
 const PROTEIN_ML_FILE = path.join(CACHE_DIR, 'protein-ml-forecasts.json');
 const SHOWCASE_FILE = path.join(CACHE_DIR, 'ml-predictions-showcase.json');
@@ -51,10 +52,11 @@ function statSignature(filePath) {
 
 function readWorkerHeartbeat(nowMs = Date.now()) {
     try {
-        if (!fs.existsSync(HEARTBEAT_FILE)) {
+        const heartbeatPath = [SHARED_HEARTBEAT_FILE, FALLBACK_HEARTBEAT_FILE].find(filePath => fs.existsSync(filePath));
+        if (!heartbeatPath) {
             return { status: 'local_embedded', pid: null, uptimeSec: null, rssMb: null, ageSec: null };
         }
-        const hb = JSON.parse(fs.readFileSync(HEARTBEAT_FILE, 'utf8'));
+        const hb = JSON.parse(fs.readFileSync(heartbeatPath, 'utf8'));
         const ageSec = Number.isFinite(hb?.ts) ? Math.max(0, Math.round((nowMs - hb.ts) / 1000)) : null;
         const alive = hb?.status === 'ok' && ageSec != null && ageSec <= 120;
         return {
@@ -63,6 +65,7 @@ function readWorkerHeartbeat(nowMs = Date.now()) {
             uptimeSec: hb?.uptimeSec ?? null,
             rssMb: hb?.rssMb ?? null,
             ageSec,
+            sharedVolume: heartbeatPath === SHARED_HEARTBEAT_FILE,
         };
     } catch {
         return { status: 'local_embedded', pid: null, uptimeSec: null, rssMb: null, ageSec: null };
@@ -205,17 +208,46 @@ function buildDataObservatory({ nowMs = Date.now(), corpus = null, proteinArtifa
         exogDrivers.push({ key, observations: pts.length, latestDate: lastDate });
     }
 
+    const CADENCE_SLA_DAYS = { daily: 4, weekly: 14, monthly: 45 };
     const providers = [...providerMap.values()].map(p => {
         const ageDays = p.latestDate ? round((nowMs - Date.parse(p.latestDate)) / DAY_MS, 1) : null;
         const freshRatio = p.seriesCount ? p.freshSeries / p.seriesCount : 0;
         const status = freshRatio >= 0.75 ? 'fresh' : freshRatio > 0 ? 'partial' : 'stale';
+        const slaDays = CADENCE_SLA_DAYS[p.cadence] || 14;
+        const slaBreached = ageDays != null && ageDays > slaDays;
         return {
             ...p,
             ageDays,
+            slaDays,
+            slaBreached,
             freshRatioPct: round(freshRatio * 100, 0),
             status,
         };
     }).sort((a, b) => b.observations - a.observations);
+
+    const freshnessAlerts = providers
+        .filter(p => p.status !== 'fresh' || p.slaBreached)
+        .map(p => ({
+            providerId: p.id,
+            providerName: p.name,
+            region: p.region,
+            cadence: p.cadence,
+            severity: p.status === 'stale' ? 'critical' : 'warning',
+            staleSeries: p.staleSeries,
+            totalSeries: p.seriesCount,
+            latestDate: p.latestDate,
+            ageDays: p.ageDays,
+            slaDays: p.slaDays,
+            message: p.status === 'stale'
+                ? `${p.name}: todas las series (${p.staleSeries}/${p.seriesCount}) están vencidas (último dato ${p.latestDate || 'N/D'}).`
+                : p.staleSeries > 0
+                    ? `${p.name}: ${p.staleSeries} de ${p.seriesCount} series vencidas (último dato ${p.latestDate || 'N/D'}).`
+                    : `${p.name}: último dato (${p.latestDate}) supera el SLA de ${p.slaDays} días (${p.ageDays} días).`,
+        }))
+        .sort((a, b) => (a.severity === b.severity ? (b.ageDays ?? 0) - (a.ageDays ?? 0) : a.severity === 'critical' ? -1 : 1));
+
+    const totalFreshSeries = providers.reduce((sum, p) => sum + p.freshSeries, 0);
+    const freshnessScorePct = catalog.length ? round((totalFreshSeries / catalog.length) * 100, 1) : null;
 
     const activeForecasts = forecasts.filter(f => f.available);
     const allHorizons = activeForecasts.flatMap(f => Array.isArray(f.horizons) ? f.horizons : []);
@@ -256,6 +288,9 @@ function buildDataObservatory({ nowMs = Date.now(), corpus = null, proteinArtifa
             avgDirectionalAccuracyPct: artifact?.stats?.avgWalkForwardDirectionalAccuracyPct ?? null,
             avgBrierScore: artifact?.stats?.avgBrierScore ?? null,
             avgConformal80CoveragePct: conf80Vals.length ? round(conf80Vals.reduce((a, b) => a + b, 0) / conf80Vals.length, 1) : null,
+            freshnessScorePct,
+            staleAlertCount: freshnessAlerts.length,
+            criticalAlertCount: freshnessAlerts.filter(a => a.severity === 'critical').length,
             outliersQuarantined: artifact?.stats?.dataQuality?.outliersQuarantined ?? 0,
             conflictsDropped: artifact?.stats?.dataQuality?.conflictsDropped ?? 0,
             schemaVersion: artifact?.stats?.dataQuality?.schemaVersion || null,
@@ -269,6 +304,7 @@ function buildDataObservatory({ nowMs = Date.now(), corpus = null, proteinArtifa
         } : null,
         byRegion: [...regionMap.values()],
         providers,
+        freshnessAlerts,
         abstentionTopReasons,
         worker: readWorkerHeartbeat(nowMs),
     };

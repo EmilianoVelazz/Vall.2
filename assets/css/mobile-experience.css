@@ -349,6 +349,29 @@ table {
     }
 }
 
+.vn-skip-link {
+    position: fixed;
+    top: -64px;
+    left: 16px;
+    z-index: 10000;
+    padding: 10px 16px;
+    border-radius: 8px;
+    background: #0b1826;
+    color: #f8fbff;
+    border: 2px solid #38bdf8;
+    font-weight: 700;
+    font-size: 13px;
+    text-decoration: none;
+    transition: top 0.15s ease;
+}
+
+.vn-skip-link:focus,
+.vn-skip-link:focus-visible {
+    top: 12px;
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
